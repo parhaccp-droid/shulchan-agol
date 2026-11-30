@@ -39,7 +39,7 @@ input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(-
 main{padding:16px max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left));max-width:900px;margin:0 auto}
 h2{font:700 46px/.95 var(--f-d);margin:6px 0 12px}
 h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font-weight:600}
-.tabs{position:fixed;bottom:0;inset-inline:0;z-index:6;display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1.5px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+.tabs{position:fixed;bottom:0;inset-inline:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);background:var(--card);border-top:1.5px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
 .tabs a{display:grid;place-items:center;min-height:62px;text-decoration:none;font-weight:600;font-size:15px;color:var(--ink-2)}
 .tabs a.on{color:var(--amber-ink);background:var(--amber)}
 .card{background:var(--card);border:1px solid var(--rule);border-top:5px solid var(--st,var(--ink));border-radius:var(--r);padding:12px 14px;display:grid;gap:4px}
@@ -65,6 +65,18 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 .mod.live{border-top-color:var(--ok)}.mod .pill{justify-self:start;background:var(--amber);color:var(--amber-ink)}.mod.live .pill{background:var(--ok);color:#fff}
 .empty{padding:28px;text-align:center;color:var(--ink-2)}
 .foot{display:flex;gap:14px;flex-wrap:wrap;color:var(--ink-2);font-size:13px;margin-top:14px}
+.big{display:grid;place-items:center;gap:6px;min-height:150px;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);font-size:20px;font-weight:700;cursor:pointer;width:100%;color:inherit}
+.big small{font-size:14px;font-weight:400;color:var(--ink-2)}
+.scan{position:fixed;inset:0;z-index:50;background:#000;display:grid;grid-template-rows:auto 1fr auto;color:#fff}
+.scan video{width:100%;height:100%;object-fit:cover;grid-row:2;grid-column:1}
+.scan-frame{grid-row:2;grid-column:1;align-self:center;justify-self:center;width:78%;height:26%;border:3px solid var(--amber);border-radius:6px;pointer-events:none}
+.scan-t{padding:14px;font-size:18px;font-weight:700;text-align:center}
+.scan-b{display:flex;gap:8px;padding:12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom));background:#000}
+.scan-b input{flex:1;font-size:18px}.scan-b .btn{width:auto}
+.sheet{position:fixed;inset:0;z-index:40;background:#0008;display:grid;align-items:end}
+.sheet-in{background:var(--paper);border-top:3px solid var(--ink);padding:18px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto;display:grid;gap:10px}
+.btn.amber{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}.btn.ghost{background:var(--card);color:var(--ink)}
+.state{font-weight:700}.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}.state.wait{color:var(--ink-2)}
 </style>
 </head>
 <body>
@@ -86,9 +98,10 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
   <header class="top"><span class="brand"><svg><use href="#mark"/></svg>שולחן עגול</span><span class="site" id="site"></span><button class="link" id="out" type="button" style="color:inherit">יציאה</button></header>
   <main id="v" tabindex="-1"></main>
   <nav class="tabs" id="tabs">
-    <a href="#home" data-r="home">החנות</a><a href="#sales" data-r="sales">מכירות</a><a href="#products" data-r="products">מוצרים</a><a href="#mods" data-r="mods">המערכת</a>
+    <a href="#home" data-r="home">החנות</a><a href="#tags" data-r="tags">תגים</a><a href="#sales" data-r="sales">מכירות</a><a href="#products" data-r="products">מוצרים</a><a href="#mods" data-r="mods">המערכת</a>
   </nav>
 </div>
+<div id="sheet" class="sheet" hidden><div class="sheet-in" id="sheetIn"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
@@ -132,7 +145,8 @@ function route() {
   if (!STORE) return;
   const [r, arg] = (location.hash.slice(1) || "home").split(":");
   $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r));
-  ({home, sales, products, mods, p: () => product(arg)}[r] || home)();
+  closeSheet();
+  ({home, tags, sales, products, mods, p: () => product(arg)}[r] || home)();
   scrollTo(0, 0);
 }
 async function lastReport(kind) {
@@ -220,6 +234,112 @@ async function product(plu) {
   v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><h2>${esc(pname(p))}</h2>
     <dl class="facts">${f.filter(x => x[1] !== "" && x[1] != null).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join("")}</dl>
     <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>עריכה – בקרוב מכאן; היום במסך הניהול בחנות</span></div>`;
+}
+
+/* ---------- תגים: שיוך תג מחיר מכל מקום. הענן שומר משימה, המחשב בחנות משייך תוך כמה שניות ---------- */
+function openSheet(html) { $("#sheetIn").innerHTML = html; $("#sheet").hidden = false; }
+function closeSheet() { $("#sheet").hidden = true; $("#sheetIn").innerHTML = ""; }
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+function invertCanvas(cv, cx) { const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; } cx.putImageData(im, 0, 0); }
+function scanCode(title, hint) {
+  return new Promise(async resolve => {
+    const ov = document.createElement("div");
+    ov.className = "scan"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", title);
+    ov.innerHTML = `<div class="scan-t">${esc(title)}</div><video playsinline muted></video><div class="scan-frame"></div>
+      <div class="scan-b"><input inputmode="${hint === "name" ? "text" : "numeric"}" placeholder="${hint === "name" ? "או שם / קוד" : "או להקליד מספר"}" aria-label="הקלדה ידנית"><button class="btn amber" type="button" data-ok>אישור</button><button class="btn ghost" type="button" data-x>ביטול</button></div>`;
+    document.body.appendChild(ov);
+    const video = ov.querySelector("video"), inp = ov.querySelector("input");
+    let stream = null, done = false;
+    const end = v => { if (done) return; done = true; if (stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); resolve(v); };
+    ov.querySelector("[data-x]").onclick = () => end(null);
+    ov.querySelector("[data-ok]").onclick = () => { const v = inp.value.trim(); if (v) end(v); };
+    inp.addEventListener("keydown", e => { if (e.key === "Enter" && inp.value.trim()) end(inp.value.trim()); });
+    if (!("BarcodeDetector" in window)) { ov.querySelector(".scan-t").textContent = title + " – הדפדפן לא סורק (באנדרואיד: כרום). אפשר להקליד"; return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment", width: {ideal: 1280}}, audio: false});
+      video.srcObject = stream; await video.play();
+      const det = new BarcodeDetector({formats: await BarcodeDetector.getSupportedFormats()});
+      const cv = document.createElement("canvas"), cx = cv.getContext("2d", {willReadFrequently: true});
+      const loop = async () => {
+        if (done) return;
+        try {
+          let r = await det.detect(video);
+          if (!r.length && video.videoWidth && !done) { cv.width = video.videoWidth; cv.height = video.videoHeight; cx.drawImage(video, 0, 0); invertCanvas(cv, cx); r = await det.detect(cv); }
+          if (r.length) { if (navigator.vibrate) navigator.vibrate(60); return end(r[0].rawValue); }
+        } catch (e) { /* פריים לא מוכן */ }
+        setTimeout(loop, 120);
+      };
+      loop();
+    } catch (e) { ov.querySelector(".scan-t").textContent = "אין גישה למצלמה – אפשר להקליד"; }
+  });
+}
+/* ברקוד שנסרק → מוצר: ברקוד מלא, קוד עד 6 ספרות, ברקוד קבוע 729… (6 אחרונות), מדבקת משקל 2… */
+function findProducts(all, raw) {
+  const s = String(raw || "").trim(), d = s.replace(/\D/g, "");
+  if (!d || d.length !== s.replace(/\s/g, "").length) {            // טקסט → חיפוש בשם
+    return s ? all.filter(p => pname(p).includes(s)).slice(0, 30) : [];
+  }
+  const byPlu = n => all.filter(p => p.plu === n);
+  let r = all.filter(p => String(p.barcode || "") === d);
+  if (!r.length && d.length <= 6) r = byPlu(+d);
+  if (!r.length && d.length === 13 && d.startsWith("729")) r = byPlu(+d.slice(-6));
+  if (!r.length && d.length === 13 && d.startsWith("2")) r = byPlu(+d.slice(1, 7)).concat(byPlu(+d.slice(2, 7)));
+  return [...new Set(r)];
+}
+const STATES = {approved: ["wait", "ממתין למחשב בחנות…"], delivered: ["wait", "המחשב בחנות משייך…"], done: ["ok", "✔ שויך. התג יתעדכן תוך דקה–שתיים"],
+  failed: ["bad", "לא שויך"], rejected: ["bad", "נדחה"], reported: ["wait", "דווח בלבד"], new: ["wait", "ממתין…"]};
+async function tags() {
+  const v = $("#v");
+  v.innerHTML = `<h2>תגים</h2><button class="big" id="tgo" type="button">שיוך תג למוצר<small>סורקים את התג, סורקים את המוצר – מכל מקום</small></button>
+    <h3>שיוכים אחרונים</h3><div class="list" id="tl"><div class="empty">טוען…</div></div>`;
+  $("#tgo").onclick = tagFlow;
+  const {data} = await sb.from("agent_tasks").select("id,title,state,result,created_at,state_at").eq("store_id", STORE.id).eq("kind", "esl_assign").order("created_at", {ascending: false}).limit(15);
+  $("#tl").innerHTML = (data || []).map(t => { const s = STATES[t.state] || ["wait", t.state];
+    return `<div class="row"><span>${esc(t.title)}<br><span class="mut" style="font-size:13px">${when(t.created_at)}</span></span><span class="state ${s[0]}">${t.state === "done" ? "✔" : t.state === "failed" || t.state === "rejected" ? "✗" : "…"}</span></div>`; }).join("")
+    || `<div class="empty">עוד אין שיוכים מהענן</div>`;
+}
+async function tagFlow() {
+  const raw = await scanCode("1. סורקים את הברקוד שעל התג");
+  if (!raw) return;
+  const t = raw.replace(/\D/g, ""), tag = t.length === 12 ? t.slice(-9) : t;
+  if (tag.length !== 9) return openSheet(`<p class="state bad">זה לא נראה כמו תג (צריך 9 ספרות, או 12). נסרק: ${esc(raw)}</p><button class="btn ghost" onclick="closeSheet()">סגירה</button>`);
+  const all = await loadProducts();
+  let picks = [];
+  for (;;) {
+    const code = await scanCode(`2. תג ${tag} – עכשיו סורקים את המוצר`, "name");
+    if (!code) return;
+    picks = findProducts(all, code);
+    if (picks.length) break;
+    openSheet(`<p class="state bad">לא נמצא מוצר ל־${esc(code)}</p><button class="btn" id="again">לנסות שוב</button><button class="btn ghost" onclick="closeSheet()">ביטול</button>`);
+    const again = await new Promise(res => { $("#again").onclick = () => res(true); $("#sheet").onclick = e => { if (e.target.id === "sheet") res(false); }; });
+    closeSheet(); if (!again) return;
+  }
+  const confirm = p => openSheet(`<span class="mut">שיוך תג למוצר</span><h2 style="margin:0">${esc(pname(p))}</h2>
+      <p>תג <b class="num">${tag}</b> יציג את <b>${esc(pname(p))}</b> <span class="num">(${p.plu}${p.pos && p.pos.price != null ? " · ₪" + (p.pos.price / 100).toFixed(2) : ""})</span>.</p>
+      <button class="btn amber" id="ok" type="button">לשייך</button><button class="btn ghost" type="button" onclick="closeSheet()">ביטול</button><div id="res"></div>`)
+    || ($("#ok").onclick = () => send(p));
+  if (picks.length === 1) return confirm(picks[0]);
+  openSheet(`<span class="mut">תג ${tag} – איזה מוצר?</span><div class="list">${picks.map(p => `<button class="row" data-plu="${p.plu}" type="button"><span>${esc(pname(p))}</span><b>${p.plu}</b></button>`).join("")}</div>
+    <button class="btn ghost" type="button" onclick="closeSheet()">ביטול</button>`);
+  $$("#sheetIn [data-plu]").forEach(b => b.onclick = () => confirm(picks.find(p => String(p.plu) === b.dataset.plu)));
+  async function send(p) {
+    $("#ok").disabled = true;
+    const {data, error} = await sb.rpc("member_assign_tag", {p_store_id: STORE.id, p_tag: tag, p_plu: p.plu});
+    if (error) { $("#res").innerHTML = `<p class="state bad">${esc(error.message)}</p>`; $("#ok").disabled = false; return; }
+    const id = data.id, t0 = Date.now();
+    const poll = async () => {
+      const {data: r} = await sb.from("agent_tasks").select("state,result").eq("id", id).single();
+      const s = STATES[r && r.state] || ["wait", "…"], msg = r && r.result && (r.result.msg || r.result.error);
+      $("#res").innerHTML = `<p class="state ${s[0]}">${s[1]}${(r.state === "failed" || r.state === "rejected") && msg ? ": " + esc(msg) : ""}</p>
+        ${r.state === "done" ? `<button class="btn amber" id="more" type="button">עוד תג</button>` : ""}`;
+      if ($("#more")) $("#more").onclick = () => { closeSheet(); tagFlow(); };
+      if (["done", "failed", "rejected"].includes(r.state)) { if (location.hash === "#tags") tags(); return; }
+      if (Date.now() - t0 > 120000) { $("#res").innerHTML += `<p class="mut">המחשב בחנות לא ענה עדיין. השיוך יתבצע כשיתחבר (עד 30 דקות), אחר כך יבוטל.</p>`; return; }
+      setTimeout(poll, 2000);
+    };
+    poll();
+  }
 }
 
 /* ---------- המערכת ---------- */
