@@ -2,7 +2,7 @@
    קובץ שעוד לא קיים – מדלגים בשקט. הרשימה כאן בלבד (לא לגעת ב-index.html כדי להוסיף מודול). */
 "use strict";
 (function () {
-  const KEYS = ["friend", "receiving", "recipes", "production", "inventory", "safety", "profit", "team"];
+  const KEYS = ["friend", "receiving", "recipes", "production", "inventory", "safety", "profit", "team", "catalog"];
   for (const k of KEYS) {
     const s = document.createElement("script");
     s.src = `mod_${k}.js?v=${Date.now() >> 22}`;
