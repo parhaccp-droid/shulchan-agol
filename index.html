@@ -147,6 +147,7 @@ function route() {
   const [r, arg] = (location.hash.slice(1) || "home").split(":");
   $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r));
   closeSheet();
+  if (MODULES[r]) { Promise.resolve(MODULES[r].view(arg)).catch(e => { $("#v").innerHTML = `<p class="state bad">${esc(e.message || e)}</p>`; }); return scrollTo(0, 0); }
   ({home, tags: () => tags(arg), sales, products, mods, p: () => product(arg)}[r] || home)();
   scrollTo(0, 0);
 }
@@ -254,9 +255,16 @@ const MODS = [["ציוד DIGI", 1, "משקלים, מכונות אריזה ותג
   ["בטיחות מזון ועקיבות", 0, "טפסים מתוכנית ה־HACCP, עקיבות מהספק עד המגש."],
   ["רווחיות", 0, "עלות אצווה ותמחור במתכון, התראות על זליגת רווח."],
   ["צוות והתראות", 0, "כל עובד בטלפון שלו, התראות עם הסלמה, סיכום יום בערב."]];
+/* מודולים: כל מודול בקובץ משלו (mod_<key>.js) וקורא ל-registerModule. רשימת הקבצים ב-modules.js.
+   {key, title, desc, view(arg), roles?: ["owner",...]} → נפתח ב-#<key> ומופיע כ"פועל" במסך המערכת. */
+const MODULES = {};
+function registerModule(m) { MODULES[m.key] = m; if (STORE && location.hash.slice(1).split(":")[0] === m.key) route(); if (location.hash === "#mods") mods(); }
 function mods() {
+  const live = Object.values(MODULES).filter(m => !m.roles || m.roles.includes(ROLE));
+  const taken = new Set(live.map(m => m.title));
   $("#v").innerHTML = `<h2>המערכת</h2><p class="mut">מה שפועל היום, ומה בבנייה.</p>
-    <div class="mods">${MODS.map(([n, live, d]) => `<div class="mod ${live ? "live" : ""}"><span class="pill">${live ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("")}</div>`;
+    <div class="mods">${live.map(m => `<a class="mod live" href="#${esc(m.key)}" style="text-decoration:none;color:inherit"><span class="pill">פועל</span><b>${esc(m.title)}</b><span class="mut">${esc(m.desc || "")}</span></a>`).join("")}
+    ${MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("")}</div>`;
 }
 
 sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") showLogin(); });
@@ -264,5 +272,6 @@ boot();
 </script>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="tags.js"></script>
+<script src="modules.js"></script>
 </body>
 </html>
