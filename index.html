@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="he" dir="rtl" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="google" content="notranslate">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>שולחן עגול</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Karantina:wght@700&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='30'/%3E%3Crect x='52' y='8' width='16' height='14'/%3E%3Crect x='98' y='53' width='14' height='16'/%3E%3Crect x='52' y='98' width='16' height='14'/%3E%3Crect x='8' y='53' width='14' height='16' fill='%23e8a317'/%3E%3C/svg%3E">
+<style>
+:root{--paper:#fbfbf9;--ink:#111;--ink-2:#62625e;--rule:#11111124;--rule-2:#1111110c;--card:#fff;--amber:#e8a317;--amber-ink:#111;
+  --ok:#1f8a4c;--wait:#e8a317;--bad:#d22f27;--f-d:"Karantina","IBM Plex Sans Hebrew",sans-serif;--f-b:"IBM Plex Sans Hebrew",Arial,sans-serif;
+  --f-n:"IBM Plex Mono",ui-monospace,monospace;--r:2px;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#121211;--ink:#f1f1ec;--ink-2:#a3a39c;--rule:#f1f1ec26;--rule-2:#f1f1ec0d;--card:#1b1b19;--amber:#f0b13a;--amber-ink:#121211;color-scheme:dark}}
+:root[data-theme="dark"]{--paper:#121211;--ink:#f1f1ec;--ink-2:#a3a39c;--rule:#f1f1ec26;--rule-2:#f1f1ec0d;--card:#1b1b19;--amber:#f0b13a;--amber-ink:#121211;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 var(--f-b);direction:rtl;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+[hidden]{display:none!important}
+.mut{color:var(--ink-2)}.num{font-family:var(--f-n);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+input{width:100%;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;min-height:48px}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:1px}
+.btn{border:1.5px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:var(--r);padding:12px 18px;min-height:48px;font-weight:600;cursor:pointer;width:100%}
+.link{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:6px}
+.login{min-height:100vh;display:grid;place-items:center;padding:24px;background:repeating-linear-gradient(0deg,transparent 0 27px,var(--rule-2) 27px 28px)}
+.login form{width:min(380px,100%);background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:28px 22px;display:grid;gap:14px}
+.login h1{font:700 68px/.9 var(--f-d);margin:0}
+.login label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.mark{width:64px;height:64px;color:var(--ink)}
+.err{color:var(--bad);min-height:1.4em;margin:0;font-weight:600}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--paper);padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left))}
+.brand{display:flex;align-items:center;gap:8px;font:700 32px/1 var(--f-d)}
+.brand svg{width:28px;height:28px;color:var(--paper)}
+.top .site{margin-inline-start:auto;font-size:14px;opacity:.85}
+main{padding:16px max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left));max-width:900px;margin:0 auto}
+h2{font:700 46px/.95 var(--f-d);margin:6px 0 12px}
+h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font-weight:600}
+.tabs{position:fixed;bottom:0;inset-inline:0;z-index:6;display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1.5px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+.tabs a{display:grid;place-items:center;min-height:62px;text-decoration:none;font-weight:600;font-size:15px;color:var(--ink-2)}
+.tabs a.on{color:var(--amber-ink);background:var(--amber)}
+.card{background:var(--card);border:1px solid var(--rule);border-top:5px solid var(--st,var(--ink));border-radius:var(--r);padding:12px 14px;display:grid;gap:4px}
+.ok{--st:var(--ok)}.wait{--st:var(--wait)}.bad{--st:var(--bad)}
+.card .k{font-size:13px;color:var(--ink-2)}.card .n{font-weight:700;font-size:17px}.card .t{font:12px var(--f-n);color:var(--ink-2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{background:var(--card);border:1px solid var(--rule);border-top:3px solid var(--ink);border-radius:var(--r);padding:12px;display:grid;gap:2px}
+.kpi.warn{border-top-color:var(--amber)}.kpi .k{font-size:13px;color:var(--ink-2)}.kpi b{font:600 26px/1.1 var(--f-n)}.kpi .s{font-size:13px;color:var(--ink-2)}
+.up{color:var(--ok);font-weight:700}.down{color:var(--bad);font-weight:700}
+.bars{display:grid;gap:8px}
+.bar-r{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:14px}
+.bar-r .bt{grid-column:1/-1;height:10px;background:var(--rule-2);border-radius:var(--r);overflow:hidden}.bar-r .bt i{display:block;height:100%;background:var(--ink)}
+.bar-r .bv{color:var(--ink-2);font-size:13px}
+.list{display:grid;gap:6px}
+.row{display:flex;justify-content:space-between;gap:12px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;text-decoration:none;color:inherit;align-items:center;cursor:pointer;width:100%;text-align:inherit}
+.row b{font-family:var(--f-n)}
+.pill{font-size:12px;font-weight:700;padding:2px 8px;border-radius:var(--r);background:var(--rule-2)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:14px}
+.facts dt{color:var(--ink-2)}.facts dd{margin:0;font-weight:600}
+.mods{display:grid;gap:8px}
+.mod{background:var(--card);border:1px solid var(--rule);border-top:5px solid var(--amber);border-radius:var(--r);padding:12px;display:grid;gap:4px}
+.mod.live{border-top-color:var(--ok)}.mod .pill{justify-self:start;background:var(--amber);color:var(--amber-ink)}.mod.live .pill{background:var(--ok);color:#fff}
+.empty{padding:28px;text-align:center;color:var(--ink-2)}
+.foot{display:flex;gap:14px;flex-wrap:wrap;color:var(--ink-2);font-size:13px;margin-top:14px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 120 120"><circle cx="60" cy="60" r="30" fill="currentColor"/><g fill="currentColor"><rect x="52" y="8" width="16" height="14"/><rect x="98" y="53" width="14" height="16"/><rect x="52" y="98" width="16" height="14"/></g><rect x="8" y="53" width="14" height="16" fill="#e8a317"/></symbol></svg>
+
+<div id="login" class="login" hidden>
+  <form id="lf" autocomplete="on">
+    <svg class="mark"><use href="#mark"/></svg>
+    <h1>שולחן עגול</h1>
+    <p class="mut" style="margin:0">כניסה מכל מקום</p>
+    <label>מייל<input id="em" type="email" name="username" autocomplete="username" required dir="ltr"></label>
+    <label>סיסמה<input id="pw" type="password" name="password" autocomplete="current-password" required dir="ltr"></label>
+    <button class="btn" type="submit">כניסה</button>
+    <p class="err" id="le" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="top"><span class="brand"><svg><use href="#mark"/></svg>שולחן עגול</span><span class="site" id="site"></span><button class="link" id="out" type="button" style="color:inherit">יציאה</button></header>
+  <main id="v" tabindex="-1"></main>
+  <nav class="tabs" id="tabs">
+    <a href="#home" data-r="home">החנות</a><a href="#sales" data-r="sales">מכירות</a><a href="#products" data-r="products">מוצרים</a><a href="#mods" data-r="mods">המערכת</a>
+  </nav>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+"use strict";
+/* שולחן עגול – מסך הענן. כניסה עם משתמש Supabase; הנתונים מוגנים ב-RLS לפי הלקוח והתפקיד.
+   המפתח כאן ציבורי בהגדרה (publishable). אין כאן סודות. */
+const CFG = {url: "https://unefhqaownkadwyvdgze.supabase.co", key: "sb_publishable_nrUL4INqR8GhgdQquSFVXw_wiAcM4wc"};
+const sb = supabase.createClient(CFG.url, CFG.key, {auth: {persistSession: true, autoRefreshToken: true}});
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nis = v => v == null ? "—" : "₪" + Math.round(v).toLocaleString("he-IL");
+const qn = v => v == null ? "" : (+v).toLocaleString("he-IL", {maximumFractionDigits: 2});
+const when = iso => { if (!iso) return "—"; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString("he-IL", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}); };
+const ago = iso => { if (!iso) return null; return (Date.now() - new Date(iso)) / 60000; };
+let STORE = null, ROLE = null, PRODUCTS = null;
+
+$("#lf").addEventListener("submit", async e => {
+  e.preventDefault(); $("#le").textContent = "";
+  const {error} = await sb.auth.signInWithPassword({email: $("#em").value.trim(), password: $("#pw").value});
+  if (error) { $("#le").textContent = error.message.includes("Invalid") ? "המייל או הסיסמה לא נכונים" : "הכניסה נכשלה: " + error.message; return; }
+  $("#pw").value = ""; boot();
+});
+$("#out").onclick = async () => { await sb.auth.signOut(); STORE = null; PRODUCTS = null; showLogin(); };
+function showLogin() { $("#app").hidden = true; $("#login").hidden = false; }
+
+async function boot() {
+  const {data: {session}} = await sb.auth.getSession();
+  if (!session) return showLogin();
+  const [{data: stores, error}, {data: mem}] = await Promise.all([
+    sb.from("stores").select("id,name,tenant_id,last_seen,agent_version").order("name"),
+    sb.from("memberships").select("role,tenant_id").eq("user_id", session.user.id)]);
+  if (error) { $("#le").textContent = "אין גישה לנתונים: " + error.message; return showLogin(); }
+  if (!stores || !stores.length) { $("#le").textContent = "המשתמש הזה לא משויך לאף חנות"; await sb.auth.signOut(); return showLogin(); }
+  STORE = stores[0]; ROLE = (mem && mem[0] && mem[0].role) || "";
+  $("#site").textContent = STORE.name;
+  $("#login").hidden = true; $("#app").hidden = false;
+  route();
+}
+window.addEventListener("hashchange", route);
+function route() {
+  if (!STORE) return;
+  const [r, arg] = (location.hash.slice(1) || "home").split(":");
+  $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r));
+  ({home, sales, products, mods, p: () => product(arg)}[r] || home)();
+  scrollTo(0, 0);
+}
+async function lastReport(kind) {
+  const {data} = await sb.from("agent_reports").select("body,at").eq("store_id", STORE.id).eq("kind", kind).order("at", {ascending: false}).limit(1);
+  return data && data[0];
+}
+async function salesData() { const r = await lastReport("report:sales"); if (!r) return null; try { return Object.assign(JSON.parse(r.body.text), {sent: r.at}); } catch { return null; } }
+
+/* ---------- החנות ---------- */
+async function home() {
+  const v = $("#v"); v.innerHTML = `<h2>${esc(STORE.name)}</h2><div class="empty">טוען…</div>`;
+  const {data: st} = await sb.from("stores").select("last_seen,agent_version").eq("id", STORE.id).single();
+  const [pulse, s] = await Promise.all([lastReport("pulse"), salesData()]);
+  const m = ago(st && st.last_seen);
+  const agent = m == null ? ["bad", "הסוכן עוד לא דיווח"] : m < 30 ? ["ok", "המחשב בחנות מחובר"] : m < 120 ? ["wait", `אין דיווח כבר ${Math.round(m)} דקות`] : ["bad", `אין דיווח מאז ${when(st.last_seen)}`];
+  const devs = (pulse && pulse.body && pulse.body.devices) || [];
+  const money = s && s.total != null;
+  v.innerHTML = `<h2>${esc(STORE.name)}</h2>
+    <div class="card ${agent[0]}"><span class="k">המחשב בחנות</span><span class="n">${agent[1]}</span><span class="t">דיווח אחרון ${when(st && st.last_seen)} · גרסה ${esc(st && st.agent_version || "—")}</span></div>
+    ${s ? `<h3>מכירות היום</h3><a href="#sales" style="text-decoration:none;color:inherit"><div class="kpis">
+      <div class="kpi"><span class="k">${money ? `סה"כ עד ${esc(s.time)}` : `עדכון ${esc(s.time)}`}</span><b>${money ? nis(s.total) : s.lines}</b><span class="s">${money ? `${s.lines} שורות` : "שורות מכירה"}</span></div>
+      <div class="kpi ${s.discounts && s.discounts.n ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${money ? nis(s.discounts.total) : (s.discounts && s.discounts.n) || 0}</b><span class="s">${(s.discounts && s.discounts.n) || 0} מוצרים</span></div>
+    </div></a>` : ""}
+    <h3>המכשירים</h3>
+    ${devs.length ? `<div class="grid">${devs.map(d => `<div class="card ${esc(d.state)}"><span class="k">${esc(d.kind)}</span><span class="n">${esc(d.name)}</span><span>${esc(d.detail)}</span><span class="t">${d.last ? "עדכון " + when(d.last) : ""}</span></div>`).join("")}</div>`
+      : `<p class="mut">מצב המכשירים יופיע אחרי הדופק הבא של המחשב בחנות.</p>`}
+    <div class="foot"><span>מהענן · ${pulse ? "דופק " + when(pulse.at) : "אין דופק עדיין"}</span></div>`;
+}
+
+/* ---------- מכירות ---------- */
+async function sales() {
+  const v = $("#v"); v.innerHTML = `<h2>מכירות היום</h2><div class="empty">טוען…</div>`;
+  const r = await salesData();
+  if (!r) { v.innerHTML = `<h2>מכירות היום</h2><p class="mut">עוד לא הגיע דוח מכירות מהמחשב בחנות.</p>`; return; }
+  const money = r.total != null, wk = r.week_ago || {};
+  const diff = money && wk.total ? Math.round((r.total - wk.total) / wk.total * 100) : null;
+  const max = Math.max(...r.groups.map(g => money ? g.total : g.qty), 1);
+  v.innerHTML = `<h2>מכירות היום</h2>
+    <div class="kpis">
+      <div class="kpi"><span class="k">${money ? `סה"כ עד ${esc(r.time)}` : "עדכון אחרון"}</span><b>${money ? nis(r.total) : esc(r.time)}</b></div>
+      ${money ? `<div class="kpi"><span class="k">שבוע שעבר עד אותה שעה</span><b>${wk.total != null ? nis(wk.total) : "—"}</b><span class="s">${wk.total != null ? `<span dir="ltr" class="${diff >= 0 ? "up" : "down"}">${diff > 0 ? "+" : ""}${diff}%</span>` : "ההשוואה נאספת – מ־7/12"}</span></div>` : ""}
+      <div class="kpi"><span class="k">שורות מכירה</span><b>${r.lines}</b></div>
+      ${money ? `<div class="kpi ${r.discounts.n ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${nis(r.discounts.total)}</b><span class="s">${r.discounts.n} מוצרים</span></div>` : ""}
+    </div>
+    <h3>לפי קבוצה</h3><div class="bars">${r.groups.map(g => { const val = money ? g.total : g.qty;
+      return `<div class="bar-r"><span>${esc(g.group)}</span><span class="bv num">${money ? `${nis(g.total)} · ${g.share}%` : qn(g.qty)}</span><span class="bt"><i style="width:${Math.max(2, val / max * 100)}%"></i></span></div>`; }).join("")}</div>
+    <h3>${money ? "המובילים בכסף" : "המובילים בכמות"}</h3><div class="list">${r.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${esc(i.group)} · ${qn(i.qty)}</span></span>${money ? `<b>${nis(i.total)}</b>` : ""}</div>`).join("")}</div>
+    ${money && r.discounts.n ? `<h3>מכירה מתחת למחיר – ההנחות הגדולות</h3><div class="list">${r.discounts.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${qn(i.qty)} · ${nis(i.total)}</span></span><b>${nis(i.discount)}</b></div>`).join("")}</div>` : ""}
+    <div class="foot"><span>מדוח הקופה ${esc(r.date)} ${esc(r.time)}</span><span>הגיע לענן ${when(r.sent)}</span></div>`;
+}
+
+/* ---------- מוצרים ---------- */
+const pname = p => (p.store && p.store.name) || (p.pos && p.pos.name_short) || "";
+async function loadProducts() {
+  if (PRODUCTS) return PRODUCTS;
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const {data, error} = await sb.from("product_copy").select("plu,barcode,pos,store,cloud,removed,synced_at").eq("store_id", STORE.id).eq("removed", false).order("plu").range(from, from + 999);
+    if (error) throw error;
+    out.push(...data); if (data.length < 1000) break;
+  }
+  return (PRODUCTS = out);
+}
+async function products() {
+  const v = $("#v");
+  v.innerHTML = `<h2>מוצרים</h2><input type="search" id="q" placeholder="חיפוש לפי שם או קוד" aria-label="חיפוש" autocomplete="off"><p class="mut" id="cnt"></p><div class="list" id="pl"><div class="empty">טוען…</div></div>`;
+  const all = await loadProducts();
+  const draw = () => {
+    const q = $("#q").value.trim();
+    const rows = all.filter(p => !q || pname(p).includes(q) || String(p.plu).startsWith(q) || String(p.barcode || "").includes(q)).slice(0, 80);
+    $("#cnt").textContent = `${all.length} מוצרים${q ? ` · ${rows.length} תואמים` : ""}`;
+    $("#pl").innerHTML = rows.map(p => `<a class="row" href="#p:${p.plu}"><span>${esc(pname(p))}<br><span class="mut num" style="font-size:13px">${p.plu}</span></span><b>${p.pos && p.pos.price != null ? "₪" + (p.pos.price / 100).toFixed(2) : ""}</b></a>`).join("") || `<div class="empty">לא נמצא</div>`;
+  };
+  $("#q").oninput = draw; draw();
+}
+async function product(plu) {
+  const all = await loadProducts();
+  const p = all.find(x => String(x.plu) === String(plu));
+  const v = $("#v");
+  if (!p) { v.innerHTML = `<p class="mut">לא נמצא</p>`; return; }
+  const s = p.store || {}, pos = p.pos || {};
+  const f = [["קוד", p.plu], ["ברקוד", p.barcode], ["מחיר בקופה", pos.price != null ? "₪" + (pos.price / 100).toFixed(2) + (pos.weighable ? " לק\"ג" : "") : ""],
+    ["שם בקופה", pos.name_short], ["קבוצה", s.group], ["כשרות", s.kosher], ["טרי/קפוא", s.storage], ["סוג מוצר", s.prep],
+    ["מדבקה", s.label_fmt ? `${s.label_fmt}${s.fmt_from ? ` (${s.fmt_from})` : ""}` : ""], ["לשימוש עד", s.use_by === 0 || s.use_by == null ? "ללא" : `${s.use_by} ימים`]];
+  v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><h2>${esc(pname(p))}</h2>
+    <dl class="facts">${f.filter(x => x[1] !== "" && x[1] != null).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join("")}</dl>
+    <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>עריכה – בקרוב מכאן; היום במסך הניהול בחנות</span></div>`;
+}
+
+/* ---------- המערכת ---------- */
+const MODS = [["ציוד DIGI", 1, "משקלים, מכונות אריזה ותגים ממסד מוצרים אחד, עם גיבוי לפני כל כתיבה."],
+  ["מכירות היום", 1, "סה\"כ, קבוצות, מובילים, הנחות בקופה והשוואה לשבוע שעבר."],
+  ["כרטיס מוצר מכל מקום", 1, "כל המוצרים מהחנות, מתעדכנים כל 10 דקות."],
+  ["החבר", 0, "עוזר AI בתוך המערכת: שואלים כל שאלה על העסק, והוא מגדיר ומתאים – עם \"מה ישתנה\" ואישור."],
+  ["קבלת סחורה", 0, "צילום תעודה ופענוח מיד, חשבוניות מהמייל, ספריית מדבקות ספקים משותפת."],
+  ["מתכונים וייצור", 0, "מתכון ותחנות לכל מוצר, אצווה צפוי מול בפועל, ערכים תזונתיים ישר למדבקה."],
+  ["מלאי", 0, "יומן תנועות, בתהליך, המלצת הזמנה לפי זמן אספקה."],
+  ["בטיחות מזון ועקיבות", 0, "טפסים מתוכנית ה־HACCP, עקיבות מהספק עד המגש."],
+  ["רווחיות", 0, "עלות אצווה ותמחור במתכון, התראות על זליגת רווח."],
+  ["צוות והתראות", 0, "כל עובד בטלפון שלו, התראות עם הסלמה, סיכום יום בערב."]];
+function mods() {
+  $("#v").innerHTML = `<h2>המערכת</h2><p class="mut">מה שפועל היום, ומה בבנייה.</p>
+    <div class="mods">${MODS.map(([n, live, d]) => `<div class="mod ${live ? "live" : ""}"><span class="pill">${live ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("")}</div>`;
+}
+
+sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") showLogin(); });
+boot();
+</script>
+</body>
+</html>
