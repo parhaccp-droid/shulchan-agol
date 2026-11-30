@@ -1,0 +1,382 @@
+/* שולחן עגול – מסכי התגים בענן. העתק של מסכי התגים בחנות (admin_ui/app.js: mTags, mTagProd, mTagPromo...),
+   אותו מראה ואותה זרימה. ההבדל היחיד: במקום לקרוא לשרת בחנות, כל פעולה נשמרת בענן כמשימה
+   (member_tag_task), והמחשב בחנות מבצע אותה תוך כ-15 שניות דרך אותו קוד בדיוק. מה כל תג מציג –
+   מהתמונה שהמחשב בחנות שולח (report:tags). */
+"use strict";
+const q1 = (s, el = document) => el.querySelector(s), qa = (s, el = document) => [...el.querySelectorAll(s)];
+const money = v => v == null ? "" : (v / 100).toFixed(2);
+function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3500); }
+const canPromo = () => ["owner", "manager"].includes(ROLE);
+
+/* ---------- נתונים: מוצרים ותמונת התגים מהחנות ---------- */
+let TP = null, TAGS = null, PTS = null;
+async function tProducts() {
+  if (TP) return TP;
+  const all = await loadProducts();
+  return (TP = all.map(p => ({plu: p.plu, name: pname(p), price: p.pos && p.pos.price, group: p.store && p.store.group, barcode: p.barcode})));
+}
+async function loadTags(force) {
+  if (TAGS && !force) return TAGS;
+  const {data} = await sb.from("agent_reports").select("body,at").eq("store_id", STORE.id).eq("kind", "report:tags").order("at", {ascending: false}).limit(1);
+  TAGS = null;
+  try { if (data && data[0]) TAGS = Object.assign(JSON.parse(data[0].body.text), {sent: data[0].at}); } catch (e) { /* ריק */ }
+  TAGS = TAGS || {tagmap: {}, esl_assign: true, promo_tags: false, locked: {}, codes: [], links: {}};
+  PTS = TAGS.ptags || null;
+  return TAGS;
+}
+/* מה התג מציג – כמו /api/esl/tag בחנות, מהתמונה האחרונה */
+function tagLookup(t) {
+  const item = (TAGS.tagmap || {})[t] || null, out = {tag: t, item};
+  if (TAGS.promo_tags) {
+    out.locked = (TAGS.locked || {})[t] || null;
+    const p = PTS && PTS.promos.find(x => x.tags.some(y => y.tag === t));
+    out.promo_link = (TAGS.links || {})[t] || (p ? {promo_id: p.promo_id, location: p.tags.find(y => y.tag === t).location} : null);
+    if (item && (TAGS.codes || []).includes(item)) out.promo_code = true;
+  }
+  return out;
+}
+/* פעולה → משימה בענן → מחכים שהמחשב בחנות יבצע */
+async function runTask(kind, payload) {
+  const {data, error} = await sb.rpc("member_tag_task", {p_store_id: STORE.id, p_kind: kind, p_payload: payload});
+  if (error) return {ok: false, msg: error.message};
+  const id = data.id, t0 = Date.now();
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2000));
+    const {data: r} = await sb.from("agent_tasks").select("state,result").eq("id", id).single();
+    const st = r && r.state, res = (r && r.result) || {};
+    if (st === "done") return Object.assign({ok: true}, res);
+    if (st === "failed" || st === "rejected") return Object.assign({}, res, {ok: false, msg: res.msg || res.error || "לא בוצע"});
+    if (Date.now() - t0 > 120000) return {ok: false, msg: "המחשב בחנות לא ענה. המשימה תבוצע כשיתחבר (עד 30 דקות)", pending: true};
+  }
+}
+
+/* ---------- ניתוב: #tags / #tags:prod / #tags:promo ---------- */
+async function tags(sec) {
+  camStop();
+  const v = $("#v");
+  v.innerHTML = `<div class="mob" id="mob"><div class="empty">טוען…</div></div>`;
+  const box = $("#mob");
+  const body = html => { box.innerHTML = html; };
+  try {
+    await loadTags(true);
+    if (sec === "prod") return await mTagProd(body);
+    if (sec === "promo") return await mTagPromo(body);
+    return mTags(body);
+  } catch (e) { body(`<p class="tag-err">${esc(e.message)}</p>`); }
+}
+window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#tags")) camStop(); });
+
+/* תגי מחיר ומבצעים: שתי קוביות – שיוך תג למוצר / שיוך תג למבצע */
+const ICON_TAG = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="19" cy="19" r="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M27 37l9-9M32 42l9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
+const ICON_PROMO = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="19" cy="19" r="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M28 42l12-14" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/><circle cx="29" cy="31" r="3" fill="var(--amber)"/><circle cx="39" cy="40" r="3" fill="var(--amber)"/></svg>`;
+const ICON_LOCK = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><rect x="5" y="11" width="14" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+function mTags(body) {
+  const tg = TAGS.esl_assign !== false, pt = TAGS.promo_tags && canPromo();
+  body(`<div class="cubes">
+      ${tg ? `<a class="cube" href="#tags:prod">${ICON_TAG}<b>שיוך תג למוצר</b><span>סורקים מוצר ותג – התג מציג את המוצר והמחיר מהקופה</span></a>` : ""}
+      ${pt ? `<a class="cube" href="#tags:promo">${ICON_PROMO}<b>שיוך תג למבצע</b><span>המבצעים מהקופה – מחליפים, מוסיפים או מסירים תג</span></a>` : ""}
+    </div>${tqHtml()}
+    <p class="cloud-wait">מהענן: כל שיוך נשלח למחשב בחנות ומתבצע תוך כ-15 שניות.${TAGS.sent ? ` מצב התגים עודכן ${when(TAGS.sent)}.` : " עוד לא התקבל מצב התגים מהחנות."}</p>`);
+}
+
+/* ---------- מצלמה קטנה עם מסגרת: מזהים ברקוד רק בתוך המסגרת ---------- */
+let CAM = null;
+function camStop() { if (CAM) { CAM.stop(); CAM = null; } }
+function camBox(el, onCode, hint) {
+  camStop();
+  el.innerHTML = `<div class="cam"><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
+    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form>`;
+  const video = q1("video", el), frame = q1(".cam-frame", el), man = q1(".cam-man", el);
+  let stream = null, alive = true, last = "", lastAt = 0;
+  const hit = v => {
+    v = String(v || "").trim();
+    if (!v || (v === last && Date.now() - lastAt < 2500)) return;      // אותו ברקוד שוב ושוב מהמצלמה – פעם אחת
+    last = v; lastAt = Date.now();
+    if (navigator.vibrate) navigator.vibrate(60);
+    onCode(v);
+  };
+  man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v); };
+  const cam = {stop() { alive = false; if (stream) stream.getTracks().forEach(t => t.stop()); }};
+  CAM = cam;
+  const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
+  if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
+  if (!("BarcodeDetector" in window)) { off("הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment", width: {ideal: 1280}}, audio: false});
+      if (!alive) return stream.getTracks().forEach(t => t.stop());
+      video.srcObject = stream; await video.play();
+      const det = new BarcodeDetector({formats: await BarcodeDetector.getSupportedFormats()});
+      const cv = document.createElement("canvas"), cx = cv.getContext("2d", {willReadFrequently: true});
+      const loop = async () => {
+        if (!alive) return;
+        try {
+          const vw = video.videoWidth, vh = video.videoHeight;
+          if (vw && vh) {
+            const vr = video.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+            const sc = Math.max(vr.width / vw, vr.height / vh), ox = (vw * sc - vr.width) / 2, oy = (vh * sc - vr.height) / 2;
+            const sx = (fr.left - vr.left + ox) / sc, sy = (fr.top - vr.top + oy) / sc, sw = fr.width / sc, sh = fr.height / sc;
+            cv.width = Math.max(1, Math.round(sw)); cv.height = Math.max(1, Math.round(sh));
+            cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+            let r = await det.detect(cv);
+            if (!r.length && alive) { invertCanvas(cv, cx); r = await det.detect(cv); }
+            if (r.length) hit(r[0].rawValue);
+          }
+        } catch (e) { /* פריים לא מוכן */ }
+        setTimeout(loop, 150);
+      };
+      loop();
+    } catch (e) { off("אין גישה למצלמה: " + (e.message || e.name) + ". אפשר להקליד מספר"); }
+  })();
+  return cam;
+}
+const tagIdOf = c => { const t = String(c).replace(/\D/g, ""); return t.length === 9 ? t : t.length === 12 ? t.slice(-9) : ""; };
+function invertCanvas(cv, cx) {
+  const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; }
+  cx.putImageData(im, 0, 0);
+}
+/* מוצר מקוד / ברקוד / שם – כמו mfind בחנות */
+function mfind(q) {
+  q = (q || "").trim();
+  if (!q || !TP) return [];
+  const digits = q.replace(/\D/g, ""), FIXED = TAGS.fixed_prefixes || ["729"];
+  let code = null;
+  if (/^\d{13}$/.test(q) && q.startsWith("2")) code = +q.slice(1, 7);
+  else if (/^\d{8,14}$/.test(q) && FIXED.some(f => q.startsWith(f))) code = +q.slice(-6);
+  return TP.filter(r => (code && r.plu === code) || (digits && digits === q && String(r.plu) === String(+q)) ||
+    (/^\d+$/.test(q) && r.barcode === q) || (!/^\d+$/.test(q) && (r.name || "").includes(q))).slice(0, 30);
+}
+function productOf(find, code) { const r = find(code); return r.length === 1 ? r[0] : null; }
+
+function tagNowText(r) {
+  if (r.locked) return {txt: `נעול – ${r.locked}`, kind: "lock"};
+  if (r.promo_link && r.promo_link.promo_id) {
+    const p = PTS && PTS.promos.find(x => x.promo_id === r.promo_link.promo_id);
+    return {txt: `מבצע: ${p ? p.name : "מבצע " + r.promo_link.promo_id}${r.promo_link.location ? " · " + ((PTS && PTS.locations[r.promo_link.location]) || r.promo_link.location) : ""}`, kind: "promo"};
+  }
+  if (r.promo_code) return {txt: `קוד מבצע ${r.item}`, kind: "promo"};
+  if (r.item) {
+    const cur = TP && TP.find(x => String(x.plu) === String(r.item));
+    return {txt: cur ? `${cur.name} (${cur.plu})` : `פריט ${r.item}`, kind: cur ? "product" : "item", plu: String(r.item)};
+  }
+  return {txt: "לא משויך", kind: "free"};
+}
+
+/* ---------- תור שיוכים ברקע: ממשיכים לסרוק בזמן שהשיוך נשלח ---------- */
+const TQ = {jobs: [], busy: false};
+function tqHtml() { return `<div id="tq" class="tq" aria-live="polite">${tqInner()}</div>`; }
+function tqInner() {
+  const n = s => TQ.jobs.filter(j => j.st === s).length, bad = TQ.jobs.filter(j => j.st === "bad");
+  if (!TQ.jobs.length) return "";
+  return `<div class="tq-sum"><span class="mst ok">✔ ${n("ok")}</span>${n("wait") + n("run") ? `<span class="mst wait">בשליחה ${n("wait") + n("run")}</span>` : ""}${bad.length ? `<span class="mst bad">נכשלו ${bad.length}</span>` : ""}</div>` +
+    bad.map(j => `<div class="tq-bad"><span><b class="num">${esc(j.tag)}</b> → ${esc(j.name)}<br><span class="mut">${esc(j.msg || "")}</span></span><button class="btn" type="button" data-retry="${j.id}">שוב</button></div>`).join("");
+}
+function tqDraw() {
+  const el = $("#tq");
+  if (!el) return;
+  el.innerHTML = tqInner();
+  qa("[data-retry]", el).forEach(b => b.onclick = () => { const j = TQ.jobs.find(x => x.id === +b.dataset.retry); if (j) { j.st = "wait"; j.tries = 0; tqRun(); } });
+}
+function tqAdd(job) { TQ.jobs.push(Object.assign({id: Date.now() + Math.random(), st: "wait", tries: 0}, job)); tqDraw(); tqRun(); }
+async function tqRun() {
+  if (TQ.busy) return;
+  TQ.busy = true;
+  try {
+    for (;;) {
+      const j = TQ.jobs.find(x => x.st === "wait");
+      if (!j) break;
+      j.st = "run"; tqDraw();
+      const r = await runTask("esl_assign", {plu: j.plu, tag: j.tag, name: j.name});
+      if (r.ok) { j.st = "ok"; if (TAGS) TAGS.tagmap[j.tag] = String(j.plu); }
+      else { j.msg = r.msg; j.st = r.pending ? "bad" : (++j.tries < 2 ? "wait" : "bad"); }
+      if (j.st === "wait") await new Promise(res => setTimeout(res, 4000));
+      tqDraw();
+    }
+  } finally { TQ.busy = false; }
+}
+
+/* ---------- שיוך תג למוצר: מצלמה קטנה, כרטיס מוצר וכרטיס תג, אישור → נשלח ברקע והמסך מתאפס ---------- */
+async function mTagProd(body) {
+  body(`<div class="tscan"><div id="tcam"></div>
+      <div class="tcards"><div class="tcard" id="tcP"></div><div class="tcard" id="tcT"></div></div>
+      <div id="twarn"></div>
+      <div class="tbar"><button class="btn mob-big" type="button" id="tfin">סיום</button><button class="btn amber mob-big" type="button" id="tok" disabled>אישור</button></div>
+      ${tqHtml()}</div>`);
+  await tProducts();
+  let S = {p: null, tag: "", info: null};
+  const draw = () => {
+    const p = S.p, t = S.info && tagNowText(S.info);
+    $("#tcP").innerHTML = `<span class="tcl">מוצר</span>` + (p ? `<b>${esc(p.name)}</b><span class="num">${p.plu} · ${money(p.price)} ₪</span><span class="mut">${p.group ? "קבוצה " + esc(p.group) : "בלי קבוצה"}</span>`
+      : `<span class="mut">סורקים את הברקוד של המוצר</span>`);
+    $("#tcP").classList.toggle("set", !!p);
+    $("#tcT").innerHTML = `<span class="tcl">תג</span>` + (S.tag ? `<b class="num">${esc(S.tag)}</b><span class="mut">${t ? "מציג עכשיו: " + esc(t.txt) : ""}</span>`
+      : `<span class="mut">סורקים את הברקוד שעל התג</span>`);
+    $("#tcT").classList.toggle("set", !!S.tag);
+    const w = [];
+    if (t && t.kind === "lock") w.push(`<p class="tag-err">${ICON_LOCK} התג נעול – לא משמש לתגי מחיר</p>`);
+    else if (t && t.kind === "promo") w.push(`<p class="tag warn">זה תג מבצע – אחרי השיוך הוא יציג את המוצר והמבצע יישאר בלי התג הזה</p>`);
+    if (p && t && t.plu === String(p.plu)) w.push(`<p class="tag ok">התג כבר מציג את המוצר הזה</p>`);
+    $("#twarn").innerHTML = w.join("");
+    $("#tok").disabled = !(p && S.tag) || (t && t.kind === "lock");
+  };
+  const reset = () => { S = {p: null, tag: "", info: null}; draw(); };
+  const onCode = c => {
+    const t = tagIdOf(c);
+    if (t) { S.tag = t; S.info = tagLookup(t); return draw(); }
+    const p = productOf(mfind, c);
+    if (!p) return toast(`לא נמצא מוצר לברקוד ${c}`);
+    S.p = p; draw();
+  };
+  camBox($("#tcam"), onCode, "מכוונים את הברקוד לתוך המסגרת");
+  $("#tfin").onclick = () => { location.hash = "#tags"; };
+  $("#tok").onclick = () => {
+    const t = S.info && tagNowText(S.info);
+    if (t && t.plu === String(S.p.plu)) { toast(`התג ${S.tag} כבר מציג את ${S.p.name}`); return reset(); }
+    tqAdd({plu: S.p.plu, tag: S.tag, name: S.p.name});
+    toast(`נשלח ברקע: תג ${S.tag} → ${S.p.name}`);
+    reset();
+  };
+  draw();
+}
+
+/* ---------- שיוך תג למבצע: רשימת המבצעים מהקופה – החלף / הוסף תג / עיצוב / הסר מהתג ---------- */
+function pcPrice(p) {
+  const pr = `<b class="pc-pr num">${esc(String(p.TXT2))}</b>`;
+  return p.kind === "qty" ? `<span class="num pc-q">${esc(String(p.TXT4))}</span> ${esc(p.TXT)} ${pr} <span class="pc-c">${esc(p.TXT3)}</span>`
+    : `${esc(p.TXT)} ${pr} <span class="pc-c">${esc(p.TXT3)}</span>`;
+}
+function pcHead(st, p) {
+  if (!p.tags.length) return `<span class="tag warn">אין תג – המבצע לא מוצג</span>`;
+  const byLoc = {};
+  p.tags.forEach(t => (byLoc[t.location] ||= []).push(t));
+  return Object.entries(byLoc).map(([l, ts]) => `<span class="pc-loc"><b>${esc(st.locations[l] || l)}</b> · עיצוב <span class="num">${ts[0].design ?? "—"}</span></span>`).join(" ");
+}
+async function mTagPromo(body, qv) {
+  if (!canPromo()) return body(`<p class="tag-err">אין הרשאה לתגי מבצע</p>`);
+  const st = PTS;
+  if (!st) return body(`<p class="mut">עוד לא התקבל מהחנות מצב תגי המבצע. נסו שוב בעוד כמה דקות.</p>`);
+  body(`<div class="pc-top"><input type="search" id="pcq" placeholder="חיפוש מבצע" aria-label="חיפוש מבצע" value="${esc(qv || "")}"></div>
+    ${st.mode === "write" ? "" : '<p class="mob-note">מצב בדיקה: השיוך נשמר אצלנו, אבל שום דבר לא נשלח לשרת התגים.</p>'}
+    <div id="pcl" class="mob-list"></div>`);
+  const draw = () => {
+    const qq = $("#pcq").value.trim();
+    const ps = st.promos.filter(p => !qq || p.name.includes(qq));
+    $("#pcl").innerHTML = ps.map(p => `<div class="pcard ${p.tags.length ? "on" : "none"}" data-pid="${esc(p.promo_id)}">
+        <div class="pc-h"><span>${pcHead(st, p)}</span><span class="num pc-tags">${p.tags.map(t => esc(t.tag)).join(" · ")}</span></div>
+        <b class="pc-n">${esc(p.name)}</b>
+        <div class="pc-p">${pcPrice(p)}</div>
+        <p class="pc-s">${esc(p.TXT1)}</p>
+        ${p.txt1_too_long ? `<p class="pc-s" style="color:var(--bad)">האותיות הקטנות ארוכות מדי לשרת התגים – התג לא יתעדכן. לקצר בכללי המבצעים.</p>` : ""}
+        <div class="pc-b">${p.tags.length ? `<button class="btn" type="button" data-act="replace">החלף</button><button class="btn" type="button" data-act="add">הוסף תג</button>
+          <button class="btn" type="button" data-act="design">עיצוב</button><button class="btn danger" type="button" data-act="remove">הסר מהתג</button>`
+          : `<button class="btn amber" type="button" data-act="add">שיוך תג</button>`}</div></div>`).join("")
+      || '<div class="mut">אין מבצעים פעילים בקופה</div>';
+    if (!qq) {
+      $("#pcl").insertAdjacentHTML("beforeend", (st.free_tags.length ? `<h3>תגים פנויים (המבצע שלהם הסתיים)</h3>` + st.free_tags.map(t => `<div class="pcard free">
+          <div class="pc-h"><span>${esc(t.location_name)}</span><span class="num pc-tags">${esc(t.tag)}</span></div>
+          <span class="mut">${t.ended_name ? "היה: " + esc(t.ended_name) + " – " : ""}מחכה למבצע חדש</span>
+          <div class="pc-b"><button class="btn danger" type="button" data-free="${esc(t.tag)}">הסר מהתג</button></div></div>`).join("") : "")
+        + st.locked.map(x => `<div class="pcard locked"><div class="pc-h"><span>${ICON_LOCK} נעול${x.item ? ` · פריט <span class="num">${esc(x.item)}</span>` : ""}</span><span class="num pc-tags">${esc(x.tag)}</span></div>
+          <b class="pc-n">${esc(x.name)}</b>${x.text ? `<p class="pc-s">${esc(x.text)}</p>` : ""}<span class="mut">תג קבוע – לא משנים אותו מכאן</span></div>`).join(""));
+    }
+    qa("#pcl [data-act]").forEach(b => b.onclick = () => {
+      const p = st.promos.find(x => x.promo_id === b.closest("[data-pid]").dataset.pid), a = b.dataset.act;
+      if (a === "replace" || a === "add") return mPromoScan(body, st, p, a);
+      if (a === "design") return promoDesign(body, st, p);
+      if (a === "remove") return promoRemove(body, st, p);
+    });
+    qa("#pcl [data-free]").forEach(b => b.onclick = () => promoRemove(body, st, null, b.dataset.free));
+  };
+  $("#pcq").oninput = draw; draw();
+}
+const backToPromos = async (body) => { camStop(); closeSheet(); await loadTags(true); mTagPromo(body); };
+function removeNote(st) {
+  return st.empty_item ? `התג יחזור לברירת המחדל (פריט <span class="num">${esc(st.empty_item)}</span> – לוגו)`
+    : "התג ייצא מהרשימה, אבל ימשיך להציג את המבצע עד ששייכים אותו למשהו אחר (לא הוגדר פריט ברירת מחדל)";
+}
+const waitMsg = '<p class="cloud-wait">נשלח למחשב בחנות… (עד כ-15 שניות)</p>';
+
+/* החלף / הוסף תג: למעלה מצלמה, למטה המבצע; אחרי סריקה – מה התג מציג עכשיו ומה יקרה; "שמור" → חזרה לרשימה */
+function mPromoScan(body, st, p, mode) {
+  const rep = mode === "replace";
+  body(`<div class="tscan"><div class="pc-sub"><button class="link" type="button" id="psback">← מבצעים</button><b>${rep ? "החלפת תג" : "הוספת תג"}</b></div>
+      <div id="pscam"></div>
+      <div class="pcard on mini"><b class="pc-n">${esc(p.name)}</b><div class="pc-p">${pcPrice(p)}</div>
+        <span class="mut">${p.tags.length ? "התגים עכשיו: " + p.tags.map(t => `<span class="num">${esc(t.tag)}</span> (${esc(t.location_name)})`).join(", ") : "אין תג עדיין"}</span></div>
+      <div class="tcard" id="psT"></div><div id="psloc"></div><div id="pswhat"></div>
+      <div class="tbar"><button class="btn mob-big" type="button" id="pscancel">ביטול</button><button class="btn amber mob-big" type="button" id="pssave" disabled>שמור</button></div></div>`);
+  let S = {tag: "", info: null, loc: "", busy: false};
+  const draw = () => {
+    const t = S.info && tagNowText(S.info);
+    $("#psT").innerHTML = `<span class="tcl">תג</span>` + (S.tag ? `<b class="num">${esc(S.tag)}</b><span class="mut">${t ? "מציג עכשיו: " + esc(t.txt) : ""}</span>`
+      : `<span class="mut">סורקים את הברקוד שעל התג</span>`);
+    $("#psT").classList.toggle("set", !!S.tag);
+    $("#psloc").innerHTML = S.tag ? `<div class="seg" role="radiogroup" aria-label="איפה התג תלוי">${Object.entries(st.locations).map(([k, n]) =>
+      `<button type="button" role="radio" aria-checked="${S.loc === k}" class="${S.loc === k ? "on" : ""}" data-l="${k}">${esc(n)}</button>`).join("")}</div>` : "";
+    qa("#psloc [data-l]").forEach(b => b.onclick = () => { S.loc = b.dataset.l; draw(); });
+    const w = [];
+    if (t && t.kind === "lock") w.push(`<p class="tag-err">${ICON_LOCK} התג נעול – אי אפשר לשייך אותו למבצע</p>`);
+    else if (S.tag) {
+      const already = p.tags.find(x => x.tag === S.tag);
+      if (t && t.kind === "product") w.push(`<p class="tag warn">זה תג מחיר של מוצר – אחרי השמירה המוצר יישאר בלי התג הזה</p>`);
+      if (!S.loc) w.push(`<p class="tag warn">לבחור איפה התג תלוי (במקפיא התצוגה הפוכה)</p>`);
+      const others = p.tags.filter(x => x.tag !== S.tag);
+      w.push(`<div class="what"><b>מה יקרה בשמירה:</b><ul><li>תג <span class="num">${esc(S.tag)}</span> יציג את "${esc(p.name)}"${S.loc ? " · " + esc(st.locations[S.loc]) : ""}${already ? " (כבר על המבצע – רק מיקום/רענון)" : ""}</li>
+        ${rep && others.length ? others.map(o => `<li>תג <span class="num">${esc(o.tag)}</span>: ${removeNote(st)}</li>`).join("") : ""}
+        ${!rep && others.length ? `<li>התגים האחרים של המבצע נשארים: ${others.map(o => `<span class="num">${esc(o.tag)}</span>`).join(", ")}</li>` : ""}</ul></div>`);
+    }
+    if (S.busy) w.push(waitMsg);
+    $("#pswhat").innerHTML = w.join("");
+    $("#pssave").disabled = !S.tag || !S.loc || S.busy || (t && t.kind === "lock");
+  };
+  const onCode = c => {
+    const t = tagIdOf(c);
+    if (!t) return toast("זה לא ברקוד של תג (9 ספרות, או 12)");
+    const known = p.tags.find(x => x.tag === t), info = tagLookup(t);
+    S = {tag: t, info, loc: (known && known.location) || (info.promo_link && info.promo_link.location) || (p.tags[0] && p.tags[0].location) || "", busy: false};
+    draw();
+  };
+  camBox($("#pscam"), onCode, "מכוונים את הברקוד של התג לתוך המסגרת");
+  $("#psback").onclick = $("#pscancel").onclick = () => backToPromos(body);
+  $("#pssave").onclick = async () => {
+    S.busy = true; draw();
+    const r = await runTask("promo_link", {promo: p.promo_id, tag: S.tag, location: S.loc, mode: rep ? "replace" : "add", name: p.name});
+    if (!r.ok) { toast(r.msg || "לא הצליח"); S.busy = false; draw(); return; }
+    const fr = (r.freed || []).filter(f => f.ok).map(f => f.tag), bad = (r.freed || []).filter(f => !f.ok);
+    toast(`✔ תג ${r.tag || S.tag} → ${r.promo || p.name}${r.location_name ? " · " + r.location_name : ""}${fr.length ? ` · פונו: ${fr.join(", ")}` : ""}${bad.length ? ` · לא פונו: ${bad.map(f => f.tag).join(", ")}` : ""}${r.msg ? " (" + r.msg + ")" : ""}`);
+    backToPromos(body);
+  };
+  draw();
+}
+
+/* עיצוב: לכל תג של המבצע – חלביה / מקפיא. "ק"ג ב-" / "רק ב-" נקבע לבד מהמבצע */
+function promoDesign(body, st, p) {
+  openSheet(`<div class="card-h"><div><span class="mut">עיצוב התג</span><h2>${esc(p.name)}</h2></div><button class="link" data-close type="button">סגירה</button></div>
+    <p class="mut">"${esc(p.kind_name)}" נקבע לבד מהמבצע. כאן בוחרים רק איפה כל תג תלוי – במקפיא התצוגה הפוכה.</p>
+    <div class="mob-list">${p.tags.map(t => `<div class="mcard"><b class="num">${esc(t.tag)}</b><span class="mut">עכשיו: ${esc(t.location_name)} · עיצוב <span class="num">${t.design ?? "—"}</span></span>
+      <div class="seg">${Object.entries(st.locations).map(([k, n]) => `<button type="button" class="${t.location === k ? "on" : ""}" data-t="${esc(t.tag)}" data-l="${k}" ${t.location === k ? "disabled" : ""}>${esc(n)}</button>`).join("")}</div></div>`).join("")}</div><div id="shw"></div>`);
+  qa("#sheetIn [data-close]").forEach(b => b.onclick = closeSheet);
+  qa("#sheetIn [data-t]").forEach(b => b.onclick = async () => {
+    qa("#sheetIn [data-t]").forEach(x => x.disabled = true); $("#shw").innerHTML = waitMsg;
+    const r = await runTask("promo_location", {tag: b.dataset.t, location: b.dataset.l});
+    toast(r.ok ? `✔ תג ${r.tag || b.dataset.t} → ${r.location_name || st.locations[b.dataset.l]}${r.msg ? " (" + r.msg + ")" : ""}` : (r.msg || "לא הצליח"));
+    backToPromos(body);
+  });
+}
+
+/* הסר מהתג: התג חוזר לברירת המחדל (לוגו) */
+function promoRemove(body, st, p, oneTag) {
+  const tgs = oneTag ? [{tag: oneTag, location_name: ""}] : p.tags;
+  openSheet(`<div class="card-h"><div><span class="mut">הסרה מהתג</span><h2>${p ? esc(p.name) : "תג פנוי"}</h2></div><button class="link" data-close type="button">ביטול</button></div>
+    <p>${removeNote(st)}.</p>${p && p.tags.length === 1 ? `<p class="tag-err">זה התג היחיד של "${esc(p.name)}" – המבצע לא יוצג על אף תג.</p>` : ""}
+    <div class="mob-list">${tgs.map(t => `<div class="mcard"><b class="num">${esc(t.tag)}</b>${t.location_name ? `<span class="mut">${esc(t.location_name)}</span>` : ""}
+      <button class="btn danger mob-big" type="button" data-rm="${esc(t.tag)}">להסיר מהתג הזה</button></div>`).join("")}</div><div id="shw"></div>`);
+  qa("#sheetIn [data-close]").forEach(b => b.onclick = closeSheet);
+  qa("#sheetIn [data-rm]").forEach(b => b.onclick = async () => {
+    qa("#sheetIn [data-rm]").forEach(x => x.disabled = true); $("#shw").innerHTML = waitMsg;
+    const r = await runTask("promo_unlink", {tag: b.dataset.rm});
+    toast(r.ok ? `✔ תג ${r.tag || b.dataset.rm} הוסר${r.msg ? " (" + r.msg + ")" : ""}` : `לא הוסר: ${r.msg || ""}`);
+    backToPromos(body);
+  });
+}
