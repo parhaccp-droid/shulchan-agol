@@ -4,6 +4,7 @@
 .rcv-row2 .btn{display:grid;place-items:center;text-align:center;text-decoration:none;width:100%;min-height:52px}
 .rcv-photo{cursor:pointer;min-height:170px}
 .rcv-photo:focus-within{border-color:var(--amber)}
+.rcv-pages{display:block;text-align:center;padding:10px 4px;cursor:pointer;min-height:44px}
 .rcv-doc{text-decoration:none}
 .rcv-doc .tag{justify-self:start;margin-top:2px}
 .rcv-form{display:grid;gap:10px}
