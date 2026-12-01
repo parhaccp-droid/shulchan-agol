@@ -1,0 +1,46 @@
+/* מודול רווחיות – שפת "תווית": קווים דקים, פינות 2px, ענבר רק למה שדורש פעולה, מספרים ב-IBM Plex Mono */
+.pf{display:grid;gap:10px}
+.pf-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.pf-h h2{margin-bottom:0}
+.pf-small{font-size:13px}
+.pf-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pf-row input[type=date]{width:auto;flex:1;min-width:150px;font-family:var(--f-n)}
+.pf-chk{display:flex;align-items:center;gap:8px;min-height:48px;font-weight:600;cursor:pointer}
+.pf-chk input{width:22px;height:22px;min-height:0;accent-color:var(--amber)}
+.pf-filters input{flex:2;min-width:160px}
+.pf-filters select{flex:1;min-width:140px;min-height:48px;background:var(--card);color:var(--ink);border:1px solid var(--rule);border-radius:var(--r);padding:0 10px;font:inherit}
+.pf-views,.pf-groups{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pf-chip{border:1px solid var(--ink);background:var(--card);color:var(--ink);border-radius:var(--r);padding:6px 12px;min-height:40px;font:inherit;font-size:14px;cursor:pointer}
+.pf-chip.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:700}
+.pf-chip.add{border-style:dashed}
+.pf-kpis .kpi b{font-size:24px}
+.pf-leaks{display:grid;gap:10px}
+.pf-leak{display:grid;gap:6px;background:var(--card);border:1px solid var(--rule);border-top:3px solid var(--amber);border-radius:var(--r);padding:10px 12px}
+.pf-leak>b{font-size:16px}
+.pf-leak .row{background:var(--paper);font:inherit;color:inherit}
+.pf-leak .row b{white-space:nowrap}
+.pf-table{display:grid;gap:4px}
+.pf-r{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:2px 10px;align-items:center;text-align:start;width:100%;
+  background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;font:inherit;color:inherit;cursor:pointer}
+div.pf-r{cursor:default;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr)}
+.pf-r:hover{border-color:var(--ink)}
+.pf-n{font-weight:600;overflow-wrap:anywhere}
+.pf-n small,.pf-v small{display:block;font:400 12px var(--f-b);color:var(--ink-2)}
+.pf-v{text-align:end;font-weight:600}
+.pf-v small{font-family:var(--f-n)}
+.pf-bar{grid-column:1/-1;height:4px;background:var(--rule-2);border-radius:var(--r);overflow:hidden}
+.pf-bar i{display:block;height:100%;background:var(--ink)}
+.pf-bar i.neg{background:var(--bad)}
+.pf-facts{grid-template-columns:auto 1fr}
+.pf-facts dd.num{font-family:var(--f-n)}
+.pf-sim,.pf-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.pf-sim label,.pf-set label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.pf-sim input,.pf-set input,.pf-rec input{font-family:var(--f-n);font-size:18px}
+.pf-rec{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center}
+.pf-rec input{min-height:44px;padding:8px}
+@media (max-width:520px){
+  .pf-r{grid-template-columns:minmax(0,1fr) auto}
+  .pf-r .pf-v:nth-of-type(2){grid-column:2}
+  div.pf-r{grid-template-columns:minmax(0,1fr) auto}
+  .pf-kpis{grid-template-columns:1fr 1fr}
+}
