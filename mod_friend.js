@@ -12,10 +12,19 @@
     list_pending_actions: "בודק מה ממתין", query_module: "קורא נתונים", save_my_view: "שומר העדפה",
     propose_product_change: "מכין שינוי במוצר", propose_screen_access: "מכין שינוי הרשאה",
     propose_alert_rule: "מכין כלל התראה", propose_dev_request: "מכין בקשת פיתוח",
+    propose_label_image: "מכין תמונה למדבקה", get_scale_state: "בודק מה יש במשקלים",              // 0093
+    preview_label: "מצייר את המדבקה בחנות", propose_scale_format: "מכין שינוי בפורמט המשקל",
+    create_reminder: "קובע תזכורת", list_reminders: "בודק תזכורות", cancel_reminder: "מבטל תזכורת",   // 0094
+    get_packer_items: "קורא את מכונות האריזה", get_packer_formats: "בודק פורמטים במכונה",          // 0095
+    preview_packer_label: "מצייר את המדבקה בחנות", propose_packer_change: "מכין שינוי במכונת האריזה",
+    get_packer_task: "בודק מה קרה בחנות",
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
-  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], dev_request: ["owner"] };
-  const KIND_HE = { product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", dev_request: "בקשת פיתוח" };
+  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"] };
+  const KIND_HE = { product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
+  // מצב משימה בחנות (תמונה במדבקה) – friend_task_state
+  const TASK_HE = { approved: "ממתין למחשב בחנות…", delivered: "המחשב בחנות עובד על זה…", reported: "הוכן בחנות – מצב דיווח, לא נכתב למשקל",
+    done: "בוצע במשקל ואומת – אפשר להדפיס את מוצר הניסיון", failed: "נכשל בחנות", rejected: "החנות דחתה את המשימה" };
   const STATUS_HE = { pending: "ממתין לאישור", applied: "בוצע", failed: "נכשל", rejected: "נדחה", expired: "פג תוקף" };
   const SUGGEST = {
     owner: ["איך המכירות היום מול שבוע שעבר?", "יש מכשיר שלא תקין?", "אילו מוצרים בלי כשרות בכרטיס?", "תן ליאיר לראות את המלאי"],
@@ -135,11 +144,35 @@
         <td class="fr-from">${c.from == null ? `<span class="mut">ריק</span>` : esc(c.from)}</td><td aria-hidden="true">←</td><td class="fr-to">${esc(c.to ?? "ריק")}</td></tr>`).join("")}</tbody></table>` : ""}</div>
       ${a.kind === "product_cloud" && live ? `<p class="fr-small mut">אחרי האישור – יורד לחנות במשימה שהבעלים מאשר.</p>` : ""}
       ${a.status === "failed" && a.result && a.result.error ? `<p class="tag-err">${esc(a.result.error)}</p>` : ""}
+      ${(a.kind === "label_image" || a.kind === "scale_format") && live ? `<p class="fr-small mut">אחרי האישור – יורד למחשב בחנות, שמגבה, כותב רק לפורמט זמני או לפורמט הניסיון, ומאמת בקריאה חוזרת.</p>` : ""}
+      ${(a.kind === "label_image" || a.kind === "scale_format") && a.status === "applied" ? `<div class="fr-task" data-task="${esc(a.id)}"><p class="fr-small mut">בודק מה קורה בחנות…</p></div>` : ""}
       ${live ? (can ? `<div class="fr-act-b"><button class="btn" data-no type="button">דחה</button><button class="btn amber" data-yes type="button">${a.kind === "dev_request" ? "שלח לפיתוח" : "אשר"}</button></div>`
         : `<p class="fr-small mut">ממתין לאישור של ${a.kind === "screen_access" || a.kind === "dev_request" ? "הבעלים" : "מנהל או הבעלים"}.</p>`) : ""}
     </article>`;
   }
+  // תמונה במדבקה: מצב המשימה בחנות ותצוגה מקדימה (רענון כל 5 שניות עד מצב סופי, עד 5 דקות)
+  function watchTask(box, n = 0) {
+    if (!box.isConnected) return;
+    sb.rpc("friend_task_state", { p_action: box.dataset.task }).then(({ data, error }) => {
+      if (!box.isConnected) return;
+      if (error) { box.innerHTML = `<p class="fr-small mut">${esc(error.message)}</p>`; return; }
+      const st = data && data.state, r = (data && data.result) || {};
+      const fin = ["reported", "done", "failed", "rejected"].includes(st);
+      const fm = r.format || r.slot, im = (r.image && r.image.mm) || r.mm, len = r.length_mm || r.height_mm;
+      const facts = [fm && r.machine ? `${fm} במשקל ${r.machine}` : "", r.op === "temp_create" && r.plu ? `מוצר ניסיון ${r.plu} (היה ${r.orig_format})` : "",
+        r.op === "restore" && r.back_to ? `מוצר ${r.plu} חזר ל-${r.back_to}` : "", im ? `תמונה ${im[0]}×${im[1]} מ"מ` : "",
+        len ? `אורך המדבקה ${len[0]}→${len[1]} מ"מ` : "", r.verified ? "אומת בקריאה חוזרת" : "",
+        r.backup ? "יש גיבוי" : ""].filter(Boolean).join(" · ");
+      box.innerHTML = `<p class="fr-small"><b>${esc(TASK_HE[st] || "ממתין למחשב בחנות…")}</b></p>
+        ${facts ? `<p class="fr-small mut num">${esc(facts)}</p>` : ""}
+        ${r.error ? `<p class="tag-err">${esc(r.error)}</p>` : ""}
+        ${r.note ? `<p class="fr-small mut">${esc(r.note)}</p>` : ""}
+        ${r.preview_png_b64 ? `<img class="fr-preview" alt="תצוגה מקדימה של המדבקה" src="data:image/png;base64,${r.preview_png_b64.replace(/[^A-Za-z0-9+/=]/g, "")}" style="display:block;max-width:100%;width:228px;border:1px solid currentColor;border-radius:2px;background:#fff;margin-top:6px">` : ""}`;
+      if (!fin && n < 60) setTimeout(() => watchTask(box, n + 1), 5000);
+    });
+  }
   function wire(root) {
+    root.querySelectorAll(".fr-task[data-task]").forEach((b) => watchTask(b));
     root.querySelectorAll(".fr-act[data-a]").forEach((el) => {
       const id = el.dataset.a;
       const yes = el.querySelector("[data-yes]"), no = el.querySelector("[data-no]");
@@ -152,7 +185,11 @@
     const { data, error } = await sb.rpc("friend_decide", { p_action: id, p_approve: approve });
     if (error) { say(error.message); el.querySelectorAll("button").forEach((b) => (b.disabled = false)); return; }
     const { data: a } = await sb.from("friend_actions").select("id,kind,title,summary,changes,status,result,thread_id").eq("id", id).single();
-    if (a) { el.outerHTML = actionCard(a); }
+    if (a) {
+      const parent = el.parentElement; el.outerHTML = actionCard(a);
+      const nb = parent && parent.querySelector(`.fr-task[data-task="${CSS.escape(id)}"]`);
+      if (nb) watchTask(nb);
+    }
     say({ applied: "בוצע ונרשם ביומן", rejected: "נדחה", failed: "לא בוצע – הסיבה בכרטיס", expired: "פג תוקף – לבקש מחדש" }[data && data.status] || "נשמר");
   }
 
@@ -324,6 +361,12 @@
           else if (ev.t === "reset") { buf = ""; paint(); }
           else if (ev.t === "tool") { cur.querySelector(".fr-tool").textContent = (TOOL_HE[ev.name] || "עובד") + "…"; if (buf) { cur.classList.remove("live"); log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"></div><div class="fr-tool mut">${esc(TOOL_HE[ev.name] || "עובד")}…</div></div>`); cur = log.lastElementChild; buf = ""; paint(); } }
           else if (ev.t === "action") { cur.insertAdjacentHTML("beforebegin", actionCard(ev.action)); wire(log); }
+          else if (ev.t === "images") {   // 0095 – תצוגה מקדימה של מדבקה מהחנות (לפני / אחרי)
+            const pics = (ev.images || []).filter((p) => /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.src || ""));
+            if (pics.length) cur.insertAdjacentHTML("beforebegin", `<div class="fr-pics">${pics.map((p) =>
+              `<figure><img src="${p.src}" alt="${esc(p.caption || "")}"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}${
+              ev.note ? `<div class="mut fr-pics-note">${esc(ev.note)}</div>` : ""}</div>`);
+          }
           else if (ev.t === "pref") say(`נשמר: ${ev.label}`);
           else if (ev.t === "quota") { if (ev.event === "alert80") say("המכסה החודשית של החבר ב־80%"); usage(); }
           else if (ev.t === "error") { buf += (buf ? "\n\n" : "") + ev.text; paint(); cur.classList.add("err"); }
