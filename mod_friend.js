@@ -17,6 +17,8 @@
     get_packer_items: "קורא את מכונות האריזה", get_packer_formats: "בודק פורמטים במכונה",          // 0095
     preview_packer_label: "מצייר את המדבקה בחנות", propose_packer_change: "מכין שינוי במכונת האריזה",
     get_packer_task: "בודק מה קרה בחנות",
+    get_label_profile: "בודק אם אני מכיר את המדבקה", set_label_background: "שומר את עיצוב המדבקה",
+    calibrate_label: "משווה לצילום של המדבקה", sync_label_profiles: "שולח את פרופילי המדבקה לחנות",
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
   const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"] };
@@ -249,6 +251,7 @@
       else if (t === "application/pdf" || ext === "pdf") {
         if (f.size > LIM.pdfBytes) throw new Error(`הקובץ ${n} גדול מדי (${kb(f.size)}). עד ${kb(LIM.pdfBytes)}.`);
         items = [{ kind: "pdf", name: n, media_type: "application/pdf", data: await fileB64(f), label: `${n} · ${kb(f.size)}` }];
+        items = items.concat(await pdfPageImages(f, n));   // עיצוב מדבקה ב-PDF → גם תמונה (רקע לפרופיל המדבקה, 0101)
       } else if (["xlsx", "xls"].includes(ext) || /spreadsheet|excel/.test(t)) items = [await excelItem(f, n)];
       else if (t.startsWith("text/") || ["csv", "txt", "tsv", "json"].includes(ext)) {
         let s = await f.text(); const cut = s.length > LIM.textChars; if (cut) s = s.slice(0, LIM.textChars);
@@ -290,6 +293,26 @@
     }
     URL.revokeObjectURL(v.src);
     return out;
+  }
+  /* עמודים ראשונים של PDF כתמונה (pdf.js) – כדי שהחבר יוכל לשמור עיצוב מדבקה כרקע. נכשל → רק ה-PDF, בלי הודעה */
+  async function pdfPageImages(f, n, maxPages = 2) {
+    try {
+      const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+      if (!window.pdfjsLib) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = base + "pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
+      const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+      const out = [];
+      for (let p = 1; p <= Math.min(maxPages, doc.numPages); p++) {
+        const page = await doc.getPage(p), v0 = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: Math.min(4, LIM.imgSide / Math.max(v0.width, v0.height)) });
+        const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, viewport: vp }).promise;
+        const j = toJpeg(c, c.width, c.height, LIM.imgSide);
+        out.push({ kind: "image", name: `${n} – עמוד ${p} (תמונה)`, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: `עמוד ${p}` });
+      }
+      return out;
+    } catch { return []; }
   }
   async function excelItem(f, n) {
     if (!window.XLSX) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = () => no(new Error("לא הצלחתי לטעון את קורא האקסל")); document.head.appendChild(s); });
