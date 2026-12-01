@@ -128,3 +128,33 @@ html.fr-kb{scroll-padding-bottom:80px}
 .fr-pics img{display:block;width:100%;height:auto;image-rendering:pixelated}
 .fr-pics figcaption{font-size:13px;color:#62625E;margin-top:4px;text-align:center}
 .fr-pics-note{flex-basis:100%;font-size:12px}
+
+/* תמונות בשיחה נפתחות במסך מלא */
+.fr .fr-pics img,.fr .fr-files img,.fr img.fr-preview,.fr .fr-t img{cursor:zoom-in}
+.fr .fr-pics img:focus-visible,.fr .fr-files img:focus-visible,.fr img.fr-preview:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.fr-pics figure{position:relative}
+.fr-pics figure::after{content:"";position:absolute;top:10px;inset-inline-start:10px;width:28px;height:28px;border-radius:2px;pointer-events:none;
+  background:#111 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FBFBF9' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='M15 15l5 5M10.5 8v5M8 10.5h5'/%3E%3C/svg%3E") center/18px no-repeat}
+
+/* המסך המלא – תמיד כהה (דיו), כדי שמדבקה לבנה תבלוט. ענבר = הלשונית הפעילה */
+html.fr-lb-on,html.fr-lb-on body{overflow:hidden}
+.fr-lb{position:fixed;inset:0;z-index:60;display:grid;grid-template-rows:auto auto 1fr auto;background:#111;color:#FBFBF9;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.fr-lb[hidden]{display:none}
+.fr-lb-top{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #FBFBF933}
+.fr-lb-cap{flex:1;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.fr-lb button{font:inherit;color:#FBFBF9;background:transparent;border:1.5px solid #FBFBF9;border-radius:2px;min-height:48px;min-width:48px;cursor:pointer}
+.fr-lb button:focus-visible{outline:3px solid #E8A317;outline-offset:2px}
+.fr-lb-x{font-size:30px;line-height:1;flex:none}
+.fr-lb-tabs{display:flex;justify-content:center;gap:8px;padding:8px 12px;overflow-x:auto}
+.fr-lb-tabs[hidden]{display:none}
+.fr-lb-tabs button{flex:1 1 0;max-width:220px;min-width:0;padding:6px 10px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fr-lb-tabs button[aria-selected="true"]{background:#E8A317;border-color:#E8A317;color:#111;font-weight:700}
+.fr-lb-stage{position:relative;overflow:hidden;touch-action:none;direction:ltr;cursor:grab;user-select:none;-webkit-user-select:none}
+.fr-lb-stage:active{cursor:grabbing}
+.fr-lb-stage img{position:absolute;left:0;top:0;max-width:none;max-height:none;transform-origin:0 0;background:#fff;-webkit-user-drag:none;user-select:none}
+.fr-lb-stage img.px{image-rendering:pixelated}
+.fr-lb-bar{display:flex;justify-content:center;gap:8px;padding:8px 12px;border-top:1px solid #FBFBF933}
+.fr-lb-bar button{font-size:24px;min-width:56px;min-height:52px}
+.fr-lb-bar button[hidden]{display:none}
+.fr-lb-bar [data-z="fit"]{font-family:var(--f-n);font-size:15px;min-width:76px}
