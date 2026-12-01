@@ -116,6 +116,17 @@ html.fr-kb{scroll-padding-bottom:80px}
 .fr-auto input{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--ink)}
 .fr-use p{margin:0 0 10px}
 
+/* משולב במסך אחר (מסך הבית): כותרת קטנה, פתיחה קומפקטית, השיחה לא תופסת את כל המסך */
+.fr-emb{max-width:none;gap:8px}
+.fr-emb .fr-head{border-top:1.5px solid var(--ink);padding-top:8px}
+.fr-emb .fr-title{font:700 30px/1 var(--f-d);color:var(--ink);letter-spacing:0;margin:0}
+.fr-emb .fr-hb .btn{min-height:40px;padding:6px 10px;font-size:14px;background:var(--card);color:var(--ink)}
+.fr-emb .fr-log{min-height:0}
+.fr-emb .fr-hello,.fr-emb .fr-wait{grid-template-columns:auto 1fr;justify-items:start;text-align:start;column-gap:12px;row-gap:2px;padding:12px 14px}
+.fr-emb .fr-hello .fr-seat,.fr-emb .fr-wait .fr-seat{width:40px;height:40px;grid-row:span 2;align-self:center}
+.fr-emb .fr-hello b,.fr-emb .fr-wait b{font-size:26px}
+.fr-emb .fr-wait p,.fr-emb .fr-wait .fr-sug{grid-column:1/-1}
+
 /* כפתור החבר מכל מסך */
 .fr-fab{position:fixed;inset-inline-start:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:7;display:flex;align-items:center;gap:6px;
   background:var(--ink);color:var(--paper);border-radius:var(--r);padding:10px 14px;min-height:48px;text-decoration:none;font-weight:700;border:1.5px solid var(--ink)}
@@ -141,6 +152,9 @@ html.fr-lb-on,html.fr-lb-on body{overflow:hidden}
 .fr-lb{position:fixed;inset:0;z-index:60;display:grid;grid-template-rows:auto auto 1fr auto;background:#111;color:#FBFBF9;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .fr-lb[hidden]{display:none}
+/* שורה קבועה לכל חלק: כשהלשוניות מוסתרות (תמונה אחת) – הבמה לא "יורדת" לשורת auto בגובה 0 */
+.fr-lb-top{grid-row:1}.fr-lb-tabs{grid-row:2}.fr-lb-stage{grid-row:3}.fr-lb-bar{grid-row:4}
+.fr-lb-err{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-size:16px;color:#FBFBF9}
 .fr-lb-top{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #FBFBF933}
 .fr-lb-cap{flex:1;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
 .fr-lb button{font:inherit;color:#FBFBF9;background:transparent;border:1.5px solid #FBFBF9;border-radius:2px;min-height:48px;min-width:48px;cursor:pointer}
