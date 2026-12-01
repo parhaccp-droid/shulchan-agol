@@ -175,8 +175,153 @@
       </div></article>`;
   }
 
+  /* ================================================================= כרטיס מוצר מלא (מסך "מוצרים") – לוגיקה טהורה
+     המקור: product_copy (pos = קופה, store = מסד המוצרים בחנות, cloud = רכיבים/אלרגנים/ערכים), והדוחות שהסוכן שולח:
+     scales_<משקל>, packers_<מכונה>(+_1.._n), tags, catalog_meta. העריכה = הצעת product_edit → אישור הבעלים → החנות. */
+  const NUTRITION = ["אנרגיה", "שומנים", "שומן רווי", "טראנס", "כולסטרול", "נתרן", "פחמימות", "סוכרים", "סיבים תזונתיים", "חלבונים"];
+  // זהה ל-core/product_edit.FIELDS בסוכן ול-private.product_edit_check (0110)
+  const CARD_FIELDS = [
+    {k: "full_name", he: "שם מלא", kind: "text", max: 120, src: ["store", "full_name_own"], hint: "ריק = השם המלא מהקופה"},
+    {k: "group_no", he: "קבוצה", kind: "group", src: ["store", "group"]},
+    {k: "kosher", he: "כשרות", kind: "seg", opts: ["חלק", "כשר", ""], src: ["store", "kosher"]},
+    {k: "storage", he: "טרי / קפוא", kind: "seg", opts: ["טרי", "קפוא", ""], src: ["store", "storage"]},
+    {k: "prep", he: "סוג מוצר", kind: "seg", opts: ["גולמי", "מתובל", "טחון", "טחון מתובל", ""], src: ["store", "prep"]},
+    {k: "use_by_days", he: "תוקף במשקלים", kind: "days", src: ["store", "use_by_own"], hint: "ריק = לפי הכללים · 0 = בלי \"לשימוש עד\""},
+    {k: "packer_use_by_days", he: "תוקף במכונות האריזה", kind: "days", src: ["store", "packer_use_by"]},
+    {k: "pack_date", he: "תאריך אריזה במדבקה", kind: "bool", src: ["store", "pack_date"]},
+    {k: "pack_time", he: "שעת אריזה במדבקה", kind: "bool", src: ["store", "pack_time"]},
+    {k: "tray_id", he: "מגש", kind: "tray", src: ["store", "tray_id"]},
+    {k: "storage_text", he: "הוראות אחסון", kind: "text", max: 200, src: ["store", "storage_text"]},
+    {k: "ingredients", he: "רכיבים", kind: "area", max: 3000, src: ["cloud", "ingredients"]},
+    {k: "allergens", he: "אלרגנים", kind: "text", max: 500, src: ["cloud", "allergens"]},
+    {k: "nutrition", he: "ערכים תזונתיים ל־100 גרם", kind: "nutrition", src: ["cloud", "nutrition"]}];
+
+  function parseJson(v) {
+    if (v == null || v === "") return null;
+    if (typeof v === "object") return v;
+    try { return JSON.parse(v); } catch (e) { return null; }
+  }
+  /** ערך השדה מכרטיס המוצר. known=false: הסוכן בחנות עוד לא שולח את השדה (לפני 1.1.38) – לא עורכים אותו. */
+  function fieldValue(p, f) {
+    const box = (p && p[f.src[0]]) || {};
+    if (f.src[0] === "store" && !(f.src[1] in box)) return {known: false, value: null};
+    let v = box[f.src[1]];
+    if (f.kind === "nutrition") v = parseJson(v) || {};
+    if (f.kind === "bool") v = v == null ? null : !!v;
+    if (f.kind === "seg" || f.kind === "text" || f.kind === "area") v = v == null ? "" : String(v);
+    if (f.kind === "days" || f.kind === "group" || f.kind === "tray") v = v === "" || v == null ? null : Number(v);
+    return {known: true, value: v};
+  }
+  /** ערך מהטופס → הערך שנשלח (כמו normalize בסוכן). שגיאה → {error}. */
+  function formValue(f, raw) {
+    if (f.kind === "text" || f.kind === "area") {
+      const s = String(raw == null ? "" : raw).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
+      return s.length > f.max ? {error: `עד ${f.max} תווים`} : {value: s};
+    }
+    if (f.kind === "seg") return f.opts.includes(raw || "") ? {value: raw || ""} : {error: "ערך לא מוכר"};
+    if (f.kind === "days") {
+      if (raw === "" || raw == null) return {value: null};
+      const d = Number(raw);
+      return Number.isInteger(d) && d >= 0 && d <= 999 ? {value: d} : {error: "ימים: מספר שלם 0–999"};
+    }
+    if (f.kind === "bool") return {value: !!raw};
+    if (f.kind === "group" || f.kind === "tray") {
+      if (raw === "" || raw == null) return f.kind === "tray" ? {value: null} : {error: "לבחור קבוצה"};
+      return {value: Number(raw)};
+    }
+    if (f.kind === "nutrition") {
+      const out = {};
+      for (const k of NUTRITION) { const s = String((raw || {})[k] == null ? "" : raw[k]).trim(); if (s) out[k] = s.slice(0, 40); }
+      return {value: out};
+    }
+    return {error: "שדה לא מוכר"};
+  }
+  const sameVal = (f, a, b) => f.kind === "nutrition" ? JSON.stringify(sortObj(a || {})) === JSON.stringify(sortObj(b || {}))
+    : (a == null || a === "") && (b == null || b === "") ? true : f.kind === "bool" ? !!a === !!b : String(a) === String(b);
+  function sortObj(o) { const r = {}; Object.keys(o).sort().forEach(k => { r[k] = o[k]; }); return r; }
+  function showVal(f, v, meta) {
+    if (v == null || v === "" || (f.kind === "nutrition" && !Object.keys(v || {}).length)) {
+      return f.k === "use_by_days" ? "לפי הכללים" : f.k === "full_name" ? "מהקופה" : "ריק";
+    }
+    if (f.kind === "bool") return v ? "כן" : "לא";
+    if (f.kind === "days") return v === 0 ? "בלי" : `${v} ימים`;
+    if (f.kind === "group") { const n = meta && meta.groups && meta.groups[String(v)]; return n ? `${v} · ${n}` : String(v); }
+    if (f.kind === "tray") { const t = meta && (meta.trays || []).find(x => x.id === v); return t ? t.name : String(v); }
+    if (f.kind === "nutrition") return Object.entries(v).map(([k, x]) => `${k} ${x}`).join(", ");
+    const s = String(v); return s.length > 60 ? s.slice(0, 60) + "…" : s;
+  }
+  /** form: {שדה: ערך גולמי}. מחזיר {fields: {שדה: ערך}, changes: [{field, he, from, to}], errors: {שדה: למה}} */
+  function cardDiff(p, form, meta) {
+    const fields = {}, changes = [], errors = {};
+    for (const f of CARD_FIELDS) {
+      if (!(f.k in form)) continue;
+      const cur = fieldValue(p, f);
+      if (!cur.known) continue;
+      const nv = formValue(f, form[f.k]);
+      if (nv.error) { errors[f.k] = nv.error; continue; }
+      if (sameVal(f, cur.value, nv.value)) continue;
+      fields[f.k] = nv.value;
+      changes.push({where: "מסד המוצרים", field: f.he, key: f.k, from: showVal(f, cur.value, meta), to: showVal(f, nv.value, meta)});
+    }
+    return {fields, changes, errors};
+  }
+  /** על אילו מכשירים השינוי משפיע (להסבר בכרטיס "מה ישתנה"). where: {scales:[], packers:[], tags:n, eslName} */
+  function cardEffects(fields, where, meta) {
+    const out = [], ks = Object.keys(fields || {});
+    const sc = (where.scales || []).join(" · "), pk = (where.packers || []);
+    const toScale = ["full_name", "group_no", "kosher", "storage", "prep", "use_by_days", "pack_date", "pack_time", "tray_id"];
+    if (sc && ks.some(k => toScale.includes(k))) out.push({where: `משקל ${sc}`, what: "מתעדכן לבד בסבב הבא (גיבוי לפני כתיבה, אימות אחרי). כשרות / אחסון / סוג מוצר משנים פורמט ותוקף לפי הכללים."});
+    if (ks.includes("group_no") && meta && meta.device_groups) {
+      const g = Number(fields.group_no);
+      for (const s of (meta.scales || [])) {
+        const inNew = (meta.device_groups[s] || []).includes(g), inNow = (where.scales || []).includes(s);
+        if (inNew !== inNow) out.push({where: `משקל ${s}`, what: inNew ? "המוצר ייכנס למשקל (הקבוצה החדשה משויכת אליו)" : "המוצר ייצא מהמשקל (הקבוצה החדשה לא משויכת אליו)"});
+      }
+    }
+    if (where.tags && ks.some(k => (k === "full_name" && where.eslName === "full") || k === "group_no")) out.push({where: `תגים (${where.tags})`, what: "מתעדכנים לבד מהמסד"});
+    if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
+    if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
+    return out;
+  }
+  function reportJson(r) { try { return r && r.body && JSON.parse(r.body.text); } catch (e) { return null; } }
+  /** מה יש במשקלים: [{machine, label, fmt, group, use_by, name}] */
+  function scalesOf(plu, snaps) {
+    const out = [];
+    for (const [m, s] of Object.entries(snaps || {})) {
+      const row = ((s && s.products) || []).find(r => String(r[0]) === String(plu));
+      if (row) out.push({machine: m, label: s.label || "", fmt: row[1], group: row[2], use_by: row[3], name: row[4]});
+    }
+    return out.sort((a, b) => a.machine.localeCompare(b.machine));
+  }
+  /** משקלים זהים (אותו פורמט, אותו שם ותוקף, אותה הגדרת פורמט) = תצוגה אחת */
+  function previewGroups(hits, snaps) {
+    const g = new Map();
+    for (const h of hits) {
+      const f = Object.assign({}, ((snaps[h.machine] || {}).formats || {})[h.fmt] || {}); delete f.products;
+      const key = JSON.stringify([h.fmt, h.name, h.use_by, sortObj(f)]);
+      if (!g.has(key)) g.set(key, []);
+      g.get(key).push(h);
+    }
+    return [...g.values()].map(list => ({machines: list.map(x => x.machine), first: list[0]}));
+  }
+  /** מה יש במכונות האריזה: pk = {מכונה: {meta, items}} → [{machine, item, ...}] לפי הקוד שבברקוד */
+  function packersOf(plu, pk) {
+    const out = [];
+    for (const [m, x] of Object.entries(pk || {})) {
+      for (const it of (x.items || [])) if (String(it.k) === String(plu)) out.push({machine: m, label: (x.meta || {}).label || "", item: it.i, fmt: it.f, name: (it.n || []).join(" "), title: (it.t || []).join(" "), use_by: it.u, kosher: it.ks || ""});
+    }
+    return out;
+  }
+  /** תגים שמציגים את המוצר: [{tag, sent, promo, locked}] */
+  function tagsOf(plu, t) {
+    if (!t || !t.tagmap) return [];
+    return Object.entries(t.tagmap).filter(([, i]) => String(i) === String(plu)).map(([tag]) => ({
+      tag, sent: (t.esl_sent || {})[String(plu)] || null, promo: (t.links || {})[tag] || null, locked: (t.locked || {})[tag] || null}));
+  }
+
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
-    phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml};
+    phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
+    card: {NUTRITION, CARD_FIELDS, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, tagsOf, showVal}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -470,4 +615,286 @@
 
   registerModule({key: "catalog", title: "קטלוג מכירה", desc: "כרטיס שיווקי לכל מוצר, וקטלוג יפה ללקוחות ולמסעדות – בקישור ובוואטסאפ.",
     view: async arg => { if (arg === "lists") return viewLists(); return viewItems(); }});
+
+  /* ================================================================= מסך "מוצרים": רשימה + כרטיס מוצר מלא
+     נרשם כמודול "products" – מחליף את המסך הבסיסי ב-index.html (שנשאר כגיבוי אם הקובץ הזה לא נטען).
+     קישורים ישנים #p:<קוד> מועברים ל-#products:<קוד>. */
+  const C = L.card;
+  const q1 = (s, r) => (r || document).querySelector(s), qa = (s, r) => [...(r || document).querySelectorAll(s)];
+  const isOwner = () => ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
+  const canPropose = () => ROLE === "owner" || ROLE === "manager";
+  let DEV = null, DEV_AT = 0;
+  const PV = {};                                       // תצוגות מקדימות שכבר הגיעו: "<plu>|<מכונה>" → {png, at, info}
+
+  async function loadDev(force) {
+    if (DEV && !force && Date.now() - DEV_AT < 60000) return DEV;
+    const {data, error} = await sb.from("agent_reports").select("kind,body,at").eq("store_id", STORE.id)
+      .or("kind.like.report:scales_*,kind.like.report:packers_*,kind.eq.report:tags,kind.eq.report:catalog_meta");
+    if (error) throw error;
+    const by = {}; (data || []).forEach(r => { by[r.kind.slice(7)] = r; });
+    const snaps = {}, pk = {};
+    for (const [k, r] of Object.entries(by)) {
+      const j = C.reportJson(r); if (!j) continue;
+      let m;
+      if ((m = /^scales_([0-9A-Za-z_-]+)$/.exec(k)) && j.products) snaps[m[1]] = Object.assign(j, {sent: r.at});
+      else if ((m = /^packers_([0-9A-Za-z-]+)$/.exec(k)) && j.machine) (pk[m[1]] = pk[m[1]] || {items: []}).meta = Object.assign(j, {sent: r.at});
+    }
+    for (const [k, r] of Object.entries(by)) {                // חלקים של מכונות האריזה
+      const m = /^packers_([0-9A-Za-z-]+)_(\d+)$/.exec(k);
+      if (m && pk[m[1]]) { const j = C.reportJson(r); if (Array.isArray(j)) pk[m[1]].items.push(...j); }
+    }
+    DEV = {snaps, pk, tags: C.reportJson(by.tags), tagsAt: by.tags && by.tags.at, meta: C.reportJson(by.catalog_meta) || {}};
+    DEV_AT = Date.now();
+    return DEV;
+  }
+
+  async function viewProducts(arg) {
+    if (arg) return viewCard(arg);
+    const v = $("#v");
+    v.innerHTML = `<h2>מוצרים</h2><input type="search" id="pq" placeholder="חיפוש לפי שם, קוד או ברקוד" aria-label="חיפוש" autocomplete="off"><p class="mut" id="pcnt"></p><div class="list" id="ppl"><div class="empty">טוען…</div></div>`;
+    const all = await loadProducts();
+    const dev = await loadDev().catch(() => null);
+    const onSc = new Set(), onPk = new Set(), onTag = new Set();
+    if (dev) {
+      Object.values(dev.snaps).forEach(s => (s.products || []).forEach(r => onSc.add(String(r[0]))));
+      Object.values(dev.pk).forEach(x => (x.items || []).forEach(i => i.k && onPk.add(String(i.k))));
+      Object.values((dev.tags && dev.tags.tagmap) || {}).forEach(i => i && onTag.add(String(i)));
+    }
+    const draw = () => {
+      const q = $("#pq").value.trim();
+      const rows = all.filter(p => !q || pname(p).includes(q) || String(p.plu).startsWith(q) || String(p.barcode || "").includes(q)).slice(0, 80);
+      $("#pcnt").textContent = `${all.length} מוצרים${q ? ` · ${rows.length} תואמים` : ""}`;
+      $("#ppl").innerHTML = rows.map(p => { const k = String(p.plu);
+        const chips = [onSc.has(k) && "משקל", onPk.has(k) && "אריזה", onTag.has(k) && "תג"].filter(Boolean);
+        return `<a class="row" href="#products:${p.plu}"><span>${esc(pname(p))}<br><span class="mut" style="font-size:13px"><span class="num">${p.plu}</span>${chips.length ? " · " + chips.join(" · ") : ""}</span></span><b class="num">${p.pos && p.pos.price != null ? "₪" + (p.pos.price / 100).toFixed(2) : ""}</b></a>`; }).join("") || `<div class="empty">לא נמצא</div>`;
+    };
+    $("#pq").oninput = draw; draw();
+  }
+
+  const fieldInput = (f, cur, meta, ro) => {
+    const v = cur.value, dis = ro || !cur.known ? " disabled" : "";
+    if (f.kind === "seg") return `<div class="seg pcd-seg" data-k="${f.k}">${f.opts.map(o => `<button type="button" data-v="${esc(o)}" class="${(v || "") === o ? "on" : ""}"${dis}>${o || "—"}</button>`).join("")}</div>`;
+    if (f.kind === "bool") return `<label class="pcd-chk"><input type="checkbox" data-k="${f.k}"${v ? " checked" : ""}${dis}> כן</label>`;
+    if (f.kind === "days") return `<input type="number" inputmode="numeric" min="0" max="999" data-k="${f.k}" value="${v == null ? "" : v}" placeholder="${f.k === "use_by_days" ? "לפי הכללים" : "—"}"${dis}>`;
+    if (f.kind === "group") {
+      const gs = Object.entries((meta && meta.groups) || {}).sort((a, b) => +a[0] - +b[0]);
+      if (v != null && !gs.some(([n]) => +n === v)) gs.unshift([String(v), ""]);
+      return `<select data-k="${f.k}"${dis}>${gs.map(([n, nm]) => `<option value="${n}"${+n === v ? " selected" : ""}>${n}${nm ? " · " + esc(nm) : ""}</option>`).join("")}</select>`;
+    }
+    if (f.kind === "tray") {
+      const ts = (meta && meta.trays) || [];
+      return `<select data-k="${f.k}"${dis}><option value="">בלי מגש</option>${ts.map(t => `<option value="${t.id}"${t.id === v ? " selected" : ""}>${esc(t.name)}${t.tare_g ? ` · ${t.tare_g} גרם` : ""}</option>`).join("")}</select>`;
+    }
+    if (f.kind === "area") return `<textarea data-k="${f.k}" rows="3" maxlength="${f.max}"${dis}>${esc(v || "")}</textarea>`;
+    if (f.kind === "nutrition") return `<div class="pcd-nut" data-k="${f.k}">${C.NUTRITION.map(n => `<label><span>${n}</span><input data-n="${esc(n)}" value="${esc((v || {})[n] || "")}" inputmode="decimal" maxlength="40"${dis}></label>`).join("")}</div>`;
+    return `<input data-k="${f.k}" value="${esc(v || "")}" maxlength="${f.max}"${dis}>`;
+  };
+  function readForm(box) {
+    const form = {};
+    qa("[data-k]", box).forEach(el => {
+      const k = el.dataset.k;
+      if (el.classList.contains("pcd-seg")) { const on = q1("button.on", el); form[k] = on ? on.dataset.v : ""; }
+      else if (el.classList.contains("pcd-nut")) { form[k] = {}; qa("input", el).forEach(i => { form[k][i.dataset.n] = i.value; }); }
+      else if (el.type === "checkbox") form[k] = el.checked;
+      else form[k] = el.value;
+    });
+    return form;
+  }
+
+  async function viewCard(plu) {
+    const v = $("#v");
+    v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><div class="empty">טוען…</div>`;
+    const all = await loadProducts();
+    const p = all.find(x => String(x.plu) === String(plu));
+    if (!p) { v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><p class="mut">המוצר ${esc(plu)} לא נמצא בחנות.</p>`; return; }
+    const dev = await loadDev().catch(() => ({snaps: {}, pk: {}, tags: null, meta: {}}));
+    const meta = dev.meta || {}, s = p.store || {}, pos = p.pos || {};
+    const scH = C.scalesOf(p.plu, dev.snaps), pkH = C.packersOf(p.plu, dev.pk), tgH = C.tagsOf(p.plu, dev.tags);
+    const ro = !canPropose(), old = !("full_name_own" in s);
+    const scales = Object.keys(dev.snaps).length ? Object.keys(dev.snaps).sort() : (meta.scales || []);
+    const packers = Object.keys(dev.pk).length ? Object.keys(dev.pk).sort() : (meta.packers || []);
+    const ov = meta.overrides || {};
+    const fmtSrc = {rule: "לפי כלל", group: "לפי הקבוצה", product: "במוצר", default: "ברירת מחדל"}[s.fmt_from] || s.fmt_from || "";
+
+    const devRow = (name, kind, on, detail, act) => `<div class="pcd-dev ${on ? "on" : "off"}"><span class="pcd-dot" aria-hidden="true"></span>
+      <span class="pcd-dn"><b>${kind} ${esc(name)}</b><span class="mut">${detail}</span></span>${act || ""}</div>`;
+    const scRows = scales.map(m => {
+      const h = scH.find(x => x.machine === m), o = (ov[m] || {})[String(p.plu)];
+      const det = h ? `<span class="num">${esc(h.fmt)}</span> · קבוצה <span class="num">${esc(h.group)}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${o ? ` · ${o === "include" ? "נוסף ידנית" : "הוסר ידנית"}` : ""}`
+        : `לא במשקל${o === "exclude" ? " · הוסר ידנית" : ""}`;
+      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="exclude">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="include">הוסף ל־${esc(m)}</button>`}${o ? `<button type="button" class="link" data-dev="${esc(m)}" data-op="group">לפי הקבוצה</button>` : ""}</span>`;
+      return devRow(m, "משקל", !!h, det, act);
+    }).join("");
+    const pkRows = packers.map(m => {
+      const h = pkH.find(x => x.machine === m), lab = (((dev.pk[m] || {}).meta) || {}).label || "";
+      const det = h ? `פריט <span class="num">${h.item}</span> · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}` : `לא במכונה${lab ? " · " + esc(lab) : ""}`;
+      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="delete">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button>`}</span>`;
+      return devRow(m, "מכונת אריזה", !!h, det, act);
+    }).join("");
+
+    const groups = C.previewGroups(scH, dev.snaps);
+    const pvSlots = groups.map(g => ({id: "sc-" + g.machines.join("-"), kind: "scale", machine: g.first.machine, title: `משקל ${g.machines.join(" · ")}`, sub: `${g.first.fmt}${g.machines.length > 1 ? " · אותה מדבקה" : ""}`}))
+      .concat(pkH.map(h => ({id: "pk-" + h.machine, kind: "packer", machine: h.machine, title: `מכונת אריזה ${h.machine}`, sub: `פורמט ${h.fmt || "—"}`})));
+
+    const tagName = meta.esl_name === "full" ? (s.name || pos.name_short) : (pos.name_short || s.name);
+    const tagCards = tgH.map(t => `<div class="pcd-tagwrap">
+        <div class="pcd-tag" aria-label="תצוגה משוערת של התג"><span class="pcd-tn">${esc(tagName || "")}</span>
+          <span class="pcd-tp num">${pos.price != null ? (pos.price / 100).toFixed(2) : "—"}</span><span class="pcd-tu">₪ ${pos.weighable ? "לק\"ג" : "ליחידה"}</span>
+          <span class="pcd-tb num">${esc(p.plu)}</span></div>
+        <dl class="facts pcd-tf"><dt>מספר תג</dt><dd class="num">${esc(t.tag)}</dd>
+          <dt>מציג</dt><dd>${t.promo ? "מבצע" : t.locked ? "תג נעול: " + esc(t.locked) : "מחיר המוצר"}</dd>
+          <dt>עיצוב</dt><dd>${t.promo && t.promo.location ? esc(t.promo.location) : "רגיל (לפי שרת התגים)"}</dd>
+          <dt>עודכן</dt><dd>${t.sent ? `<span class="num">${when(t.sent)}</span>` : "עוד לא נרשם (מגרסה 1.1.38)"}</dd></dl></div>`).join("");
+
+    v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p>
+      <div class="pcd-head"><h2>${esc(pname(p))}</h2>
+        <p class="mut"><span class="num">${p.plu}</span>${p.barcode ? ` · ברקוד <span class="num">${esc(p.barcode)}</span>` : ""}</p></div>
+      <div class="pcd-pos"><div><span class="k">מחיר בקופה</span><b class="num">${pos.price != null ? "₪" + (pos.price / 100).toFixed(2) : "—"}</b><span class="mut">${pos.weighable ? "לק\"ג" : "ליחידה"}</span></div>
+        <div><span class="k">שם בקופה</span><b>${esc(pos.name_short || "—")}</b><span class="mut">מהקופה – לא נערך מכאן</span></div>
+        <div><span class="k">מדבקה במשקל</span><b class="num">${esc(s.label_fmt || "—")}</b><span class="mut">${esc(fmtSrc)}</span></div></div>
+      <div id="pcdPend"></div>
+      <h3>איפה המוצר</h3>
+      <div class="pcd-devs">${scRows}${pkRows}${devRow("", "תגים", tgH.length > 0, tgH.length ? `<span class="num">${tgH.length}</span> ${tgH.length === 1 ? "תג" : "תגים"}` : "אין תג שמציג את המוצר")}</div>
+      ${meta.edit_mode === "report" ? `<p class="mut pcd-note">המחשב בחנות במצב בדיקה לכרטיס המוצר: אחרי אישור יחזור "מה היה משתנה", בלי לשנות כלום.</p>` : ""}
+      <h3>מה המכשירים מקבלים</h3>
+      ${old ? `<p class="mut pcd-note">חלק מהשדות יופיעו לעריכה אחרי עדכון המחשב בחנות לגרסה 1.1.38.</p>` : ""}
+      <form id="pcdF" class="pcd-form" autocomplete="off">
+        ${C.CARD_FIELDS.map(f => { const cur = C.fieldValue(p, f);
+          return `<div class="pcd-f${f.kind === "nutrition" || f.kind === "area" ? " wide" : ""}"><label>${f.he}${f.k === "use_by_days" && s.use_by != null ? ` <span class="mut">(עכשיו: ${s.use_by ? s.use_by + " ימים" : "בלי"})</span>` : ""}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}<span class="pcd-err" data-err="${f.k}"></span></div>`; }).join("")}
+        ${ro ? `<p class="mut">צפייה בלבד. שינויים – בעלים או מנהל.</p>` : `<button class="btn amber mob-big" type="submit">מה ישתנה?</button>`}
+      </form>
+      ${pvSlots.length ? `<h3>המדבקה</h3>${canPropose() ? "" : `<p class="mut">תצוגה מקדימה – לבעלים ולמנהל.</p>`}<div class="pcd-pvs">${pvSlots.map(x => `<div class="pcd-pv" id="pv-${esc(x.id)}"><div class="pcd-pvh"><b>${esc(x.title)}</b><span class="mut num">${esc(x.sub)}</span></div><div class="pcd-pvb"><span class="mut">${canPropose() ? "מבקש מהחנות…" : ""}</span></div></div>`).join("")}</div>` : ""}
+      <h3>תג אלקטרוני</h3>
+      ${tagCards ? `<div class="pcd-tags">${tagCards}</div><p class="mut pcd-note">התג מצויר כאן בקירוב – העיצוב עצמו נקבע בשרת התגים.</p>` : `<p class="mut">אין תג שמציג את המוצר. שיוך – במסך "תגים" (סריקת תג ואז מוצר).</p>`}
+      <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>${dev.tagsAt ? "תגים " + when(dev.tagsAt) : ""}</span></div>`;
+
+    $$("#pcdF .pcd-seg button").forEach(b => b.onclick = () => { qa("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b)); });
+    $("#pcdF").onsubmit = e => { e.preventDefault(); proposeFields(p, meta, {scales: scH.map(h => h.machine), packers: pkH.map(h => h.machine), tags: tgH.length, eslName: meta.esl_name}); };
+    $$("#v [data-dev]").forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev));
+    loadPending(p);
+    if (canPropose()) pvSlots.forEach(x => loadPreview(p, x));
+  }
+
+  /* ---------- "מה ישתנה" → אישור הבעלים → החנות ---------- */
+  function proposeFields(p, meta, where) {
+    $$("#pcdF [data-err]").forEach(e => { e.textContent = ""; });
+    const d = C.cardDiff(p, readForm($("#pcdF")), meta);
+    if (Object.keys(d.errors).length) { Object.entries(d.errors).forEach(([k, m]) => { const e = $(`#pcdF [data-err="${k}"]`); if (e) e.textContent = m; }); return; }
+    if (!d.changes.length) return toast("לא שונה כלום");
+    whatChanges(p, {plu: p.plu, fields: d.fields}, d.changes, C.cardEffects(d.fields, where, meta), `${pname(p)}: ${d.changes.map(c => c.field).join(", ")}`);
+  }
+  function proposeDevice(p, m, op, dev) {
+    const meta = dev.meta || {};
+    if (op === "create") {
+      const fm = (((dev.pk[m] || {}).meta) || {}).formats || [];
+      openSheet(`<div class="card-h"><div><span class="mut">הקמה במכונת אריזה ${esc(m)}</span><h2>${esc(pname(p))}</h2></div><button class="link" data-close type="button">סגירה</button></div>
+        <p class="mut">הפריט נבנה לפי פריט קיים במכונה על אותו פורמט (הוראות אחסון וטקסטים קבועים כמו בו). שם, מחיר, תוקף וכשרות – מהמוצר. רכיבים ותמונות – לא מועתקים.</p>
+        <label class="pcd-lbl">פורמט במכונה ${esc(m)}</label>
+        <select id="pcdFmt"><option value="">כמו רוב הפריטים</option>${fm.filter(f => f.items).map(f => `<option value="${f.no}">${f.no} · ${esc(f.name || "")} (${f.items} פריטים)</option>`).join("")}</select>
+        <button class="btn amber mob-big" id="pcdGo" type="button" style="margin-top:12px">מה ישתנה?</button>`);
+      $("[data-close]").onclick = closeSheet;
+      $("#pcdGo").onclick = () => { const f = $("#pcdFmt").value; closeSheet();
+        whatChanges(p, {plu: p.plu, devices: {[m]: Object.assign({op: "create"}, f ? {fmt: +f} : {})}},
+          [{where: `מכונת אריזה ${m}`, field: "פריט חדש", from: "אין", to: `${pname(p)}${f ? " · פורמט " + f : ""}`}],
+          [{where: `מכונת אריזה ${m}`, what: meta.packer_create_delete ? "גיבוי → כתיבת פריט אחד → קריאה חוזרת ואימות" : "הקמה במכונה עוד לא נוסתה – תחזור תוכנית \"מה היה נכתב\", בלי לכתוב"}],
+          `הקם ב־${m}: ${pname(p)}`); };
+      return;
+    }
+    const he = {include: [`הוסף ל־${m}`, "המוצר ייכנס למשקל בסבב הבא, גם אם הקבוצה שלו לא משויכת אליו"], exclude: [`הסר מ־${m}`, "המוצר יימחק מהמשקל בסבב הבא (גיבוי לפני)"],
+      group: [`${m} – לפי הקבוצה`, "מבטל הוספה/הסרה ידנית – המוצר במשקל לפי הקבוצה שלו"],
+      delete: [`הסר מ־${m}`, meta.packer_create_delete ? "גיבוי → מחיקת הפריט → קריאה חוזרת ואימות. אפשר להחזיר מהגיבוי." : "הסרה מהמכונה עוד לא נוסתה – תחזור תוכנית בלבד"]}[op];
+    const devices = {[m]: op === "delete" ? {op: "delete"} : op};
+    whatChanges(p, {plu: p.plu, devices}, [{where: m, field: "המוצר במכשיר", from: op === "include" ? "לא" : "כן", to: op === "include" ? "כן" : op === "group" ? "לפי הקבוצה" : "לא"}],
+      [{where: m, what: he[1]}], `${he[0]}: ${pname(p)}`);
+  }
+  function whatChanges(p, payload, changes, effects, title) {
+    const own = isOwner();
+    openSheet(`<div class="card-h"><div><span class="mut">מה ישתנה</span><h2>${esc(pname(p))}</h2></div><button class="link" data-close type="button">סגירה</button></div>
+      <div class="what"><table class="pcd-wt"><thead><tr><th>איפה</th><th>מה</th><th>היום</th><th>אחרי</th></tr></thead><tbody>
+        ${changes.map(c => `<tr><td>${esc(c.where)}</td><td>${esc(c.field)}</td><td>${esc(c.from)}</td><td><b>${esc(c.to)}</b></td></tr>`).join("")}</tbody></table></div>
+      ${effects.length ? `<h3>במכשירים</h3><ul class="pcd-eff">${effects.map(e => `<li><b>${esc(e.where)}</b> – ${esc(e.what)}</li>`).join("")}</ul>` : ""}
+      <p class="mut">${own ? "באישור – נשלח למחשב בחנות: גיבוי, כתיבה, קריאה חוזרת ואימות." : "נשלח לאישור הבעלים. עד שהבעלים מאשר – לא משתנה כלום."}</p>
+      <div class="pcd-res" id="pcdRes" hidden></div>
+      <button class="btn amber mob-big" id="pcdOk" type="button">${own ? "אשר ושלח לחנות" : "שלח לאישור הבעלים"}</button>`);
+    $("[data-close]").onclick = closeSheet;
+    $("#pcdOk").onclick = async () => {
+      const b = $("#pcdOk"); b.disabled = true; b.textContent = "שולח…";
+      const {data, error} = await sb.rpc("product_card_propose", {p_store: STORE.id, p_payload: payload, p_title: title.slice(0, 200), p_changes: changes.map(({where, field, from, to}) => ({where, field, from, to}))});
+      if (error) { b.disabled = false; b.textContent = own ? "אשר ושלח לחנות" : "שלח לאישור הבעלים"; return toast("לא נשלח: " + error.message); }
+      if (!own) { closeSheet(); toast("נשלח לאישור הבעלים"); return loadPending(p); }
+      await decide(data.action_id, true, $("#pcdRes"), b);
+    };
+  }
+  async function decide(aid, yes, box, btn) {
+    const {data, error} = await sb.rpc("friend_decide", {p_action: aid, p_approve: yes});
+    if (error || !data) { if (btn) { btn.disabled = false; btn.textContent = "לנסות שוב"; } return toast("לא אושר: " + ((error && error.message) || "")); }
+    if (!yes) { toast("נדחה"); return; }
+    if (data.status !== "applied") { box.hidden = false; box.className = "pcd-res bad"; box.textContent = data.error || "לא בוצע (" + data.status + ")"; if (btn) btn.remove(); return; }
+    if (btn) btn.remove();
+    box.hidden = false; box.className = "pcd-res wait"; box.textContent = "נשלח למחשב בחנות – מחכה לתשובה…";
+    const r = await waitTask(data.result && data.result.task_id, 120);
+    showResult(box, r);
+  }
+  async function waitTask(tid, secs) {
+    if (!tid) return {state: "failed", result: {error: "לא נוצרה משימה"}};
+    if (window.saTaskWait) {   // 0111 – פעמון: התוצאה ברגע שהחנות מסיימת (tags.js)
+      const r = await window.saTaskWait(tid, {secs});
+      return r && ["done", "reported", "failed", "rejected"].includes(r.state) ? r : {state: "waiting", result: {}};
+    }
+    for (let i = 0; i < secs / 2; i++) {
+      const {data} = await sb.from("agent_tasks").select("state,result").eq("id", tid).maybeSingle();
+      if (data && ["done", "reported", "failed", "rejected"].includes(data.state)) return data;
+      await new Promise(ok => setTimeout(ok, 2000));
+    }
+    return {state: "waiting", result: {}};
+  }
+  function showResult(box, r) {
+    const res = r.result || {};
+    const ch = (res.changes || []).map(c => `<li>${esc(c.he || c.field)}: ${esc(c.from == null ? "ריק" : c.from)} → <b>${esc(c.to == null ? "ריק" : c.to)}</b></li>`).join("");
+    const dv = Object.entries(res.devices || {}).map(([m, d]) => `<li><b>${esc(m)}</b>: ${d.error ? "שגיאה – " + esc(d.error) : d.kind === "scale" ? (d.on_scale_after ? "יהיה במשקל" : "לא יהיה במשקל") : d.op === "create" ? `פריט ${esc(d.item)} לפי פריט ${esc(d.template_item)}${d.would_write === false || d.written === false ? " (תוכנית בלבד – הקמה במכונה עוד כבויה)" : d.verified ? " – הוקם ואומת" : ""}` : `פריט ${esc(d.item)}${d.would_write === false || d.written === false ? " (תוכנית בלבד)" : d.verified ? " – נמחק ואומת" : ""}`}</li>`).join("");
+    const head = {done: ["ok", "בוצע בחנות"], reported: ["wait", "מצב בדיקה – זה מה שהיה משתנה. שום דבר לא שונה."], failed: ["bad", "לא בוצע"], rejected: ["bad", "המחשב בחנות דחה"], waiting: ["wait", "המחשב בחנות עוד לא ענה. התוצאה תופיע כאן בפעם הבאה שתפתח את הכרטיס."]}[r.state] || ["wait", r.state];
+    box.hidden = false; box.className = "pcd-res " + head[0];
+    box.innerHTML = `<b>${head[1]}</b>${res.error ? `<p>${esc(res.error)}</p>` : ""}${res.errors ? `<p>${esc(Object.entries(res.errors).map(([k, m]) => k + ": " + m).join(" · "))}</p>` : ""}${ch || dv ? `<ul>${ch}${dv}</ul>` : ""}${res.note ? `<p class="mut">${esc(res.note)}</p>` : ""}${res.backup ? `<p class="mut">גיבוי: <span class="num">${esc(res.backup)}</span></p>` : ""}`;
+    if (r.state === "done") { PRODUCTS = null; DEV = null; }
+  }
+  async function loadPending(p) {
+    const box = $("#pcdPend"); if (!box) return;
+    const {data} = await sb.from("friend_actions").select("id,title,changes,status,result,created_at").eq("store_id", STORE.id)
+      .eq("kind", "product_edit").eq("payload->>plu", String(p.plu)).order("created_at", {ascending: false}).limit(5);
+    const rows = (data || []).filter(a => a.status === "pending" || (a.status === "applied" && Date.now() - new Date(a.created_at) < 86400000));
+    if (!rows.length) { box.innerHTML = ""; return; }
+    box.innerHTML = `<h3>שינויים אחרונים</h3>${rows.map(a => `<div class="mcard pcd-pa" data-aid="${a.id}"><b>${esc(a.title)}</b><span class="mut">${a.status === "pending" ? "ממתין לאישור הבעלים" : "אושר"} · <span class="num">${when(a.created_at)}</span></span>
+      ${a.status === "pending" && isOwner() ? `<span class="pcd-acts"><button type="button" class="btn amber" data-yes>אשר ושלח</button><button type="button" class="btn" data-no>דחה</button></span>` : ""}
+      ${a.status === "applied" && a.result && a.result.task_id ? `<button type="button" class="link" data-res="${esc(a.result.task_id)}">מה קרה בחנות?</button>` : ""}<div class="pcd-res" hidden></div></div>`).join("")}`;
+    $$("#pcdPend [data-yes]").forEach(b => b.onclick = () => { const c = b.closest("[data-aid]"); b.disabled = true; decide(c.dataset.aid, true, q1(".pcd-res", c), b); });
+    $$("#pcdPend [data-no]").forEach(b => b.onclick = async () => { const c = b.closest("[data-aid]"); await decide(c.dataset.aid, false); loadPending(p); });
+    $$("#pcdPend [data-res]").forEach(b => b.onclick = async () => { const c = b.closest("[data-aid]"); showResult(q1(".pcd-res", c), await waitTask(b.dataset.res, 2)); });
+  }
+
+  /* ---------- תצוגה מקדימה: משימת scale_preview / packer_preview (קריאה בלבד בחנות) ---------- */
+  async function loadPreview(p, x) {
+    const key = `${p.plu}|${x.machine}`, box = () => $(`#pv-${x.id} .pcd-pvb`);
+    const put = r => { const b = box(); if (!b) return;
+      if (r.png) b.innerHTML = `<img src="data:image/png;base64,${r.png}" alt="תצוגה מקדימה של המדבקה">${r.note ? `<span class="mut pcd-h">${esc(r.note)}</span>` : ""}`;
+      else b.innerHTML = `<span class="mut">${esc(r.error || "אין תצוגה")}</span>`; };
+    if (PV[key] && Date.now() - PV[key].at < 600000) return put(PV[key]);
+    try {
+      const rq = x.kind === "scale" ? await sb.rpc("friend_request_preview", {p_store: STORE.id, p_machine: x.machine, p_plu: p.plu})
+        : await sb.rpc("friend_packer_preview", {p_store: STORE.id, p_payload: {machine: x.machine, key: String(p.plu)}});
+      if (rq.error) throw rq.error;
+      const tid = rq.data.task_id || rq.data.id;
+      const r = await waitTask(tid, 60), res = r.result || {};
+      const png = res.preview_png_b64 || res.before_png_b64;
+      const warn = [].concat(res.warnings || [], (res.warnings && res.warnings.before) || []).filter(w => typeof w === "string");
+      PV[key] = {at: Date.now(), png, note: r.state === "waiting" ? "" : [res.label_profile && res.label_profile.status_he, warn.join(" · ")].filter(Boolean).join(" · "),
+        error: png ? "" : r.state === "waiting" ? "המחשב בחנות לא ענה – לנסות שוב אחר כך" : (res.error || "אין תצוגה")};
+      if (!png) PV[key].at = 0;                    // לא שומרים כישלון
+      put(PV[key]);
+    } catch (e) { put({error: "לא התקבלה תצוגה: " + (e.message || e)}); }
+  }
+
+  registerModule({key: "products", title: "כרטיס מוצר מכל מקום", desc: "כל מה שהמכשירים מקבלים מכל מוצר, עריכה באישור הבעלים, המדבקה בכל מכונה והתג.",
+    view: arg => viewProducts(arg)});
+  const fromOld = () => { const m = /^#p:(\d+)$/.exec(location.hash); if (m) location.replace("#products:" + m[1]); };
+  window.addEventListener("hashchange", fromOld); fromOld();
 })(typeof window !== "undefined" ? window : globalThis);
