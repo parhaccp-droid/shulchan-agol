@@ -90,7 +90,7 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
     <svg class="mark"><use href="#mark"/></svg>
     <h1>שולחן עגול</h1>
     <p class="mut" style="margin:0">כניסה מכל מקום</p>
-    <label>מייל<input id="em" type="email" name="username" autocomplete="username" required dir="ltr"></label>
+    <label>מייל או טלפון<input id="em" type="text" name="username" autocomplete="username" required dir="ltr" inputmode="email"></label>
     <label>סיסמה<input id="pw" type="password" name="password" autocomplete="current-password" required dir="ltr"></label>
     <button class="btn" type="submit">כניסה</button>
     <button class="link" id="forgot" type="button" style="justify-self:start">שכחתי סיסמה</button>
@@ -113,6 +113,21 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
   </form>
 </div>
 
+<div id="join" class="login" hidden>
+  <form id="jf" autocomplete="on">
+    <svg class="mark"><use href="#mark"/></svg>
+    <h1>שולחן עגול</h1>
+    <p id="jTitle" style="margin:0;font-weight:600">בודק את הקישור…</p>
+    <p class="mut" style="margin:0;font-size:14px">נרשמים פעם אחת. אחר כך נכנסים עם מספר הטלפון והסיסמה.</p>
+    <label>מספר טלפון<input id="jPh" type="tel" name="username" autocomplete="username" required dir="ltr" inputmode="tel" placeholder="05x-xxxxxxx"></label>
+    <label>סיסמה<input id="jP1" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <label>שוב, לאימות<input id="jP2" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <p class="mut" style="margin:0;font-size:13px">לפחות 8 תווים. מומלץ לשלב אותיות ומספרים.</p>
+    <button class="btn" type="submit" id="jGo">הרשמה וכניסה</button>
+    <p class="err" id="je" role="alert"></p>
+  </form>
+</div>
+
 <div id="app" hidden>
   <header class="top"><span class="brand"><svg><use href="#mark"/></svg>שולחן עגול</span><span class="site" id="site"></span><button class="link" id="out" type="button" style="color:inherit">יציאה</button></header>
   <main id="v" tabindex="-1"></main>
@@ -131,8 +146,16 @@ const CFG = {url: "https://unefhqaownkadwyvdgze.supabase.co", key: "sb_publishab
 /* הגעה מקישור במייל (הזמנה / שחזור סיסמה): קוראים את הסוג לפני ש-supabase-js מנקה את הכתובת */
 const AUTH_LINK = (() => {
   const h = new URLSearchParams(location.hash.replace(/^#/, "")), q = new URLSearchParams(location.search);
-  return {type: h.get("type") || q.get("type") || "", error: h.get("error_code") || h.get("error") || q.get("error_code") || ""};
+  const join = /^#join:([0-9a-f]{36})$/.exec(location.hash);
+  return {type: h.get("type") || q.get("type") || "", error: h.get("error_code") || h.get("error") || q.get("error_code") || "",
+          join: join ? join[1] : ""};
 })();
+/* טלפון → "מייל פנימי" של משתמש שנרשם בקישור (זהה ל-private.team_phone_email ב-0092) */
+function phoneEmail(p) {
+  const d = String(p || "").replace(/\D/g, "");
+  const n = /^0[5-9]\d{7,8}$/.test(d) ? "972" + d.slice(1) : /^972\d{8,9}$/.test(d) ? d : /^[1-9]\d{7,14}$/.test(d) ? d : "";
+  return n ? `p${n}@phone.shulchan-agol.invalid` : "";
+}
 const sb = supabase.createClient(CFG.url, CFG.key, {auth: {persistSession: true, autoRefreshToken: true}});
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -144,16 +167,57 @@ let STORE = null, ROLE = null, PRODUCTS = null;
 
 $("#lf").addEventListener("submit", async e => {
   e.preventDefault(); $("#le").textContent = "";
-  const {error} = await sb.auth.signInWithPassword({email: $("#em").value.trim(), password: $("#pw").value});
-  if (error) { $("#le").textContent = error.message.includes("Invalid") ? "המייל או הסיסמה לא נכונים" : "הכניסה נכשלה: " + error.message; return; }
+  const id = $("#em").value.trim();
+  const email = id.includes("@") ? id : phoneEmail(id);
+  if (!email) { $("#le").textContent = "כתוב מייל, או מספר טלפון (למשל 0501234567)"; return; }
+  const {error} = await sb.auth.signInWithPassword({email, password: $("#pw").value});
+  if (error) { $("#le").textContent = error.message.includes("Invalid") ? (id.includes("@") ? "המייל או הסיסמה לא נכונים" : "הטלפון או הסיסמה לא נכונים") : "הכניסה נכשלה: " + error.message; return; }
   $("#pw").value = ""; boot();
 });
 $("#out").onclick = async () => { await sb.auth.signOut(); STORE = null; PRODUCTS = null; showLogin(); };
-function showLogin() { $("#app").hidden = true; $("#setpw").hidden = true; $("#login").hidden = false; }
+function showLogin() { $("#app").hidden = true; $("#setpw").hidden = true; $("#join").hidden = true; $("#login").hidden = false; }
+
+/* הצטרפות בקישור מהבעלים (וואטסאפ): טלפון + סיסמה → משתמש חדש מחובר לכרטיס העובד (פונקציית הקצה team-join) */
+async function showJoin(token) {
+  $("#app").hidden = true; $("#login").hidden = true; $("#setpw").hidden = true; $("#join").hidden = false;
+  const {data, error} = await sb.rpc("team_join_info", {p_token: token});
+  if (error || !data || !data.ok) {
+    $("#jTitle").textContent = (data && data.error) || "הקישור לא בתוקף – בקש מהבעלים קישור חדש";
+    $("#jf").querySelectorAll("input,button").forEach(x => (x.disabled = true));
+    return;
+  }
+  $("#jTitle").textContent = `שלום ${data.name}! הצטרפות לצוות של ${data.tenant}`;
+  if (data.phone && !$("#jPh").value) $("#jPh").value = data.phone;
+  const {data: {session: s0}} = await sb.auth.getSession();
+  if (s0) $("#je").textContent = `המכשיר הזה מחובר כרגע (${s0.user.email && s0.user.email.endsWith(".invalid") ? "משתמש טלפון" : s0.user.email}). הקישור מיועד ל${data.name} – אם תירשם כאן, החיבור הנוכחי יתנתק.`;
+  $("#jf").onsubmit = async e => {
+    e.preventDefault(); $("#je").textContent = "";
+    const ph = $("#jPh").value.trim(), p1 = $("#jP1").value, p2 = $("#jP2").value;
+    if (!phoneEmail(ph)) { $("#je").textContent = "מספר הטלפון לא תקין (למשל 0501234567)"; return; }
+    if (p1.length < 8) { $("#je").textContent = "הסיסמה קצרה מדי – לפחות 8 תווים"; return; }
+    if (p1 !== p2) { $("#je").textContent = "שתי הסיסמאות לא זהות. הקלד שוב."; return; }
+    $("#jGo").disabled = true;
+    try {
+      const res = await fetch(`${CFG.url}/functions/v1/team-join`, {method: "POST",
+        headers: {"Content-Type": "application/json", apikey: CFG.key},
+        body: JSON.stringify({token, phone: ph, password: p1})});
+      const j = await res.json().catch(() => ({}));
+      if (!j.ok) { $("#je").textContent = j.error || "ההרשמה נכשלה – נסה שוב"; if (j.exists) $("#em").value = ph; return; }
+      await sb.auth.signOut({scope: "local"}).catch(() => {});
+      const {error: e2} = await sb.auth.signInWithPassword({email: j.email, password: p1});
+      if (e2) { $("#je").textContent = "נרשמת! עכשיו היכנס עם הטלפון והסיסמה."; setTimeout(showLogin, 1500); return; }
+      $("#jP1").value = $("#jP2").value = "";
+      AUTH_LINK.join = ""; history.replaceState(null, "", location.pathname + "#home");
+      toast("ברוך הבא לצוות!"); boot();
+    } catch (_) { $("#je").textContent = "אין חיבור כרגע – נסה שוב בעוד רגע"; }
+    finally { $("#jGo").disabled = false; }
+  };
+}
 
 /* שכחתי סיסמה: שולחים קישור למייל, והוא חוזר לכאן למסך "סיסמה חדשה" */
 $("#forgot").onclick = async () => {
   const em = $("#em").value.trim(); $("#le").textContent = "";
+  if (em && !em.includes("@")) { $("#le").textContent = "מי שנרשם עם טלפון – בקש מהבעלים לאפס את הסיסמה."; return; }
   if (!em) { $("#le").textContent = "כתוב את המייל למעלה, ולחץ שוב על \"שכחתי סיסמה\""; $("#em").focus(); return; }
   const {error} = await sb.auth.resetPasswordForEmail(em, {redirectTo: location.origin + location.pathname});
   $("#le").textContent = error ? "השליחה נכשלה: " + error.message + ". נסה שוב בעוד דקה." : "אם המייל רשום, נשלח אליו קישור לבחירת סיסמה חדשה. בדוק גם בדואר זבל.";
@@ -187,6 +251,10 @@ $("#spf").addEventListener("submit", async e => {
 });
 
 async function boot() {
+  if (AUTH_LINK.join) {
+    // קישור הצטרפות. מי שכבר מחובר במכשיר (למשל הבעלים שבודק את הקישור) – מוזהר, ומתנתק רק אם באמת נרשם כאן
+    return showJoin(AUTH_LINK.join);
+  }
   if (AUTH_LINK.error) {
     $("#le").textContent = /expired/i.test(AUTH_LINK.error) ? "הקישור מהמייל פג תוקף. בקש מהבעלים הזמנה חדשה, או לחץ \"שכחתי סיסמה\"." : "הקישור מהמייל לא תקין. בקש קישור חדש.";
     AUTH_LINK.error = ""; history.replaceState(null, "", location.pathname);
