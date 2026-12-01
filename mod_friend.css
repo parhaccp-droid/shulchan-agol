@@ -58,6 +58,16 @@
 .fr-in .fr-ico{min-width:48px;width:48px;padding:0;display:grid;place-items:center;background:var(--card);color:var(--ink)}
 .fr-in .fr-ico svg{width:24px;height:24px}
 .fr-att{position:sticky;bottom:calc(132px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 0;background:var(--paper)}
+/* מסך החבר פתוח: הדפדפן מגלגל שדה בפוקוס כך שלא יוסתר מאחורי השורה והלשוניות */
+html.fr-on{scroll-padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+html.fr-on main{padding-bottom:0}
+/* המקלדת פתוחה: בלי הלשוניות, השורה צמודה לתחתית (= מעל המקלדת) */
+html.fr-kb .tabs{display:none}
+html.fr-kb body{padding-bottom:0}
+html.fr-kb main{padding-bottom:4px}
+html.fr-kb .fr-in{bottom:0}
+html.fr-kb .fr-att{bottom:68px}
+html.fr-kb{scroll-padding-bottom:80px}
 .fr-chipf{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--rule);background:var(--card);border-radius:var(--r);padding:4px 4px 4px 8px;font-size:14px}
 .fr-chipf img{width:36px;height:36px;object-fit:cover;border-radius:2px}
 .fr-chipf span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
