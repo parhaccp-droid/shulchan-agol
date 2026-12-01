@@ -251,7 +251,7 @@
       else if (t === "application/pdf" || ext === "pdf") {
         if (f.size > LIM.pdfBytes) throw new Error(`הקובץ ${n} גדול מדי (${kb(f.size)}). עד ${kb(LIM.pdfBytes)}.`);
         items = [{ kind: "pdf", name: n, media_type: "application/pdf", data: await fileB64(f), label: `${n} · ${kb(f.size)}` }];
-        items = items.concat(await pdfPageImages(f, n));   // עיצוב מדבקה ב-PDF → גם תמונה (רקע לפרופיל המדבקה, 0101)
+        items = items.concat(await pdfPageImages(f, n));   // עיצוב מדבקה ב-PDF → גם תמונה של כל עמוד (עד 4) – רקע לפרופיל המדבקה (0101)
       } else if (["xlsx", "xls"].includes(ext) || /spreadsheet|excel/.test(t)) items = [await excelItem(f, n)];
       else if (t.startsWith("text/") || ["csv", "txt", "tsv", "json"].includes(ext)) {
         let s = await f.text(); const cut = s.length > LIM.textChars; if (cut) s = s.slice(0, LIM.textChars);
@@ -295,7 +295,7 @@
     return out;
   }
   /* עמודים ראשונים של PDF כתמונה (pdf.js) – כדי שהחבר יוכל לשמור עיצוב מדבקה כרקע. נכשל → רק ה-PDF, בלי הודעה */
-  async function pdfPageImages(f, n, maxPages = 2) {
+  async function pdfPageImages(f, n, maxPages = 4) {
     try {
       const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
       if (!window.pdfjsLib) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = base + "pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
