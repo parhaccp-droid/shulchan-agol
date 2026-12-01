@@ -33,6 +33,8 @@
     worker: ["מה המחיר של אנטריקוט?", "המשקל תקין?", "יש התראות פתוחות?"],
   };
   const say = (t) => (typeof toast === "function" ? toast(t) : alert(t));
+  // סוג תמונה לפי תחילת ה-base64 (סוכן 1.1.39 שולח WebP; קודם PNG) – כמו b64Mime ב-logic.mjs
+  const b64Type = (b) => { const s = String(b || ""); return s.startsWith("UklGR") ? "image/webp" : s.startsWith("/9j/") ? "image/jpeg" : s.startsWith("R0lGOD") ? "image/gif" : "image/png"; };
 
   /* ---------- עיצוב טקסט: הדגשה, רשימות, שורות. קודם escape – אין HTML מהמודל ---------- */
   function fmt(t) {
@@ -48,12 +50,18 @@
   }
   const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(₪\s?[\d,.]+|[\d,.]+\s?(?:ק"ג|ק&quot;ג|%))/g, '<span class="num">$1</span>');
 
-  /* ---------- המסך ---------- */
-  async function view(arg) {
-    S.thread = arg || null;
-    const v = $("#v");
-    v.innerHTML = `<div class="fr">
-      <div class="fr-head"><h2>החבר</h2>
+  /* ---------- המסך ----------
+     אותו חבר בשני מקומות (אותו קוד):
+       * מסך מלא – #friend[:שיחה] (view). השיחה בכתובת.
+       * משולב – בתוך מסך אחר, למשל מסך הבית (FRIEND.mount(host, {embedded:true})). הכתובת לא משתנה,
+         השיחה האחרונה נשמרת בזיכרון (S.homeThread), והדף לא נגלל לסוף בפתיחה – כדי שהבאנר שמעל יישאר גלוי.
+     בכל רגע יש רק חבר אחד במסך (#v מתחלף בכל מעבר). */
+  const view = (arg) => mount($("#v"), { thread: arg || null });
+  async function mount(host, opt = {}) {
+    S.embedded = !!opt.embedded; S.host = host; S.opt = opt;
+    S.thread = S.embedded ? (S.homeThread || null) : (opt.thread || null);
+    host.innerHTML = `<div class="fr${S.embedded ? " fr-emb" : ""}">
+      <div class="fr-head">${S.embedded ? `<h3 class="fr-title">החבר</h3>` : `<h2>החבר</h2>`}
         <div class="fr-hb"><button class="btn" id="frList" type="button">שיחות</button><button class="btn" id="frNew" type="button">שיחה חדשה</button></div></div>
       <div id="frUsage"></div><div id="frPending"></div>
       <div class="fr-log" id="frLog" aria-live="polite"><div class="empty">טוען…</div></div>
@@ -65,7 +73,7 @@
         <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
     screenOff(); screenOn();   // מסך חדש – מחברים מחדש את הגלילה לסוף ואת המקלדת
-    $("#frNew").onclick = () => { S.thread = null; history.replaceState(null, "", "#friend"); drawThread(); };
+    $("#frNew").onclick = () => { S.thread = null; if (S.embedded) S.homeThread = null; else history.replaceState(null, "", "#friend"); drawThread(); };
     $("#frList").onclick = threads;
     const ta = $("#frText");
     ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; };
@@ -170,8 +178,8 @@
         ${facts ? `<p class="fr-small mut num">${esc(facts)}</p>` : ""}
         ${r.error ? `<p class="tag-err">${esc(r.error)}</p>` : ""}
         ${r.note ? `<p class="fr-small mut">${esc(r.note)}</p>` : ""}
-        ${r.preview_png_b64 ? `<img class="fr-preview" tabindex="0" alt="תצוגה מקדימה של המדבקה" src="data:image/png;base64,${r.preview_png_b64.replace(/[^A-Za-z0-9+/=]/g, "")}" style="display:block;max-width:100%;width:228px;border:1px solid currentColor;border-radius:2px;background:#fff;margin-top:6px">` : ""}`;
-      if (!fin && n < 60) setTimeout(() => watchTask(box, n + 1), 5000);
+        ${r.preview_png_b64 ? `<img class="fr-preview" tabindex="0" alt="תצוגה מקדימה של המדבקה" src="data:${b64Type(r.preview_png_b64)};base64,${r.preview_png_b64.replace(/[^A-Za-z0-9+/=]/g, "")}" style="display:block;max-width:100%;width:228px;border:1px solid currentColor;border-radius:2px;background:#fff;margin-top:6px">` : ""}`;
+      if (!fin && n < 90) setTimeout(() => watchTask(box, n + 1), n < 60 ? 2000 : 5000);   // 0111: הסוכן מתחיל מיד – בודקים כל 2 שניות
     });
   }
   function wire(root) {
@@ -216,7 +224,7 @@
     const items = [...(msgs || []).filter((m) => m.text).map((m) => ({ at: m.created_at, html: bubble(m.role, m.text, m.created_at) })),
       ...(acts || []).map((a) => ({ at: a.created_at, html: actionCard(a) }))].sort((x, y) => new Date(x.at) - new Date(y.at));
     log.innerHTML = items.map((i) => i.html).join("") || `<div class="empty">השיחה ריקה</div>`;
-    wire(log); scrollDown(true);
+    wire(log); scrollDown(!S.embedded || S.stick);   // משולב: לא מושכים את הדף לסוף בפתיחה (הבאנר למעלה)
   }
   function bubble(role, text, at, att) {
     // תמונה שצורפה: בבועה – התמונה הקטנה; בהגדלה – התמונה ששלחנו (עד 1568 פיקסלים), שמורה בזיכרון בלבד
@@ -377,7 +385,7 @@
   const VP = document.querySelector('meta[name="viewport"]');
   const VP0 = VP ? VP.getAttribute("content") : "";
   function screenOn() {
-    if (S.on) return; S.on = true; S.stick = true; S.vvMax = 0;
+    if (S.on) return; S.on = true; S.stick = !S.embedded; S.vvMax = 0;   // משולב: נדבק לסוף רק אחרי שליחה / גלילה לתחתית
     document.documentElement.classList.add("fr-on");
     if (VP && !/interactive-widget/.test(VP0)) VP.setAttribute("content", VP0 + ", interactive-widget=resizes-content");
     // תזוזה למעלה = המשתמש גולל לקרוא (אנחנו גוללים רק למטה). חוזר לתחתית = נדבק שוב.
@@ -417,7 +425,13 @@
     window.removeEventListener("orientationchange", S.onRot);
     if (S.ro) S.ro.disconnect();
   }
-  window.addEventListener("hashchange", () => { if ((location.hash.slice(1).split(":")[0] || "home") !== "friend") screenOff(); });
+  // יציאה מהחבר: מסך אחר שאינו החבר המלא, ואינו מסך הבית עם החבר המשולב (שם mount מחבר מחדש)
+  window.addEventListener("hashchange", () => {
+    const r = location.hash.slice(1).split(":")[0] || "home";
+    if (r === "friend") return;
+    if (r !== "home") S.embedded = false;
+    if (!S.embedded) screenOff();
+  });
 
   /* ---------- הגדלת תמונה: מסך מלא, צביטה / גלגלת / + −, גרירה, מעבר בין לפני–אחרי.
      "חזור" של הטלפון סוגר (pushState בלי לשנות את הכתובת – בלי hashchange, כך שהמסך לא נטען מחדש).
@@ -460,9 +474,10 @@
     d.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => lbGo(+b.dataset.go)));
     d.querySelector('[data-z="in"]').onclick = () => lbZoom(1.5);
     d.querySelector('[data-z="out"]').onclick = () => lbZoom(1 / 1.5);
-    d.querySelector('[data-z="fit"]').onclick = lbFit;
+    d.querySelector('[data-z="fit"]').onclick = () => lbFit();
     const st = d.querySelector(".fr-lb-stage"), img = st.querySelector("img");
-    img.onload = () => { LB.nw = img.naturalWidth || 1; LB.nh = img.naturalHeight || 1; lbFit(); };
+    img.onload = () => { lbErr(""); LB.nw = img.naturalWidth || 1; LB.nh = img.naturalHeight || 1; lbFit(); };
+    img.onerror = () => lbErr("התמונה לא נטענה. סגור ונסה שוב, או בקש מהחבר לצייר אותה מחדש.");
     const pos = (e) => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     st.addEventListener("wheel", (e) => { e.preventDefault(); const p = pos(e); lbZoomAt(Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
     st.addEventListener("pointerdown", (e) => {
@@ -518,8 +533,16 @@
     if (img.getAttribute("src") === it.src && img.complete) img.onload(); else img.src = it.src;
   }
   function lbGo(k) { if (LB.list.length < 2) return; LB.i = (LB.i + k + LB.list.length) % LB.list.length; lbShow(); }
-  function lbFit() {
+  function lbErr(t) {
+    const st = LB.el.querySelector(".fr-lb-stage"); let e = st.querySelector(".fr-lb-err");
+    if (!t) { if (e) e.remove(); return; }
+    if (!e) { e = document.createElement("div"); e.className = "fr-lb-err"; st.appendChild(e); }
+    e.textContent = t;
+  }
+  function lbFit(n = 0) {
     const st = LB.el.querySelector(".fr-lb-stage"), W = st.clientWidth, H = st.clientHeight;
+    if ((!W || !H) && n < 10) { requestAnimationFrame(() => lbFit(n + 1)); return; }   // הבמה עוד לא קיבלה גודל
+    if (!W || !H) return;
     LB.fit = Math.min(W / LB.nw, H / LB.nh) * 0.96;
     LB.s = LB.fit; LB.x = (W - LB.nw * LB.s) / 2; LB.y = (H - LB.nh * LB.s) / 2; lbApply();
     LB.el.querySelector(".fr-lb-stage img").style.visibility = "";
@@ -548,8 +571,12 @@
   async function threads() {
     const { data } = await sb.from("friend_threads").select("id,title,updated_at").eq("archived", false).order("updated_at", { ascending: false }).limit(40);
     openSheet(`<h3 style="margin:0">השיחות שלי</h3><div class="list">${(data || []).map((t) =>
-      `<a class="row" href="#friend:${esc(t.id)}"><span>${esc(t.title || "שיחה")}</span><span class="mut num" style="font-size:13px">${when(t.updated_at)}</span></a>`).join("") || `<div class="empty">עוד אין שיחות</div>`}</div>
+      `<a class="row" href="#friend:${esc(t.id)}" data-th="${esc(t.id)}"><span>${esc(t.title || "שיחה")}</span><span class="mut num" style="font-size:13px">${when(t.updated_at)}</span></a>`).join("") || `<div class="empty">עוד אין שיחות</div>`}</div>
       <button class="btn" type="button" onclick="closeSheet()">סגור</button>`);
+    // משולב (מסך הבית): השיחה נפתחת במקום, בלי לעבור למסך החבר
+    if (S.embedded) document.querySelectorAll("#sheetIn [data-th]").forEach((a) => (a.onclick = (e) => {
+      e.preventDefault(); closeSheet(); S.thread = S.homeThread = a.dataset.th; S.stick = true; drawThread();
+    }));
   }
 
   async function send(text) {
@@ -575,7 +602,7 @@
       if (res.status === 413) { buf = "הקבצים גדולים מדי לשליחה אחת. נסה פחות קבצים, או קובץ קטן יותר."; paint(); cur.classList.add("err"); return; }
       if (!res.body || !(res.headers.get("Content-Type") || "").includes("ndjson")) {
         const j = await res.json().catch(() => ({}));
-        if (j.state === "pending_activation") { S.enabled = false; return view(); }
+        if (j.state === "pending_activation") { S.enabled = false; return mount(S.host || $("#v"), S.opt || {}); }
         buf = j.text || j.error || "לא התקבלה תשובה"; paint(); cur.classList.add(j.state === "quota" ? "warn" : "err");
         if (j.state === "quota") usage();
         return;
@@ -590,13 +617,13 @@
         for (const ln of lines) {
           if (!ln.trim()) continue;
           let ev; try { ev = JSON.parse(ln); } catch { continue; }
-          if (ev.t === "thread") { S.thread = ev.id; history.replaceState(null, "", "#friend:" + ev.id); }
+          if (ev.t === "thread") { S.thread = ev.id; if (S.embedded) S.homeThread = ev.id; else history.replaceState(null, "", "#friend:" + ev.id); }
           else if (ev.t === "text") { buf += ev.d; paint(); cur.querySelector(".fr-tool").textContent = ""; }
           else if (ev.t === "reset") { buf = ""; paint(); }
           else if (ev.t === "tool") { cur.querySelector(".fr-tool").textContent = (TOOL_HE[ev.name] || "עובד") + "…"; if (buf) { cur.classList.remove("live"); log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"></div><div class="fr-tool mut">${esc(TOOL_HE[ev.name] || "עובד")}…</div></div>`); cur = log.lastElementChild; buf = ""; paint(); } }
           else if (ev.t === "action") { cur.insertAdjacentHTML("beforebegin", actionCard(ev.action)); wire(log); }
           else if (ev.t === "images") {   // 0095 – תצוגה מקדימה של מדבקה מהחנות (לפני / אחרי)
-            const pics = (ev.images || []).filter((p) => /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.src || ""));
+            const pics = (ev.images || []).filter((p) => /^data:image\/(png|webp|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(p.src || ""));
             if (pics.length) cur.insertAdjacentHTML("beforebegin", `<div class="fr-pics">${pics.map((p) =>
               `<figure><img src="${p.src}" alt="${esc(p.caption || "")}" tabindex="0"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}${
               ev.note ? `<div class="mut fr-pics-note">${esc(ev.note)}</div>` : ""}</div>`);
@@ -637,11 +664,18 @@
       document.body.appendChild(b);
     }
     // רק במסכי צפייה – לא מעל כפתורים קבועים של מסכי עבודה (תגים, מודולים אחרים)
+    // החבר כבר במסך (משולב בבית) – בלי כפתור
     const r = location.hash.slice(1).split(":")[0] || "home";
-    b.hidden = !STORE || !S.enabled || !["home", "sales", "products", "p", "mods"].includes(r) || !$("#app") || $("#app").hidden;
+    b.hidden = !STORE || !S.enabled || !["home", "sales", "products", "p", "mods"].includes(r) || !$("#app") || $("#app").hidden
+      || !!document.querySelector("#v .fr");
   }
   window.addEventListener("hashchange", fab);
   setInterval(fab, 1500);
 
+  // למסכים אחרים (מסך הבית): FRIEND.mount(host, {embedded: true})
+  window.FRIEND = { mount };
   registerModule({ key: "friend", title: "החבר", desc: "עוזר AI בתוך המערכת: שואלים כל שאלה על העסק, והוא מגדיר ומתאים – עם \"מה ישתנה\" ואישור.", view });
+  // מסך הבית שנטען לפני הקובץ הזה – מחכה לחבר במקום שלו
+  const wait = document.getElementById("homeFriend");
+  if (wait && !wait.querySelector(".fr")) mount(wait, { embedded: true });
 })();
