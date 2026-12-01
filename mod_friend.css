@@ -54,6 +54,20 @@
 .fr-in textarea{width:100%;resize:none;min-height:52px;max-height:160px;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:13px 12px;font:inherit;font-size:17px;color:var(--ink);line-height:1.4}
 .fr-in textarea:focus-visible{outline:3px solid var(--amber);outline-offset:1px}
 .fr-in .btn{min-height:52px;min-width:76px;font-size:17px}
+.fr-in{grid-template-columns:auto 1fr auto auto}
+.fr-in .fr-ico{min-width:48px;width:48px;padding:0;display:grid;place-items:center;background:var(--card);color:var(--ink)}
+.fr-in .fr-ico svg{width:24px;height:24px}
+.fr-in .fr-ico.rec{background:var(--bad);border-color:var(--bad);color:#fff;animation:frRec 1.2s ease-in-out infinite}
+@keyframes frRec{50%{opacity:.6}}
+@media (prefers-reduced-motion:reduce){.fr-in .fr-ico.rec{animation:none}}
+.fr-att{position:sticky;bottom:calc(132px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 0;background:var(--paper)}
+.fr-chipf{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--rule);background:var(--card);border-radius:var(--r);padding:4px 4px 4px 8px;font-size:14px}
+.fr-chipf img{width:36px;height:36px;object-fit:cover;border-radius:2px}
+.fr-chipf span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+.fr-chipf button{border:0;background:none;font-size:20px;line-height:1;min-width:36px;min-height:36px;cursor:pointer;color:var(--ink-2)}
+.fr-files{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.fr-files img{width:72px;height:72px;object-fit:cover;border-radius:2px;border:1px solid var(--rule)}
+.fr-file{font-size:13px;border:1px solid var(--rule);border-radius:2px;padding:3px 6px;background:var(--paper)}
 
 /* כרטיס "מה ישתנה" – מדבקה שנקרעה */
 .fr-acts{display:grid;gap:10px}
