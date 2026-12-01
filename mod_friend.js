@@ -300,18 +300,43 @@
       const base = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
       if (!window.pdfjsLib) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = base + "pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
-      const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+      const raw = new Uint8Array(await f.arrayBuffer());
+      const trims = pdfTrimBoxes(raw);
+      const doc = await window.pdfjsLib.getDocument({ data: raw.slice() }).promise;
       const out = [];
       for (let p = 1; p <= Math.min(maxPages, doc.numPages); p++) {
         const page = await doc.getPage(p), v0 = page.getViewport({ scale: 1 });
-        const vp = page.getViewport({ scale: Math.min(4, LIM.imgSide / Math.max(v0.width, v0.height)) });
+        /* גבולות המדבקה (TrimBox): קובץ של בית דפוס כולל שוליים, גלישה (bleed) וסימני חיתוך – חותכים בדיוק לקו החיתוך */
+        const tb = trims.length === doc.numPages ? trims[p - 1] : (trims.length && trims.every((t) => t.join() === trims[0].join()) ? trims[0] : null);
+        const tw = tb ? Math.abs(tb[2] - tb[0]) : v0.width, th = tb ? Math.abs(tb[3] - tb[1]) : v0.height;
+        const vp = page.getViewport({ scale: Math.min(6, LIM.imgSide / Math.max(tw, th)) });
         const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
         const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
         await page.render({ canvasContext: g, viewport: vp }).promise;
-        const j = toJpeg(c, c.width, c.height, LIM.imgSide);
-        out.push({ kind: "image", name: `${n} – עמוד ${p} (תמונה)`, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: `עמוד ${p}` });
+        let src = c, cut = false;
+        if (tb) {
+          const [ax, ay, bx, by] = vp.convertToViewportRectangle(tb);
+          const x = Math.max(0, Math.round(Math.min(ax, bx))), y = Math.max(0, Math.round(Math.min(ay, by)));
+          const w = Math.min(c.width - x, Math.round(Math.abs(bx - ax))), h = Math.min(c.height - y, Math.round(Math.abs(by - ay)));
+          if (w > 20 && h > 20 && (w < c.width - 2 || h < c.height - 2)) {
+            src = document.createElement("canvas"); src.width = w; src.height = h;
+            src.getContext("2d").drawImage(c, x, y, w, h, 0, 0, w, h); cut = true;
+          }
+        }
+        const j = toJpeg(src, src.width, src.height, LIM.imgSide);
+        const mm = cut ? ` – חתוך לגבולות המדבקה ${Math.round(tw / 72 * 25.4)}×${Math.round(th / 72 * 25.4)} מ"מ` : "";
+        out.push({ kind: "image", name: `${n} – עמוד ${p} (תמונה${mm})`, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: `עמוד ${p}` });
       }
       return out;
+    } catch { return []; }
+  }
+  /* /TrimBox [x0 y0 x1 y1] מתוך הקובץ (pdf.js לא חושף אותו). לפי סדר הופעה – משמש רק כשמספרם = מספר העמודים או שכולם זהים */
+  function pdfTrimBoxes(raw) {
+    try {
+      const txt = new TextDecoder("latin1").decode(raw);
+      return [...txt.matchAll(/\/TrimBox\s*\[\s*([-\d.\s]+?)\s*\]/g)]
+        .map((m) => m[1].split(/\s+/).map(Number))
+        .filter((a) => a.length === 4 && a.every(Number.isFinite) && a[2] !== a[0] && a[3] !== a[1]);
     } catch { return []; }
   }
   async function excelItem(f, n) {
