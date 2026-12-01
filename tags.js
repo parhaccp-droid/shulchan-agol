@@ -1,6 +1,6 @@
 /* שולחן עגול – מסכי התגים בענן. העתק של מסכי התגים בחנות (admin_ui/app.js: mTags, mTagProd, mTagPromo...),
    אותו מראה ואותה זרימה. ההבדל היחיד: במקום לקרוא לשרת בחנות, כל פעולה נשמרת בענן כמשימה
-   (member_tag_task), והמחשב בחנות מבצע אותה תוך כ-15 שניות דרך אותו קוד בדיוק. מה כל תג מציג –
+   (member_tag_task), והמחשב בחנות מבצע אותה מיד (פעמון, 0111; בלעדיו – תוך כחצי דקה) דרך אותו קוד בדיוק. מה כל תג מציג –
    מהתמונה שהמחשב בחנות שולח (report:tags). */
 "use strict";
 const q1 = (s, el = document) => el.querySelector(s), qa = (s, el = document) => [...el.querySelectorAll(s)];
@@ -35,19 +35,45 @@ function tagLookup(t) {
   }
   return out;
 }
+/* המתנה למשימה בחנות (0111 – פעמון): מאזינים לערוץ task-<מזהה> ב-Realtime, וברגע שהמצב משתנה קוראים את
+   התוצאה (select רגיל עם RLS – בערוץ עצמו אין שום נתון). גיבוי: בדיקה כל 2 שניות עד שהערוץ מחובר, ואחר כך
+   כל 6 שניות. בלי Realtime (או לפני שהמיגרציה רצה) – בדיוק כמו קודם. משותף לכל המסכים: window.saTaskWait.
+   מחזיר את השורה ({state, result}) או את האחרונה שנקראה כשנגמר הזמן. onState(state) – לכל שינוי מצב. */
+const TASK_FINAL = ["done", "reported", "failed", "rejected"];
+function saTaskWait(id, {secs = 120, onState} = {}) {
+  return new Promise(resolve => {
+    let fin = false, ch = null, timer = null, last = null, live = false, row = null;
+    const end = Date.now() + secs * 1000;
+    const note = st => { if (st && st !== last) { last = st; try { onState && onState(st); } catch (_) {} } };
+    const finish = () => { if (fin) return; fin = true; clearTimeout(timer); if (ch) { try { sb.removeChannel(ch); } catch (_) {} } resolve(row); };
+    const check = async () => {
+      if (fin) return;
+      try { const {data} = await sb.from("agent_tasks").select("state,result").eq("id", id).maybeSingle(); if (data) row = data; } catch (_) {}
+      if (row) note(row.state);
+      if ((row && TASK_FINAL.includes(row.state)) || Date.now() >= end) finish();
+    };
+    const loop = async () => { await check(); if (!fin) timer = setTimeout(loop, live ? 6000 : 2000); };
+    try {
+      ch = sb.channel("task-" + id)
+        .on("broadcast", {event: "state"}, m => { const st = m && m.payload && m.payload.state; note(st); if (TASK_FINAL.includes(st)) check(); })
+        .subscribe(s => { if (s === "SUBSCRIBED") { live = true; check(); } });
+    } catch (_) { ch = null; }
+    timer = setTimeout(loop, 700);
+  });
+}
+window.saTaskWait = saTaskWait;
+function taskOutcome(r) {
+  const st = r && r.state, res = (r && r.result) || {};
+  if (st === "done") return Object.assign({ok: true}, res);
+  if (st === "failed" || st === "rejected") return Object.assign({}, res, {ok: false, msg: res.msg || res.error || "לא בוצע"});
+  return null;
+}
 /* פעולה → משימה בענן → מחכים שהמחשב בחנות יבצע */
 async function runTask(kind, payload) {
   const {data, error} = await sb.rpc("member_tag_task", {p_store_id: STORE.id, p_kind: kind, p_payload: payload});
   if (error) return {ok: false, msg: error.message};
-  const id = data.id, t0 = Date.now();
-  for (;;) {
-    await new Promise(r => setTimeout(r, 2000));
-    const {data: r} = await sb.from("agent_tasks").select("state,result").eq("id", id).single();
-    const st = r && r.state, res = (r && r.result) || {};
-    if (st === "done") return Object.assign({ok: true}, res);
-    if (st === "failed" || st === "rejected") return Object.assign({}, res, {ok: false, msg: res.msg || res.error || "לא בוצע"});
-    if (Date.now() - t0 > 120000) return {ok: false, msg: "המחשב בחנות לא ענה. המשימה תבוצע כשיתחבר (עד 30 דקות)", pending: true};
-  }
+  return taskOutcome(await saTaskWait(data.id, {secs: 120}))
+    || {ok: false, msg: "המחשב בחנות לא ענה. המשימה תבוצע כשיתחבר (עד 30 דקות)", pending: true};
 }
 /* שליחה בלי לחכות (אפי 01/12): המשימה יוצאת לחנות, המשתמש ממשיך לתג הבא, והתוצאה מגיעה כהודעה כשהיא מוכנה */
 const BG = {n: 0};
@@ -56,15 +82,8 @@ async function sendTaskBg(kind, payload, label, onDone) {
   if (error) return {ok: false, msg: error.message};
   BG.n++; bgDraw();
   (async () => {
-    const id = data.id, t0 = Date.now();
-    let r = {ok: false, msg: "המחשב בחנות לא ענה. זה יבוצע כשיתחבר (עד 30 דקות)", pending: true};
-    while (Date.now() - t0 < 180000) {
-      await new Promise(res => setTimeout(res, 3000));
-      const {data: x} = await sb.from("agent_tasks").select("state,result").eq("id", id).single();
-      const st = x && x.state, res = (x && x.result) || {};
-      if (st === "done") { r = Object.assign({ok: true}, res); break; }
-      if (st === "failed" || st === "rejected") { r = Object.assign({}, res, {ok: false, msg: res.msg || res.error || "לא בוצע"}); break; }
-    }
+    const r = taskOutcome(await saTaskWait(data.id, {secs: 180}))
+      || {ok: false, msg: "המחשב בחנות לא ענה. זה יבוצע כשיתחבר (עד 30 דקות)", pending: true};
     BG.n--; bgDraw();
     try { onDone(r); } catch (_) {}
     if (!r.ok) toast(`${label}: ${r.msg || "לא הצליח"}`);
