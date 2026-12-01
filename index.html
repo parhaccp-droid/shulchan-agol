@@ -9,6 +9,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>שולחן עגול</title>
 <link rel="manifest" href="manifest_team.json">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-title" content="שולחן עגול">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Karantina:wght@700&display=swap">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='30'/%3E%3Crect x='52' y='8' width='16' height='14'/%3E%3Crect x='98' y='53' width='14' height='16'/%3E%3Crect x='52' y='98' width='16' height='14'/%3E%3Crect x='8' y='53' width='14' height='16' fill='%23e8a317'/%3E%3C/svg%3E">
@@ -128,6 +132,21 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
   </form>
 </div>
 
+<div id="reset" class="login" hidden>
+  <form id="rf" autocomplete="on">
+    <svg class="mark"><use href="#mark"/></svg>
+    <h1>שולחן עגול</h1>
+    <p id="rTitle" style="margin:0;font-weight:600">בודק את הקישור…</p>
+    <p class="mut" id="rWho" style="margin:0;font-size:14px"></p>
+    <input type="text" name="username" autocomplete="username" id="rEm" hidden>
+    <label>סיסמה חדשה<input id="rP1" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <label>שוב, לאימות<input id="rP2" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <p class="mut" style="margin:0;font-size:13px">לפחות 8 תווים. מומלץ לשלב אותיות ומספרים. אחרי השמירה תתנתק בכל המכשירים האחרים.</p>
+    <button class="btn" type="submit" id="rGo">שמירה וכניסה</button>
+    <p class="err" id="re" role="alert"></p>
+  </form>
+</div>
+
 <div id="app" hidden>
   <header class="top"><span class="brand"><svg><use href="#mark"/></svg>שולחן עגול</span><span class="site" id="site"></span><button class="link" id="out" type="button" style="color:inherit">יציאה</button></header>
   <main id="v" tabindex="-1"></main>
@@ -146,9 +165,9 @@ const CFG = {url: "https://unefhqaownkadwyvdgze.supabase.co", key: "sb_publishab
 /* הגעה מקישור במייל (הזמנה / שחזור סיסמה): קוראים את הסוג לפני ש-supabase-js מנקה את הכתובת */
 const AUTH_LINK = (() => {
   const h = new URLSearchParams(location.hash.replace(/^#/, "")), q = new URLSearchParams(location.search);
-  const join = /^#join:([0-9a-f]{36})$/.exec(location.hash);
+  const join = /^#join:([0-9a-f]{36})$/.exec(location.hash), reset = /^#reset:([0-9a-f]{36})$/.exec(location.hash);
   return {type: h.get("type") || q.get("type") || "", error: h.get("error_code") || h.get("error") || q.get("error_code") || "",
-          join: join ? join[1] : ""};
+          join: join ? join[1] : "", reset: reset ? reset[1] : ""};
 })();
 /* טלפון → "מייל פנימי" של משתמש שנרשם בקישור (זהה ל-private.team_phone_email ב-0092) */
 function phoneEmail(p) {
@@ -163,7 +182,34 @@ const nis = v => v == null ? "—" : "₪" + Math.round(v).toLocaleString("he-IL
 const qn = v => v == null ? "" : (+v).toLocaleString("he-IL", {maximumFractionDigits: 2});
 const when = iso => { if (!iso) return "—"; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString("he-IL", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}); };
 const ago = iso => { if (!iso) return null; return (Date.now() - new Date(iso)) / 60000; };
-let STORE = null, ROLE = null, PRODUCTS = null;
+let STORE = null, ROLE = null, PRODUCTS = null, SCREENS = [];
+
+/* מסכים לפי הרשאה: memberships.screens (תבנית התפקיד + תוספות − הסרות, ממודול הצוות). בעלים / '*' = הכול.
+   במכשיר משותף – המסכים של העובד שנכנס בקוד. "צוות והתראות" ו"המערכת" פתוחים לכולם (התראות, הפרופיל שלי).
+   זה רק הממשק – ההגנה האמיתית ב-RLS (למשל מכירות: 0097). */
+const TAB_KEYS = ["home", "tags", "sales", "products"];
+const MOD_SCREENS = {recipes: ["recipes", "production"]};   // מתכונים – גם למי שיש לו ייצור (העריכה עצמה מוגבלת ב-RLS)
+function myScreens() {
+  const k = window.TEAM && TEAM.kioskScreens && TEAM.kioskScreens();
+  return k || SCREENS;
+}
+function canSee(key) {
+  if (key === "team" || key === "mods") return true;
+  if (ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk())) return true;
+  const s = myScreens();
+  return s.includes("*") || s.includes(key);
+}
+function modOk(m) { return (!m.roles || m.roles.includes(ROLE)) && (MOD_SCREENS[m.key] || [m.key]).some(canSee); }
+function landing() { return TAB_KEYS.find(canSee) || "mods"; }
+function applyTabs() {
+  let n = 0;
+  $$("#tabs a").forEach(a => { const ok = canSee(a.dataset.r); a.hidden = !ok; if (ok) n++; });
+  $("#tabs").style.gridTemplateColumns = `repeat(${n},1fr)`;
+}
+function denied() {
+  $("#v").innerHTML = `<h2>אין הרשאה</h2><p>המסך הזה לא פתוח לך.</p><p class="mut">אם צריך אותו לעבודה – בקש מהבעלים לפתוח אותו בכרטיס העובד שלך (צוות והתראות ← הצוות).</p>
+    <p><a class="btn" style="display:grid;place-items:center;text-decoration:none" href="#${landing()}">למסך שלי</a></p>`;
+}
 
 $("#lf").addEventListener("submit", async e => {
   e.preventDefault(); $("#le").textContent = "";
@@ -175,7 +221,45 @@ $("#lf").addEventListener("submit", async e => {
   $("#pw").value = ""; boot();
 });
 $("#out").onclick = async () => { await sb.auth.signOut(); STORE = null; PRODUCTS = null; showLogin(); };
-function showLogin() { $("#app").hidden = true; $("#setpw").hidden = true; $("#join").hidden = true; $("#login").hidden = false; }
+function showLogin() { $("#app").hidden = true; $("#setpw").hidden = true; $("#join").hidden = true; $("#reset").hidden = true; $("#login").hidden = false; }
+
+/* איפוס סיסמה בקישור מהבעלים (וואטסאפ) – בעיקר למי שנרשם עם טלפון. פונקציית הקצה team-join, op: "reset" (0097) */
+async function showReset(token) {
+  $("#app").hidden = true; $("#login").hidden = true; $("#setpw").hidden = true; $("#join").hidden = true; $("#reset").hidden = false;
+  const {data, error} = await sb.rpc("team_reset_info", {p_token: token});
+  if (error || !data || !data.ok) {
+    $("#rTitle").textContent = (data && data.error) || "הקישור לא בתוקף – בקש מהבעלים קישור חדש";
+    $("#rf").querySelectorAll("input,button").forEach(x => (x.disabled = true));
+    return;
+  }
+  $("#rTitle").textContent = `שלום ${data.name}! בחירת סיסמה חדשה – ${data.tenant}`;
+  $("#rWho").textContent = data.phone_user ? `נכנסים עם הטלפון ${data.login}` : `נכנסים עם המייל ${data.login}`;
+  $("#rEm").value = data.login || "";
+  const {data: {session: s0}} = await sb.auth.getSession();
+  if (s0) $("#re").textContent = `המכשיר הזה מחובר כרגע למשתמש אחר. הקישור מיועד ל${data.name} – אם תשמור כאן, החיבור הנוכחי יתנתק.`;
+  $("#rf").onsubmit = async e => {
+    e.preventDefault(); $("#re").textContent = "";
+    const p1 = $("#rP1").value, p2 = $("#rP2").value;
+    if (p1.length < 8) { $("#re").textContent = "הסיסמה קצרה מדי – לפחות 8 תווים"; return; }
+    if (p1 !== p2) { $("#re").textContent = "שתי הסיסמאות לא זהות. הקלד שוב."; return; }
+    $("#rGo").disabled = true;
+    try {
+      const res = await fetch(`${CFG.url}/functions/v1/team-join`, {method: "POST",
+        headers: {"Content-Type": "application/json", apikey: CFG.key},
+        body: JSON.stringify({op: "reset", token, password: p1})});
+      const j = await res.json().catch(() => ({}));
+      if (!j.ok) { $("#re").textContent = j.error || "השמירה נכשלה – נסה שוב"; return; }
+      await sb.auth.signOut({scope: "local"}).catch(() => {});
+      const {error: e2} = await sb.auth.signInWithPassword({email: j.email, password: p1});
+      $("#rP1").value = $("#rP2").value = "";
+      AUTH_LINK.reset = "";
+      if (e2) { history.replaceState(null, "", location.pathname); $("#em").value = data.login || ""; $("#le").textContent = "הסיסמה נשמרה. עכשיו היכנס עם הסיסמה החדשה."; showLogin(); return; }
+      history.replaceState(null, "", location.pathname + "#home");
+      toast("הסיסמה נשמרה"); boot();
+    } catch (_) { $("#re").textContent = "אין חיבור כרגע – נסה שוב בעוד רגע"; }
+    finally { $("#rGo").disabled = false; }
+  };
+}
 
 /* הצטרפות בקישור מהבעלים (וואטסאפ): טלפון + סיסמה → משתמש חדש מחובר לכרטיס העובד (פונקציית הקצה team-join) */
 async function showJoin(token) {
@@ -217,7 +301,7 @@ async function showJoin(token) {
 /* שכחתי סיסמה: שולחים קישור למייל, והוא חוזר לכאן למסך "סיסמה חדשה" */
 $("#forgot").onclick = async () => {
   const em = $("#em").value.trim(); $("#le").textContent = "";
-  if (em && !em.includes("@")) { $("#le").textContent = "מי שנרשם עם טלפון – בקש מהבעלים לאפס את הסיסמה."; return; }
+  if (em && !em.includes("@")) { $("#le").textContent = "נרשמת עם טלפון? בקש מהבעלים \"קישור לאיפוס סיסמה\" – הוא יישלח אליך בוואטסאפ."; return; }
   if (!em) { $("#le").textContent = "כתוב את המייל למעלה, ולחץ שוב על \"שכחתי סיסמה\""; $("#em").focus(); return; }
   const {error} = await sb.auth.resetPasswordForEmail(em, {redirectTo: location.origin + location.pathname});
   $("#le").textContent = error ? "השליחה נכשלה: " + error.message + ". נסה שוב בעוד דקה." : "אם המייל רשום, נשלח אליו קישור לבחירת סיסמה חדשה. בדוק גם בדואר זבל.";
@@ -255,6 +339,7 @@ async function boot() {
     // קישור הצטרפות. מי שכבר מחובר במכשיר (למשל הבעלים שבודק את הקישור) – מוזהר, ומתנתק רק אם באמת נרשם כאן
     return showJoin(AUTH_LINK.join);
   }
+  if (AUTH_LINK.reset) return showReset(AUTH_LINK.reset);
   if (AUTH_LINK.error) {
     $("#le").textContent = /expired/i.test(AUTH_LINK.error) ? "הקישור מהמייל פג תוקף. בקש מהבעלים הזמנה חדשה, או לחץ \"שכחתי סיסמה\"." : "הקישור מהמייל לא תקין. בקש קישור חדש.";
     AUTH_LINK.error = ""; history.replaceState(null, "", location.pathname);
@@ -268,10 +353,12 @@ async function boot() {
   try { await sb.rpc("team_accept_invites"); } catch (_) {}
   const [{data: stores, error}, {data: mem}] = await Promise.all([
     sb.from("stores").select("id,name,tenant_id,last_seen,agent_version").order("name"),
-    sb.from("memberships").select("role,tenant_id").eq("user_id", session.user.id)]);
+    sb.from("memberships").select("role,screens,tenant_id").eq("user_id", session.user.id).eq("active", true)]);
   if (error) { $("#le").textContent = "אין גישה לנתונים: " + error.message; return showLogin(); }
   if (!stores || !stores.length) { $("#le").textContent = "המשתמש הזה לא משויך לאף חנות"; await sb.auth.signOut(); return showLogin(); }
-  STORE = stores[0]; ROLE = (mem && mem[0] && mem[0].role) || "";
+  STORE = stores[0];
+  const me = (mem || []).find(m => m.tenant_id === STORE.tenant_id) || {};
+  ROLE = me.role || ""; SCREENS = me.screens || [];
   $("#site").textContent = STORE.name;
   $("#login").hidden = true; $("#app").hidden = false;
   route();
@@ -279,18 +366,34 @@ async function boot() {
 window.addEventListener("hashchange", route);
 function route() {
   if (!STORE) return;
-  const [r, arg] = (location.hash.slice(1) || "home").split(":");
+  let [r, arg] = (location.hash.slice(1) || landing()).split(":");
+  applyTabs();
   $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r));
   closeSheet();
-  if (MODULES[r]) { Promise.resolve(MODULES[r].view(arg)).catch(e => { $("#v").innerHTML = `<p class="state bad">${esc(e.message || e)}</p>`; }); return scrollTo(0, 0); }
-  ({home, tags: () => tags(arg), sales, products, mods, p: () => product(arg)}[r] || home)();
   scrollTo(0, 0);
+  if (MODULES[r]) {
+    if (!modOk(MODULES[r])) return denied();
+    Promise.resolve(MODULES[r].view(arg)).catch(e => { $("#v").innerHTML = `<p class="state bad">${esc(e.message || e)}</p>`; });
+    return;
+  }
+  const views = {home, tags: () => tags(arg), sales, products, mods, p: () => product(arg)};
+  if (!views[r]) r = landing();                 // מודול שעוד נטען (registerModule יחזיר לכאן), או כתובת לא מוכרת
+  if (r === "home" && !canSee("home")) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r)); }   // פתיחת האפליקציה (#home) → המסך הראשון שפתוח לו
+  if (!canSee(r === "p" ? "products" : r)) return denied();
+  views[r]();
 }
 async function lastReport(kind) {
   const {data} = await sb.from("agent_reports").select("body,at").eq("store_id", STORE.id).eq("kind", kind).order("at", {ascending: false}).limit(1);
   return data && data[0];
 }
-async function salesData() { const r = await lastReport("report:sales"); if (!r) return null; try { return Object.assign(JSON.parse(r.body.text), {sent: r.at}); } catch { return null; } }
+/* מכירות: בכסף (report:sales) – לבעלים בלבד; כל השאר – העותק בלי סכומים (report:sales_qty). ה-RLS אוכף את זה גם במסד (0097). */
+async function salesData() {
+  if (!canSee("sales")) return null;
+  const owner = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
+  const r = await lastReport(owner ? "report:sales" : "report:sales_qty");
+  if (!r) return null;
+  try { const s = Object.assign(JSON.parse(r.body.text), {sent: r.at}); if (!owner) { delete s.total; s.groups = s.groups || []; s.top = s.top || []; } return s; } catch { return null; }
+}
 
 /* ---------- החנות ---------- */
 async function home() {
@@ -395,11 +498,12 @@ const MODS = [["ציוד DIGI", 1, "משקלים, מכונות אריזה ותג
 const MODULES = {};
 function registerModule(m) { MODULES[m.key] = m; if (STORE && location.hash.slice(1).split(":")[0] === m.key) route(); if (location.hash === "#mods") mods(); }
 function mods() {
-  const live = Object.values(MODULES).filter(m => !m.roles || m.roles.includes(ROLE));
-  const taken = new Set(live.map(m => m.title));
-  $("#v").innerHTML = `<h2>המערכת</h2><p class="mut">מה שפועל היום, ומה בבנייה.</p>
+  const live = Object.values(MODULES).filter(modOk);
+  const taken = new Set(Object.values(MODULES).map(m => m.title));
+  const all = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());   // "מה בבנייה" – רק לבעלים
+  $("#v").innerHTML = `<h2>${all ? "המערכת" : "המסכים שלי"}</h2><p class="mut">${all ? "מה שפועל היום, ומה בבנייה." : "המסכים שפתוחים לך."}</p>
     <div class="mods">${live.map(m => `<a class="mod live" href="#${esc(m.key)}" style="text-decoration:none;color:inherit"><span class="pill">פועל</span><b>${esc(m.title)}</b><span class="mut">${esc(m.desc || "")}</span></a>`).join("")}
-    ${MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("")}</div>`;
+    ${all ? MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("") : ""}</div>`;
 }
 
 sb.auth.onAuthStateChange((ev, session) => {
