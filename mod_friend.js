@@ -61,7 +61,7 @@
       <div class="fr-att" id="frAtt" hidden></div>
       <form class="fr-in" id="frForm">
         <button class="btn fr-ico" id="frClip" type="button" aria-label="צירוף תמונה, קובץ או סרטון" title="צירוף"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-        <input type="file" id="frFile" multiple hidden accept="image/*,video/*,application/pdf,.pdf,.csv,.txt,.xlsx,.xls,text/csv,text/plain">
+        <input type="file" id="frFile" multiple hidden accept="image/*,video/*,application/pdf,.pdf,.csv,.txt,.xlsx,.xls,text/csv,text/plain,.ttf,.otf">
         <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
     screenOff(); screenOn();   // מסך חדש – מחברים מחדש את הגלילה לסוף ואת המקלדת
@@ -253,11 +253,15 @@
         if (f.size > LIM.pdfBytes) throw new Error(`הקובץ ${n} גדול מדי (${kb(f.size)}). עד ${kb(LIM.pdfBytes)}.`);
         items = [{ kind: "pdf", name: n, media_type: "application/pdf", data: await fileB64(f), label: `${n} · ${kb(f.size)}` }];
         items = items.concat(await pdfPageImages(f, n));   // עיצוב מדבקה ב-PDF → גם תמונה של כל עמוד (עד 4) – רקע לפרופיל המדבקה (0101)
+      } else if (["ttf", "otf"].includes(ext)) {             // 0103: גופן של המכונה – לתצוגה המדויקת (לא נשלח לבינה)
+        if (f.size > LIM.pdfBytes) throw new Error(`קובץ הגופן ${n} גדול מדי (${kb(f.size)}). עד ${kb(LIM.pdfBytes)}.`);
+        if (!/^[A-Za-z0-9 ._()-]{1,80}\.(ttf|otf)$/i.test(n)) throw new Error(`שם קובץ הגופן ${n} – צריך אותיות לועזיות וספרות בלבד`);
+        items = [{ kind: "font", name: n, data: await fileB64(f), label: `גופן: ${n} · ${kb(f.size)}` }];
       } else if (["xlsx", "xls"].includes(ext) || /spreadsheet|excel/.test(t)) items = [await excelItem(f, n)];
       else if (t.startsWith("text/") || ["csv", "txt", "tsv", "json"].includes(ext)) {
         let s = await f.text(); const cut = s.length > LIM.textChars; if (cut) s = s.slice(0, LIM.textChars);
         items = [{ kind: "text", name: n, text: s + (cut ? "\n…(הקובץ נחתך)" : ""), label: `${n} · ${kb(f.size)}` }];
-      } else throw new Error(`סוג הקובץ ${n} לא נתמך. אפשר תמונה, סרטון, PDF, אקסל או CSV.`);
+      } else throw new Error(`סוג הקובץ ${n} לא נתמך. אפשר תמונה, סרטון, PDF, אקסל, CSV או גופן (‎.ttf/.otf).`);
       S.att = (S.att || []).concat(items);
       if (b64len() > LIM.totalB64) { S.att = S.att.slice(0, S.att.length - items.length); throw new Error("זה יותר מדי לשליחה אחת. שלח קודם את מה שכבר צירפת."); }
     } catch (e) { say(e.message || "לא הצלחתי לקרוא את הקובץ"); }
