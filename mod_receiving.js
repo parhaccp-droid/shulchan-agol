@@ -318,19 +318,24 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     box.innerHTML = `${back()}<h2>קליטה חדשה</h2>
       <label class="cube rcv-photo">${ICONS.camera}<b>צילום תעודה</b><span>המערכת קוראת את התעודה – בודקים ומאשרים</span>
         <input type="file" accept="image/*,application/pdf" capture="environment" id="rph" hidden></label>
+      <label class="link rcv-pages">תעודה של כמה עמודים? לבחור את הצילומים מהגלריה
+        <input type="file" accept="image/*,application/pdf" multiple id="rpm" hidden></label>
       <div class="rcv-row2"><button class="btn ghost mob-big" id="rlist" type="button">בחירה מהרשימה</button>
         <button class="btn ghost mob-big" id="rman" type="button">הקלדה</button></div>
       <p class="cloud-wait">הצילום נשלח לפענוח ולא נשמר. אם אין פענוח – ממשיכים בהקלדה.</p>`;
     $("#rman").onclick = () => docForm(box, {source: "manual"});
     $("#rlist").onclick = () => pickSupplier(box, sid => docForm(box, {source: "manual", supplier_id: sid, fromList: true}));
-    $("#rph").onchange = async e => {
-      const f = e.target.files && e.target.files[0]; if (!f) return;
-      box.innerHTML = `${back()}<h2>קליטה חדשה</h2><div class="empty">קורא את התעודה…</div>`;
+    $("#rph").onchange = $("#rpm").onchange = async e => {
+      const fs = [...(e.target.files || [])].slice(0, 5); if (!fs.length) return;
+      if (e.target.files.length > 5) toast("נקראים 5 העמודים הראשונים");
+      box.innerHTML = `${back()}<h2>קליטה חדשה</h2><div class="empty">קורא את התעודה${fs.length > 1 ? ` (<span class="num">${fs.length}</span> עמודים)` : ""}… זה לוקח כחצי דקה</div>`;
       let model = {source: "photo"};
       try {
-        const image = f.type === "application/pdf" ? await fileB64(f) : await shrink(f);
-        const {data, error} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, image, media_type: f.type === "application/pdf" ? "application/pdf" : "image/jpeg"}});
-        if (error || !data || !data.ok) { toast((data && data.message) || "הפענוח לא זמין כרגע – ממשיכים בהקלדה"); model.source = "manual"; }
+        const images = await Promise.all(fs.map(async f => f.type === "application/pdf"
+          ? {data: await fileB64(f), media_type: "application/pdf"} : {data: await shrink(f), media_type: "image/jpeg"}));
+        let {data, error} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, images}});
+        if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);  // 4xx/5xx – ההודעה מהשרת
+        if (!data || !data.ok) { toast((data && data.message) || "הפענוח לא זמין כרגע – ממשיכים בהקלדה"); model.source = "manual"; }
         else {
           const p = RCV.normalizeParsed(data.doc), s = RCV.matchSupplier(p, D.sup);
           Object.assign(model, p, {supplier_id: s ? s.id : null, parsed: true});
