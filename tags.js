@@ -112,6 +112,7 @@ async function tags(sec) {
     await loadTags(true);
     if (sec === "prod") return await mTagProd(body);
     if (sec === "promo") return await mTagPromo(body);
+    if (sec === "nfc") return await mTagNfcTest(body);
     return mTags(body);
   } catch (e) { body(`<p class="tag-err">${esc(e.message)}</p>`); }
 }
@@ -120,14 +121,148 @@ window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#ta
 /* תגי מחיר ומבצעים: שתי קוביות – שיוך תג למוצר / שיוך תג למבצע */
 const ICON_TAG = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="19" cy="19" r="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M27 37l9-9M32 42l9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
 const ICON_PROMO = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="19" cy="19" r="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M28 42l12-14" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/><circle cx="29" cy="31" r="3" fill="var(--amber)"/><circle cx="39" cy="40" r="3" fill="var(--amber)"/></svg>`;
-const ICON_LOCK = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><rect x="5" y="11" width="14" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+const ICON_NFC = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><path d="M6 8a8 8 0 0 1 0 8M10 5.5a12 12 0 0 1 0 13M14 3a16 16 0 0 1 0 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const ICON_LOCK =`<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><rect x="5" y="11" width="14" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
 function mTags(body) {
   const tg = TAGS.esl_assign !== false, pt = TAGS.promo_tags && canPromo();
   body(`<div class="cubes">
       ${tg ? `<a class="cube" href="#tags:prod">${ICON_TAG}<b>שיוך תג למוצר</b><span>סורקים מוצר ותג – התג מציג את המוצר והמחיר מהקופה</span></a>` : ""}
       ${pt ? `<a class="cube" href="#tags:promo">${ICON_PROMO}<b>שיוך תג למבצע</b><span>המבצעים מהקופה – מחליפים, מוסיפים או מסירים תג</span></a>` : ""}
     </div>${tqHtml()}
-    <p class="cloud-wait">מהענן: כל שיוך נשלח למחשב בחנות ומתבצע תוך כדקה.${TAGS.sent ? ` מצב התגים עודכן ${when(TAGS.sent)}.` : " עוד לא התקבל מצב התגים מהחנות."}</p>`);
+    <p class="cloud-wait">מהענן: כל שיוך נשלח למחשב בחנות ומתבצע תוך כדקה.${TAGS.sent ? ` מצב התגים עודכן ${when(TAGS.sent)}.` : " עוד לא התקבל מצב התגים מהחנות."}</p>
+    ${tg && nfcOk() ? `<p class="cloud-wait"><a href="#tags:nfc">בדיקת NFC – הצמדת הטלפון לתג</a></p>` : ""}`);
+}
+
+/* ---------- NFC: זיהוי תג בהצמדת הטלפון (0112, אפי 01/12) ----------
+   Web NFC – רק כרום באנדרואיד, רק ב-https, רק כשהמסך דלוק והדף פתוח בחזית. אייפון – לא נתמך (הכפתור לא מוצג).
+   מכל הצמדה מקבלים serialNumber (ה-UID של שבב ה-NFC) ורשומות NDEF אם יש. איך מגיעים ממנו למספר התג:
+     1. מיפוי שנלמד (טבלה esl_nfc בענן, לכל סניף) – UID → מספר תג.
+     2. אם ב-NDEF כתוב מספר תג (9 ספרות, או ברקוד 12) – משתמשים בו (עדיפות למספר שהחנות מכירה).
+     3. אחרת – "לימוד": סורקים פעם אחת את הברקוד של התג, והמיפוי נשמר לכל הטלפונים של החנות. */
+const nfcOk = () => "NDEFReader" in window && window.isSecureContext;
+let NFCMAP = null, NFC_NOTABLE = false;
+async function loadNfcMap(force) {
+  if (NFCMAP && !force) return NFCMAP;
+  NFCMAP = {};
+  const {data, error} = await sb.from("esl_nfc").select("uid,tag").eq("store_id", STORE.id);
+  NFC_NOTABLE = !!error;                                   // לפני שהמיגרציה רצה – בלי מיפוי ובלי לימוד
+  (data || []).forEach(r => NFCMAP[r.uid] = r.tag);
+  return NFCMAP;
+}
+const nfcUid = s => { const h = String(s || "").replace(/[^0-9a-f]/gi, "").toLowerCase(); return h.length >= 8 && h.length % 2 === 0 ? h.match(/../g).join(":") : ""; };
+const hexOf = (dv, max = 64) => { if (!dv) return ""; const b = new Uint8Array(dv.buffer, dv.byteOffset, Math.min(dv.byteLength, max)); return [...b].map(x => x.toString(16).padStart(2, "0")).join(" ") + (dv.byteLength > max ? " …" : ""); };
+/* רשומת NDEF → אובייקט פשוט (סוג, טקסט אם אפשר, hex של ההתחלה) */
+function nfcRec(r) {
+  const o = {type: r.recordType, media: r.mediaType || "", id: r.id || "", enc: r.encoding || "", lang: r.lang || "", len: r.data ? r.data.byteLength : 0};
+  try {
+    if (r.data && ["text", "url", "absolute-url"].includes(r.recordType)) o.text = new TextDecoder(r.encoding || "utf-8").decode(r.data);
+    else if (r.data && /^(text\/|application\/(json|xml))/.test(r.mediaType || "")) o.text = new TextDecoder().decode(r.data);
+    else if (r.recordType === "smart-poster" && r.toRecords) o.sub = r.toRecords().map(nfcRec);
+  } catch (_) { /* לא טקסט */ }
+  if (r.data && o.text == null) o.hex = hexOf(r.data);
+  return o;
+}
+const nfcTexts = recs => recs.flatMap(r => [r.text || "", r.id || "", ...(r.sub ? nfcTexts(r.sub) : [])]).filter(Boolean);
+/* מספר תג מתוך ה-NDEF, אם יש: מעדיפים מספר שהחנות מכירה (tagmap) */
+function nfcTagFromNdef(recs) {
+  const nums = nfcTexts(recs).join(" ").match(/\d{9,12}/g) || [];
+  const ids = [...new Set(nums.map(n => n.length === 12 ? n.slice(-9) : n.length === 9 ? n : "").filter(Boolean))];
+  const known = ids.filter(t => TAGS && TAGS.tagmap && TAGS.tagmap[t]);
+  return known[0] || (ids.length === 1 ? ids[0] : "");
+}
+/* הצמדה → {uid, recs, tag, how} */
+function nfcResolve(ev) {
+  const uid = nfcUid(ev.serialNumber), recs = [...((ev.message && ev.message.records) || [])].map(nfcRec);
+  let tag = "", how = "";
+  if (uid && NFCMAP && NFCMAP[uid]) { tag = NFCMAP[uid]; how = "learned"; }
+  else { tag = nfcTagFromNdef(recs); if (tag) how = "ndef"; }
+  return {uid, serial: ev.serialNumber || "", recs, tag, how};
+}
+async function nfcLearn(uid, tag, recs) {
+  const {data, error} = await sb.rpc("esl_nfc_learn", {p_store_id: STORE.id, p_uid: uid, p_tag: tag, p_ndef: JSON.stringify(recs || []).slice(0, 500)});
+  if (error) return {ok: false, msg: error.message};
+  if (NFCMAP) { Object.keys(NFCMAP).forEach(k => { if (NFCMAP[k] === data.tag) delete NFCMAP[k]; }); NFCMAP[data.uid] = data.tag; }
+  return data;
+}
+/* קורא NFC שרץ עד camStop (מעבר מסך). onRead(ev) לכל הצמדה. חייב להתחיל מלחיצה (הרשאה בפעם הראשונה). */
+async function nfcStart(onRead, onErr) {
+  const ac = new AbortController(), rd = new NDEFReader();
+  rd.onreading = ev => { if (navigator.vibrate) navigator.vibrate([40, 40, 40]); onRead(ev); };
+  rd.onreadingerror = () => onErr("התג נקרא חלקית – להחזיק את הטלפון צמוד עוד שנייה");
+  await rd.scan({signal: ac.signal});
+  return () => ac.abort();
+}
+/* כפתור "הצמד לתג" בתוך camBox. onTag(tag) – אותו מסלול כמו ברקוד של תג. */
+function nfcButton(el, cam, onTag, onRaw) {
+  if (!nfcOk()) return;
+  el.insertAdjacentHTML("beforeend", `<div class="nfc"><button class="btn nfc-b" type="button">${ICON_NFC} הצמד לתג (NFC)</button><div class="nfc-s" aria-live="polite"></div></div>`);
+  const box = q1(".nfc", el), btn = q1(".nfc-b", box), st = q1(".nfc-s", box);
+  const say = (h, cls = "") => { st.innerHTML = h; st.className = "nfc-s " + cls; };
+  btn.onclick = async () => {
+    if (cam.nfcStop) return;
+    btn.disabled = true;
+    try {
+      await loadNfcMap();
+      cam.nfcStop = await nfcStart(ev => {
+        const r = nfcResolve(ev);
+        try { onRaw && onRaw(r); } catch (_) {}
+        if (r.tag) { cam.learn = null; say(`זוהה תג <b class="num">${esc(r.tag)}</b>${r.how === "ndef" ? " (מתוך ה-NFC)" : ""}`, "ok"); return onTag(r.tag); }
+        if (!r.uid) return say("הטלפון לא קיבל מספר מהתג. אפשר לסרוק את הברקוד", "bad");
+        if (NFC_NOTABLE) return say(`התג עוד לא מוכר (NFC <span class="num">${esc(r.uid)}</span>). הלימוד עוד לא פעיל – לסרוק את הברקוד`, "bad");
+        cam.learn = r;
+        say(`תג חדש ל-NFC. <b>עכשיו סורקים את הברקוד שעל אותו תג</b> – ומהפעם הבאה הצמדה תספיק`, "warn");
+      }, m => say(esc(m), "bad"));
+      btn.innerHTML = `${ICON_NFC} מחכה להצמדה – הגב של הטלפון אל התג`;
+      btn.classList.add("on");
+      const stop = cam.stop;
+      cam.stop = () => { try { cam.nfcStop(); } catch (_) {} stop(); };
+    } catch (e) {
+      btn.disabled = false;
+      const n = e && e.name;
+      say(n === "NotAllowedError" ? "צריך לאשר NFC לאתר (בהגדרות האתר בכרום → NFC → לאפשר)"
+        : n === "NotReadableError" ? "ה-NFC בטלפון כבוי – להדליק בהגדרות (חיבורים → NFC)"
+        : n === "NotSupportedError" ? "בטלפון הזה אין NFC" : "NFC לא זמין: " + esc(e.message || n), "bad");
+    }
+  };
+}
+/* ברקוד של תג שנסרק בזמן לימוד → שומרים UID → תג, וממשיכים כרגיל */
+async function nfcMaybeLearn(cam, tag, el) {
+  const r = cam && cam.learn;
+  if (!r || !tag) return;
+  cam.learn = null;
+  const st = q1(".nfc-s", el), out = await nfcLearn(r.uid, tag, r.recs);
+  if (st) { st.className = "nfc-s " + (out.ok ? "ok" : "bad");
+    st.innerHTML = out.ok ? `נלמד: NFC <span class="num">${esc(out.uid)}</span> = תג <b class="num">${esc(out.tag)}</b>${out.replaced_tag ? ` (היה תג ${esc(out.replaced_tag)})` : ""}` : "הלימוד לא נשמר: " + esc(out.msg); }
+}
+
+/* ---------- בדיקת NFC: מציג כל מה שנקרא מהתג, ושומר ביומן בענן (esl_nfc_reads) ---------- */
+async function mTagNfcTest(body) {
+  body(`<div class="tscan"><div class="pc-sub"><button class="link" type="button" id="nfback">← תגים</button><b>בדיקת NFC</b></div>
+    ${nfcOk() ? `<p class="mob-note">1. לוחצים "הצמד לתג" ומאשרים NFC.<br>2. מצמידים את גב הטלפון לתג ומחזיקים 2 שניות.<br>3. אם כתוב "תג חדש" – סורקים את הברקוד של אותו תג.</p>`
+      : `<p class="tag-err">הדפדפן הזה לא קורא NFC. צריך טלפון אנדרואיד עם כרום (באייפון זה לא עובד), והאתר ב-https.</p>`}
+    <div id="nfcam"></div><div id="nflog" class="mob-list"></div></div>`);
+  $("#nfback").onclick = () => { location.hash = "#tags"; };
+  if (!nfcOk()) return;
+  await tProducts();
+  const log = $("#nflog");
+  const show = (r, saved) => {
+    const t = r.tag ? tagNowText(tagLookup(r.tag)).txt : "";
+    log.insertAdjacentHTML("afterbegin", `<div class="mcard nfc-r">
+      <span class="mut num">${new Date().toLocaleTimeString("he-IL")}${saved ? " · נשמר ביומן" : ""}</span>
+      <span>מספר NFC (UID): <b class="num" dir="ltr">${esc(r.serial || "— אין —")}</b></span>
+      <span>תג: ${r.tag ? `<b class="num">${esc(r.tag)}</b> · ${r.how === "learned" ? "מהלימוד" : "מתוך ה-NFC"}${t ? " · " + esc(t) : ""}` : `<span class="mut">לא מזוהה</span>`}</span>
+      <span>רשומות NDEF: <b class="num">${r.recs.length}</b></span>
+      ${r.recs.map((x, i) => `<pre class="nfc-pre" dir="ltr">${esc(JSON.stringify(Object.assign({n: i + 1}, x), null, 1))}</pre>`).join("")}</div>`);
+  };
+  const cam = camBox($("#nfcam"), c => { const t = tagIdOf(c); if (t) toast(`ברקוד תג ${t}`); }, "לימוד: מכוונים את הברקוד של התג לתוך המסגרת");
+  const orig = cam.onRaw;
+  cam.onRaw = async r => {
+    const rec = {uid: r.uid, serial: r.serial, records: r.recs, tag: r.tag, how: r.how, ua: navigator.userAgent.slice(0, 200)};
+    let saved = false;
+    try { const {error} = await sb.rpc("esl_nfc_log", {p_store_id: STORE.id, p_body: rec}); saved = !error; } catch (_) {}
+    show(r, saved);
+    if (orig) orig(r);
+  };
 }
 
 /* ---------- מצלמה קטנה עם מסגרת: מזהים ברקוד רק בתוך המסגרת ---------- */
@@ -144,11 +279,13 @@ function camBox(el, onCode, hint) {
     if (!v || (v === last && Date.now() - lastAt < 2500)) return;      // אותו ברקוד שוב ושוב מהמצלמה – פעם אחת
     last = v; lastAt = Date.now();
     if (navigator.vibrate) navigator.vibrate(60);
+    if (cam.learn && tagIdOf(v)) nfcMaybeLearn(cam, tagIdOf(v), el);   // לימוד NFC: הברקוד של התג שהוצמד
     onCode(v);
   };
   man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v); };
-  const cam = {stop() { alive = false; if (stream) stream.getTracks().forEach(t => t.stop()); }};
+  const cam = {stop() { alive = false; if (stream) stream.getTracks().forEach(t => t.stop()); }, learn: null, onRaw: null};
   CAM = cam;
+  nfcButton(el, cam, t => { last = ""; hit(t); }, r => cam.onRaw && cam.onRaw(r));
   const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
   if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
   if (!("BarcodeDetector" in window)) { off("הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
