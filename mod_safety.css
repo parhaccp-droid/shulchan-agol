@@ -1,0 +1,94 @@
+/* מודול בטיחות מזון ועקיבות – שפת "תווית" (משתנים מ-index.html) */
+.sf-nav{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;margin-bottom:4px;scrollbar-width:none}
+.sf-nav a{flex:none;padding:8px 12px;min-height:40px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;display:grid;place-items:center}
+.sf-nav a.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.sf-small{font-size:13px}
+.sf-alert{display:block;background:var(--card);border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);padding:12px 14px;color:inherit;text-decoration:none;font-weight:600}
+.sf-alert.bad{border-color:var(--bad);border-inline-start-color:var(--bad)}
+.sf-due{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:start;background:var(--card);border:1px solid var(--rule);border-inline-start:5px solid var(--st,var(--rule));border-radius:var(--r);padding:12px 14px;min-height:64px;color:inherit;text-decoration:none;font:inherit;cursor:pointer}
+.sf-due b{font-size:17px}
+.sf-due .mst{flex:none}
+.sf-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.sf-tile{display:grid;place-items:center;text-align:center;min-height:72px;padding:10px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);color:inherit;text-decoration:none;font-weight:600}
+.sf-tile:hover,.sf-tile:focus-visible{border-color:var(--amber)}
+
+/* מילוי */
+.sf-form{padding-bottom:8px}
+.sf-sec{margin:18px 0 0;color:var(--ink);font-size:15px;border-bottom:1px solid var(--rule);padding-bottom:4px}
+.sf-q{display:grid;gap:6px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px}
+.sf-lbl{font-weight:700;font-size:16px;line-height:1.35}
+.sf-req{color:var(--bad)}
+.sf-hint{font-size:13px;color:var(--ink-2);line-height:1.4}
+.sf-yn button{min-height:56px;font-size:19px;font-weight:600}
+.sf-yn button.on{background:var(--ok);color:#fff}
+.sf-yn button.on.no{background:var(--bad);color:#fff}
+.sf-def{display:grid;gap:8px;border-inline-start:3px solid var(--bad);padding-inline-start:10px}
+.sf-form textarea,.sf-form select,.sf-signbox textarea,.sf-as select{width:100%;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:10px;min-height:48px}
+.sf-num{display:flex;align-items:center;gap:8px}
+.sf-num input{font-family:var(--f-n);font-size:24px;max-width:160px;text-align:center;direction:ltr}
+.sf-num input.bad{border-color:var(--bad);outline:2px solid var(--bad)}
+.sf-num span{font:600 18px var(--f-n)}
+.sf-lim{font-size:13px}
+.sf-ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sf-cam{position:relative;min-height:48px;display:inline-grid;place-items:center}
+.sf-phn{font-size:14px;color:var(--ink-2)}
+.sf-thumbs{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+.sf-thumbs img{width:64px;height:64px;object-fit:cover;border:1px solid var(--rule);border-radius:var(--r)}
+.sf-thumbs.big img{width:110px;height:110px}
+.sf-devs{background:var(--card);border:1.5px solid var(--bad);border-inline-start:6px solid var(--bad);border-radius:var(--r);padding:10px 12px}
+.sf-devs ul{margin:4px 0 0;padding-inline-start:18px}
+.sf-bar{position:sticky;bottom:calc(64px + env(safe-area-inset-bottom));background:var(--paper);padding:8px 0}
+.sf-done{text-align:center;justify-items:center}
+
+/* טופס שמולא */
+.sf-entry{display:grid;gap:10px}
+.sf-text{white-space:pre-wrap;font:14px/1.6 var(--f-b);background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;margin:0;max-height:none}
+.sf-signbox{display:grid;gap:6px;border-top:1px solid var(--rule);padding-top:10px}
+.sf-kpis{margin:10px 0}
+.sf-range{margin-bottom:4px}
+
+/* למבקר */
+.sf-period{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin:8px 0}
+.sf-period label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.sf-period .btn{min-height:48px}
+.sf-report{display:grid;gap:10px;margin-top:12px}
+.sf-rep-h{font-size:15px;padding:8px 0;border-bottom:2px solid var(--ink)}
+.sf-rep{display:grid;gap:6px;break-inside:avoid;page-break-inside:avoid}
+.sf-rep-t{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media (max-width:480px){.sf-period{grid-template-columns:1fr 1fr}.sf-period .btn{grid-column:1/-1}}
+
+/* עקיבות */
+.sf-chain{display:grid;gap:8px}
+.sf-node{display:grid;gap:2px;background:var(--card);border:1px solid var(--rule);border-inline-start:5px solid var(--ink);border-radius:var(--r);padding:10px 12px}
+.sf-node.rcv{border-inline-start-color:var(--ok)}
+.sf-node.bat{border-inline-start-color:var(--amber)}
+.sf-node.unk{border-inline-start-style:dashed;border-inline-start-color:var(--ink-2)}
+.sf-node b{font-size:17px;overflow-wrap:anywhere}
+.sf-k{font-size:12px;font-weight:700;color:var(--ink-2);letter-spacing:.02em}
+.sf-meta{font-size:13px;color:var(--ink-2)}
+.sf-sub{margin-top:6px;display:grid;gap:4px}
+.sf-sub ul{margin:0;padding-inline-start:16px;display:grid;gap:6px}
+.sf-sub .sf-node{margin-top:4px}
+
+/* הגדרות */
+.sf-pv{margin:0;padding-inline-start:20px;display:grid;gap:4px}
+.sf-as{display:grid;gap:8px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px}
+.sf-as-h{display:flex;gap:10px;align-items:center}
+.sf-on{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.sf-on input{width:22px;height:22px;min-height:0}
+.sf-days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.sf-days button{min-height:46px;border:1px solid var(--ink);border-radius:var(--r);background:var(--card);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+.sf-days button.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.sf-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sf-times label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.sf-times input{font-family:var(--f-n)}
+
+/* הדפסה / PDF מהדפדפן: רק הדוח */
+@media print{
+  .top,.tabs,.sf-noprint,.sheet,#toast{display:none!important}
+  body{background:#fff;color:#000;padding:0;font-size:12px}
+  main{max-width:none;padding:0}
+  h2{font-size:28px}
+  .sf-text{border:0;padding:0;font-size:11px}
+  .sf-rep{border-top:1px solid #000;padding-top:6px}
+}
