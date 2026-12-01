@@ -53,7 +53,6 @@
         <button class="btn fr-ico" id="frClip" type="button" aria-label="צירוף תמונה, קובץ או סרטון" title="צירוף"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
         <input type="file" id="frFile" multiple hidden accept="image/*,video/*,application/pdf,.pdf,.csv,.txt,.xlsx,.xls,text/csv,text/plain">
         <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
-        <button class="btn fr-ico" id="frMic" type="button" aria-label="הקלטה קולית" title="דבר – והטקסט ייכתב"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
     $("#frNew").onclick = () => { S.thread = null; history.replaceState(null, "", "#friend"); drawThread(); };
     $("#frList").onclick = threads;
@@ -64,7 +63,6 @@
     S.att = []; drawAtt();
     $("#frClip").onclick = () => $("#frFile").click();
     $("#frFile").onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ""; for (const f of fs) await addFile(f); };
-    $("#frMic").onclick = mic;
 
     if (S.enabled !== true) await status();   // עד שהופעל – בודקים בכל כניסה
     if (!S.enabled) return pending();
@@ -261,26 +259,17 @@
     return { kind: "text", name: n, text: s, label: `${n} · ${wb.SheetNames.length} גיליונות` };
   }
 
-  /* ---------- הקלטה קולית: דיבור → טקסט בתיבה (זיהוי הדיבור של הדפדפן, עברית) ---------- */
-  function mic() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const btn = $("#frMic");
-    if (!SR) { say("הדפדפן הזה לא תומך בהקלטה. אפשר ללחוץ על המיקרופון במקלדת של הטלפון."); return; }
-    if (S.rec) { try { S.rec.stop(); } catch {} return; }
-    const ta = $("#frText"), base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
-    // משפט אחד בכל לחיצה (continuous=false): בכרום של אנדרואיד מצב רציף שולח את המשפט שוב ושוב כ"סופי"
-    // ומכפיל טקסט. כל עדכון מחליף את מה שנכתב בהקלטה הזו – לא מוסיף.
-    const r = new SR(); r.lang = "he-IL"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-    r.onresult = (e) => {
-      const last = e.results[e.results.length - 1];
-      const said = last && last[0] ? last[0].transcript.trim() : "";
-      ta.value = base + said; ta.oninput();
-    };
-    r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") say("צריך לאשר גישה למיקרופון בדפדפן"); else if (e.error !== "no-speech" && e.error !== "aborted") say("ההקלטה נעצרה – נסה שוב"); };
-    r.onend = () => { S.rec = null; btn.classList.remove("rec"); btn.setAttribute("aria-label", "הקלטה קולית"); ta.focus(); };
-    try { r.start(); } catch { say("לא הצלחתי להתחיל הקלטה"); return; }
-    S.rec = r; btn.classList.add("rec"); btn.setAttribute("aria-label", "עצור הקלטה");
-    say("מקשיב… ההקלטה נעצרת לבד בסוף המשפט");
+  /* דיבור → טקסט: דרך המיקרופון של מקלדת הטלפון (גוגל), לא כפתור במסך – החלטת אפי 01/12 */
+
+  /* ניקוי התיבה אחרי שליחה. במקלדת של גוגל המילה שבאמצע הקלדה ("composition") חוזרת לתיבה
+     אחרי שרוקנו אותה – לכן מסיימים את ההקלדה (blur), מרוקנים, ומרוקנים שוב אחרי רגע. */
+  function clearBox(ta) {
+    const empty = () => { ta.value = ""; ta.style.height = "auto"; };
+    const wasFocused = document.activeElement === ta;
+    if (wasFocused) ta.blur();
+    empty();
+    requestAnimationFrame(empty);
+    setTimeout(() => { empty(); if (wasFocused && !matchMedia("(pointer:coarse)").matches) ta.focus(); }, 80);
   }
   const scrollDown = () => { const l = $("#frLog"); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: "end", behavior: "smooth" }); };
 
@@ -298,9 +287,8 @@
     const att = (S.att || []).slice();
     if (!text && !att.length) return;
     if (!text) text = att.length === 1 ? "מה אתה רואה כאן? מה כדאי לעשות עם זה?" : "מה אתה רואה בקבצים האלה? מה כדאי לעשות איתם?";
-    if (S.rec) { try { S.rec.stop(); } catch {} }
     S.busy = true; $("#frSend").disabled = true;
-    const ta = $("#frText"); ta.value = ""; ta.style.height = "auto";
+    const ta = $("#frText"); clearBox(ta);
     S.att = []; drawAtt();
     const log = $("#frLog");
     if (!S.thread) log.innerHTML = "";
