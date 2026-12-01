@@ -189,7 +189,7 @@
   /* ======================= המסך ======================= */
   if (typeof registerModule !== "function") return;
   const _nis = v => v == null ? "—" : "₪" + Math.round(v).toLocaleString("he-IL");   // כמו nis של index.html
-  const SRC = {batch: "אצווה בפועל", recipe: "מתכון (מחיר אחרון)", direct: "חשבונית ספק", direct_unit: "חשבונית ספק (ליחידה)", unit_kg: "משקל יחידה × עלות"};
+  const SRC = {batch: "אצווה בפועל", recipe: "מתכון (מחיר אחרון)", direct: "חשבונית ספק", direct_unit: "חשבונית ספק (ליחידה)", unit_kg: "משקל יחידה × עלות", pos: "עלות מהקופה"};
   const DIMS = [["product", "מוצר"], ["group", "קבוצה"], ["supplier", "ספק"], ["batch", "אצווה"]];
   const PERIODS = [["day", "יום"], ["week", "שבוע"], ["month", "חודש"]];
   const SORTS = [["gp", "רווח"], ["net", "מכירות"], ["markup", "אחוז רווח (נמוך קודם)"], ["qty", "כמות"], ["discount", "הנחות"]];
