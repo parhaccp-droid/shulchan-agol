@@ -1,0 +1,69 @@
+/* קטלוג מכירה – משותף למסך העריכה (index.html) ולעמוד ללקוח (catalog.html). שפת "תווית": נייר, דיו, ענבר, פינות 2px, בלי צללים. */
+
+/* ---------- כרטיס מוצר (cg-card) ---------- */
+.cg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+.cg-pre{max-width:320px}
+.cg-card{position:relative;display:grid;grid-template-rows:auto 1fr;background:var(--card);border:1px solid var(--rule);border-top:4px solid var(--ink);border-radius:var(--r);overflow:hidden;
+  /* "מדבקה שנקרעה" – שוליים תחתונים משוננים */
+  -webkit-mask:linear-gradient(#000 0 0) top/100% calc(100% - 7px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/14px 7px repeat-x;
+          mask:linear-gradient(#000 0 0) top/100% calc(100% - 7px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/14px 7px repeat-x;
+  padding-bottom:7px}
+.cg-card.out{opacity:.62}
+.cg-img{aspect-ratio:4/3;background:var(--rule-2);display:grid;place-items:center;overflow:hidden;border-bottom:1px solid var(--rule)}
+.cg-img.noimg{aspect-ratio:3/1}            /* בלי תמונה – פס "תווית" נמוך, לא חלל ריק גדול */
+.cg-img img{width:100%;height:100%;object-fit:cover;display:block}
+.cg-ph{font:700 clamp(26px,7vw,38px)/.95 var(--f-d);color:var(--ink-2);text-align:center;padding:14px;opacity:.55;
+  background:repeating-linear-gradient(0deg,transparent 0 21px,var(--rule-2) 21px 22px);width:100%;height:100%;display:grid;place-items:center}
+.cg-body{display:grid;align-content:start;gap:6px;padding:12px 14px 10px}
+.cg-badges{display:flex;flex-wrap:wrap;gap:4px;min-height:20px}
+.cg-b{font-size:12px;font-weight:600;padding:1px 8px;border:1px solid var(--rule);border-radius:var(--r);white-space:nowrap}
+.cg-b.best{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.cg-b.frz{border-color:var(--ink-2)}
+.cg-t{margin:0;font-size:19px;line-height:1.25;font-weight:700}
+.cg-d{margin:0;font-size:14px;line-height:1.5;color:var(--ink-2)}
+.cg-u{margin:0;display:flex;flex-wrap:wrap;gap:4px}
+.cg-u span{font-size:12px;padding:1px 7px;border-radius:var(--r);background:var(--rule-2)}
+.cg-more{font-size:13px;color:var(--ink-2)}
+.cg-more summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:32px;display:flex;align-items:center}
+.cg-more p{margin:4px 0}
+.cg-foot{display:flex;align-items:baseline;gap:6px;margin-top:4px;border-top:1px dashed var(--rule);padding-top:8px}
+.cg-p{font:600 24px/1 var(--f-n)}
+.cg-pu{font-size:13px;color:var(--ink-2)}
+.cg-out{font-weight:700;color:var(--bad)}
+.cg-add{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+.cg-add b{font-size:16px}
+.cg-q{min-width:48px;min-height:44px;border:1.5px solid var(--ink);background:var(--card);color:var(--ink);border-radius:var(--r);font:inherit;font-size:22px;font-weight:700;cursor:pointer}
+.cg-q.wide{flex:1;font-size:16px}
+.cg-q:focus-visible{outline:3px solid var(--amber);outline-offset:1px}
+
+/* ---------- מסך העריכה ---------- */
+.cg-stat{margin:8px 0 0}
+.cg-chips{display:flex;gap:6px;overflow-x:auto;padding:6px 0 2px;scrollbar-width:none}
+.cg-chips button{flex:none;min-height:40px;padding:6px 14px;border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:var(--r);font:inherit;font-size:15px;cursor:pointer}
+.cg-chips button.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:700}
+.cg-rows{display:grid;gap:6px}
+.cg-row{display:flex;align-items:stretch;gap:6px;background:var(--card);border:1px solid var(--rule);border-inline-start:4px solid var(--ok);border-radius:var(--r)}
+.cg-row.off{border-inline-start-color:var(--rule);background:var(--rule-2)}
+.cg-open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;padding:8px 10px;text-align:start;font:inherit;color:inherit;cursor:pointer}
+.cg-th{flex:none;width:48px;height:48px;border-radius:var(--r);background:var(--rule-2);overflow:hidden}
+.cg-th img{width:100%;height:100%;object-fit:cover;display:block}
+.cg-rt{display:grid;gap:2px;min-width:0}
+.cg-rt b{font-size:16px;overflow-wrap:anywhere}
+.cg-rs{font-size:13px}
+.cg-act{display:flex;align-items:center;gap:4px;padding-inline-end:6px}
+.cg-ib{min-width:40px;min-height:44px;border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:var(--r);font:inherit;font-size:13px;cursor:pointer}
+.cg-ib.eye{min-width:68px;font-weight:600}
+.cg-ib.eye.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.cg-sheet{display:grid;gap:10px}
+.cg-facts{margin:0;font-size:14px}
+.cg-photo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cg-photo img{width:140px;height:105px;object-fit:cover;border-radius:var(--r);border:1px solid var(--rule)}
+.cg-form{display:grid;gap:10px}
+.cg-form label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.cg-form textarea,.cg-form select{width:100%;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;font:inherit;color:inherit;font-weight:400}
+.cg-form input[disabled],.cg-form textarea[disabled]{opacity:.7}
+.cg-lbl{font-weight:600;font-size:14px}
+.cg-checks{display:flex;flex-wrap:wrap;gap:6px 14px}
+.cg-checks label{display:flex;align-items:center;gap:6px;font-weight:500;min-height:40px}
+.cg-checks input{width:22px;height:22px;min-height:0;accent-color:var(--ink)}
+@media (max-width:520px){.cg-act [data-mv]{display:none}}
