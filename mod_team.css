@@ -96,6 +96,18 @@ body.tm-kiosk-on{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .tm-kleft{flex:1;font-family:var(--f-n);font-size:14px;color:var(--amber)}
 .tm-kbar .btn{width:auto;min-height:52px;font-size:17px}
 
+/* תזכורות (0094): טופס + פעמון בכותרת */
+.tm-actions a.btn{text-decoration:none;display:inline-grid;place-items:center}
+.tm-f input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px;min-height:48px;width:100%}
+.tm-f input[type=date],.tm-f input[type=time]{font-family:var(--f-n)}
+.tm-bell{position:relative;display:inline-grid;place-items:center;width:40px;height:40px;color:inherit;text-decoration:none;border-radius:var(--r)}
+.tm-bell svg{width:24px;height:24px}
+.tm-bell b{position:absolute;top:2px;inset-inline-end:0;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--amber);color:var(--amber-ink);font-size:12px;line-height:18px;text-align:center}
+.tm-bell b:empty{display:none}
+.tm-bell.on{color:var(--amber)}
+.tm-bell:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+body.tm-kiosk-on .tm-bell{display:none}
+
 @media (max-width:520px){
   .tm-people{grid-template-columns:1fr}
   .tm-checks{grid-template-columns:1fr}
