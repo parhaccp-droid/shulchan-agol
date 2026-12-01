@@ -168,7 +168,7 @@
         ${facts ? `<p class="fr-small mut num">${esc(facts)}</p>` : ""}
         ${r.error ? `<p class="tag-err">${esc(r.error)}</p>` : ""}
         ${r.note ? `<p class="fr-small mut">${esc(r.note)}</p>` : ""}
-        ${r.preview_png_b64 ? `<img class="fr-preview" alt="תצוגה מקדימה של המדבקה" src="data:image/png;base64,${r.preview_png_b64.replace(/[^A-Za-z0-9+/=]/g, "")}" style="display:block;max-width:100%;width:228px;border:1px solid currentColor;border-radius:2px;background:#fff;margin-top:6px">` : ""}`;
+        ${r.preview_png_b64 ? `<img class="fr-preview" tabindex="0" alt="תצוגה מקדימה של המדבקה" src="data:image/png;base64,${r.preview_png_b64.replace(/[^A-Za-z0-9+/=]/g, "")}" style="display:block;max-width:100%;width:228px;border:1px solid currentColor;border-radius:2px;background:#fff;margin-top:6px">` : ""}`;
       if (!fin && n < 60) setTimeout(() => watchTask(box, n + 1), 5000);
     });
   }
@@ -217,8 +217,10 @@
     wire(log); scrollDown(true);
   }
   function bubble(role, text, at, att) {
+    // תמונה שצורפה: בבועה – התמונה הקטנה; בהגדלה – התמונה ששלחנו (עד 1568 פיקסלים), שמורה בזיכרון בלבד
     const files = (att || []).length ? `<div class="fr-files">${att.map((a) => a.thumb
-      ? `<img src="${a.thumb}" alt="${esc(a.name)}">` : `<span class="fr-file">${esc(a.label || a.name)}</span>`).join("")}</div>` : "";
+      ? `<img src="${a.thumb}" alt="${esc(a.name)}" tabindex="0"${a.data && /^image\//.test(a.media_type || "") ? ` data-full="${keepFull(`data:${a.media_type};base64,${a.data}`)}"` : ""}>`
+      : `<span class="fr-file">${esc(a.label || a.name)}</span>`).join("")}</div>` : "";
     return `<div class="fr-b ${role === "user" ? "me" : "him"}">${files}<div class="fr-t">${role === "user" ? esc(text).replace(/\n/g, "<br>") : fmt(text)}</div>${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
   }
 
@@ -364,6 +366,132 @@
   }
   window.addEventListener("hashchange", () => { if ((location.hash.slice(1).split(":")[0] || "home") !== "friend") screenOff(); });
 
+  /* ---------- הגדלת תמונה: מסך מלא, צביטה / גלגלת / + −, גרירה, מעבר בין לפני–אחרי.
+     "חזור" של הטלפון סוגר (pushState בלי לשנות את הכתובת – בלי hashchange, כך שהמסך לא נטען מחדש).
+     מציגים את המקור עצמו (naturalWidth) – לא את הגודל שבבועה. ---------- */
+  const FULL = new Map(); let fullN = 0;
+  function keepFull(url) { const k = "f" + (++fullN); FULL.set(k, url); return k; }
+  const LB = { el: null, list: [], i: 0, s: 1, fit: 1, x: 0, y: 0, nw: 0, nh: 0, pts: new Map(), last: null, tap: null, pushed: false };
+  const zoomable = (img) => !!(img && img.tagName === "IMG" && img.closest("#v .fr") && !img.closest(".fr-chipf, .fr-lb"));
+  document.addEventListener("click", (e) => { const img = e.target.closest && e.target.closest("img"); if (zoomable(img)) { e.preventDefault(); lbOpen(img); } });
+  document.addEventListener("keydown", (e) => {
+    if (LB.el && !LB.el.hidden) {
+      if (e.key === "Escape") { e.preventDefault(); lbClose(); }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowRight") lbGo(e.key === "ArrowLeft" ? 1 : -1);   // ימין לשמאל: שמאלה = הבאה
+      else if (e.key === "+" || e.key === "=") lbZoom(1.5);
+      else if (e.key === "-") lbZoom(1 / 1.5);
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && zoomable(document.activeElement)) { e.preventDefault(); lbOpen(document.activeElement); }
+  });
+  window.addEventListener("popstate", () => { if (LB.pushed) { LB.pushed = false; lbHide(); } });
+  window.addEventListener("hashchange", () => { LB.pushed = false; lbHide(); });
+  window.addEventListener("resize", () => { if (LB.el && !LB.el.hidden) lbFit(); });
+
+  function lbBuild() {
+    if (LB.el) return;
+    const d = document.createElement("div");
+    d.className = "fr-lb"; d.hidden = true;
+    d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "תמונה בגודל מלא");
+    d.innerHTML = `<div class="fr-lb-top"><div class="fr-lb-cap"></div><button type="button" class="fr-lb-x" aria-label="סגור">×</button></div>
+      <div class="fr-lb-tabs" role="tablist"></div>
+      <div class="fr-lb-stage"><img alt="" draggable="false"></div>
+      <div class="fr-lb-bar">
+        <button type="button" data-go="-1" aria-label="התמונה הקודמת">›</button>
+        <button type="button" data-z="out" aria-label="הקטן">−</button>
+        <button type="button" data-z="fit" class="num" aria-label="התאם למסך"></button>
+        <button type="button" data-z="in" aria-label="הגדל">+</button>
+        <button type="button" data-go="1" aria-label="התמונה הבאה">‹</button></div>`;
+    document.body.appendChild(d); LB.el = d;
+    d.querySelector(".fr-lb-x").onclick = lbClose;
+    d.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => lbGo(+b.dataset.go)));
+    d.querySelector('[data-z="in"]').onclick = () => lbZoom(1.5);
+    d.querySelector('[data-z="out"]').onclick = () => lbZoom(1 / 1.5);
+    d.querySelector('[data-z="fit"]').onclick = lbFit;
+    const st = d.querySelector(".fr-lb-stage"), img = st.querySelector("img");
+    img.onload = () => { LB.nw = img.naturalWidth || 1; LB.nh = img.naturalHeight || 1; lbFit(); };
+    const pos = (e) => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    st.addEventListener("wheel", (e) => { e.preventDefault(); const p = pos(e); lbZoomAt(Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
+    st.addEventListener("pointerdown", (e) => {
+      try { st.setPointerCapture(e.pointerId); } catch (_) {}
+      LB.pts.set(e.pointerId, pos(e)); LB.last = null; LB.moved = false;
+    });
+    st.addEventListener("pointermove", (e) => {
+      if (!LB.pts.has(e.pointerId)) return;
+      const prev = LB.pts.get(e.pointerId), p = pos(e); LB.pts.set(e.pointerId, p);
+      if (Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y) > 0) LB.moved = true;
+      if (LB.pts.size === 1) { LB.x += p.x - prev.x; LB.y += p.y - prev.y; lbApply(); return; }
+      const [a, b] = [...LB.pts.values()], mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      if (LB.last) { LB.x += mid.x - LB.last.mid.x; LB.y += mid.y - LB.last.mid.y; lbZoomAt(dist / LB.last.dist, mid.x, mid.y); }
+      LB.last = { mid, dist };
+    });
+    const up = (e) => {
+      if (!LB.pts.has(e.pointerId)) return;
+      const p = LB.pts.get(e.pointerId), single = LB.pts.size === 1;
+      LB.pts.delete(e.pointerId); LB.last = null;
+      if (!single || LB.moved || e.type === "pointercancel") return;
+      // הקשה כפולה: מגדיל פי 2.5 במקום ההקשה, או חוזר להתאמה למסך
+      const now = Date.now();
+      if (LB.tap && now - LB.tap.t < 320 && Math.hypot(p.x - LB.tap.x, p.y - LB.tap.y) < 30) {
+        LB.tap = null; if (LB.s > LB.fit * 1.05) lbFit(); else lbZoomAt(2.5, p.x, p.y);
+      } else LB.tap = { t: now, x: p.x, y: p.y };
+    };
+    st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+  }
+  function lbOpen(img) {
+    lbBuild();
+    const grp = img.closest(".fr-pics, .fr-files"), imgs = grp ? [...grp.querySelectorAll("img")] : [img];
+    LB.list = imgs.map((im) => {
+      const fig = im.closest("figure"), cap = fig && fig.querySelector("figcaption");
+      return { src: (im.dataset.full && FULL.get(im.dataset.full)) || im.currentSrc || im.src, cap: ((cap && cap.textContent) || im.alt || "").trim() };
+    });
+    LB.i = Math.max(0, imgs.indexOf(img));
+    LB.back = document.activeElement;
+    LB.el.hidden = false; document.documentElement.classList.add("fr-lb-on");
+    if (!LB.pushed) { history.pushState({ frLb: 1 }, ""); LB.pushed = true; }
+    lbShow();
+    LB.el.querySelector(".fr-lb-x").focus();
+  }
+  function lbShow() {
+    const it = LB.list[LB.i], many = LB.list.length > 1, d = LB.el;
+    d.querySelector(".fr-lb-cap").textContent = it.cap + (many ? ` (${LB.i + 1} מתוך ${LB.list.length})` : "");
+    const tabs = d.querySelector(".fr-lb-tabs");
+    tabs.hidden = !many;
+    tabs.innerHTML = many ? LB.list.map((x, i) => `<button type="button" role="tab" aria-selected="${i === LB.i}" data-i="${i}" title="${esc(x.cap)}">${esc((x.cap || "").split(/\s[–-]\s/)[0] || `תמונה ${i + 1}`)}</button>`).join("") : "";
+    tabs.querySelectorAll("[data-i]").forEach((b) => (b.onclick = () => { LB.i = +b.dataset.i; lbShow(); }));
+    d.querySelectorAll("[data-go]").forEach((b) => (b.hidden = !many));
+    const img = d.querySelector(".fr-lb-stage img");
+    img.alt = it.cap; img.style.visibility = "hidden";
+    if (img.getAttribute("src") === it.src && img.complete) img.onload(); else img.src = it.src;
+  }
+  function lbGo(k) { if (LB.list.length < 2) return; LB.i = (LB.i + k + LB.list.length) % LB.list.length; lbShow(); }
+  function lbFit() {
+    const st = LB.el.querySelector(".fr-lb-stage"), W = st.clientWidth, H = st.clientHeight;
+    LB.fit = Math.min(W / LB.nw, H / LB.nh) * 0.96;
+    LB.s = LB.fit; LB.x = (W - LB.nw * LB.s) / 2; LB.y = (H - LB.nh * LB.s) / 2; lbApply();
+    LB.el.querySelector(".fr-lb-stage img").style.visibility = "";
+  }
+  function lbZoom(f) { const st = LB.el.querySelector(".fr-lb-stage"); lbZoomAt(f, st.clientWidth / 2, st.clientHeight / 2); }
+  function lbZoomAt(f, cx, cy) {
+    const max = Math.max(LB.fit * 8, 6), ns = Math.min(max, Math.max(LB.fit, LB.s * f));
+    LB.x = cx - (cx - LB.x) * (ns / LB.s); LB.y = cy - (cy - LB.y) * (ns / LB.s); LB.s = ns; lbApply();
+  }
+  function lbApply() {
+    const st = LB.el.querySelector(".fr-lb-stage"), W = st.clientWidth, H = st.clientHeight, w = LB.nw * LB.s, h = LB.nh * LB.s;
+    LB.x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, LB.x));
+    LB.y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, LB.y));
+    const img = st.querySelector("img");
+    img.style.transform = `translate(${LB.x}px,${LB.y}px) scale(${LB.s})`;
+    img.classList.toggle("px", LB.s >= 2);   // הגדלה של מדבקה: פיקסלים חדים ולא מטושטשים
+    LB.el.querySelector('[data-z="fit"]').textContent = Math.round(LB.s * 100) + "%";
+  }
+  function lbHide() {
+    if (!LB.el || LB.el.hidden) return;
+    LB.el.hidden = true; LB.pts.clear(); document.documentElement.classList.remove("fr-lb-on");
+    if (LB.back && LB.back.isConnected) LB.back.focus({ preventScroll: true });
+  }
+  function lbClose() { if (LB.pushed) history.back(); else lbHide(); }
+
   async function threads() {
     const { data } = await sb.from("friend_threads").select("id,title,updated_at").eq("archived", false).order("updated_at", { ascending: false }).limit(40);
     openSheet(`<h3 style="margin:0">השיחות שלי</h3><div class="list">${(data || []).map((t) =>
@@ -418,7 +546,7 @@
           else if (ev.t === "images") {   // 0095 – תצוגה מקדימה של מדבקה מהחנות (לפני / אחרי)
             const pics = (ev.images || []).filter((p) => /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.src || ""));
             if (pics.length) cur.insertAdjacentHTML("beforebegin", `<div class="fr-pics">${pics.map((p) =>
-              `<figure><img src="${p.src}" alt="${esc(p.caption || "")}"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}${
+              `<figure><img src="${p.src}" alt="${esc(p.caption || "")}" tabindex="0"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}${
               ev.note ? `<div class="mut fr-pics-note">${esc(ev.note)}</div>` : ""}</div>`);
           }
           else if (ev.t === "pref") say(`נשמר: ${ev.label}`);
