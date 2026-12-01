@@ -83,6 +83,38 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 .sheet-in{background:var(--paper);border-top:3px solid var(--ink);padding:18px max(16px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto;display:grid;gap:10px}
 .btn.amber{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}.btn.ghost{background:var(--card);color:var(--ink)}
 .state{font-weight:700}.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}.state.wait{color:var(--ink-2)}
+/* באנר המכשירים במסך הבית: ריבוע צבע + שם, קטן. לחיצה פותחת פירוט */
+.dev-bar{margin:0 0 12px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r)}
+.dev-bar>.mut{display:block;padding:10px 12px}
+.dev-sum{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;width:100%;background:none;border:0;padding:8px 10px;cursor:pointer;text-align:start;min-height:48px}
+.dev-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.dev-chip{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;padding:5px 7px;border:1px solid var(--rule);border-radius:var(--r);white-space:nowrap;background:var(--paper)}
+.dev-chip i,.dev-row>i{width:10px;height:10px;flex:none;background:var(--st,var(--ink-2));border-radius:1px}
+.dev-chip.bad{border-color:var(--bad);font-weight:700}.dev-chip.wait{border-color:var(--wait);font-weight:700}
+.dev-chip.stale{opacity:.55}
+.dev-st{font-size:13px;font-weight:700;white-space:nowrap}.dev-st.ok{color:var(--ok)}.dev-st.bad{color:var(--bad)}.dev-st.wait{color:var(--ink)}
+.dev-st::after{content:"▾";margin-inline-start:4px;color:var(--ink-2)}
+.dev-sum[aria-expanded="true"] .dev-st::after{content:"▴"}
+.dev-list{border-top:1px solid var(--rule);padding:6px 10px 10px;display:grid;gap:6px}
+.dev-row{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:start;font-size:14px}
+.dev-row>i{margin-top:6px}.dev-row .num{font-size:12px}
+/* מכירות – פירוט כמו דוח הקופה */
+.sd-tools{display:flex;gap:8px;align-items:center;margin:4px 0 8px}
+.sd-tools input{min-height:42px;padding:8px 10px;font-size:15px}
+.sd-tools .link{white-space:nowrap;font-size:14px}
+.sd-wrap{overflow-x:auto;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);-webkit-overflow-scrolling:touch}
+.sd{border-collapse:collapse;width:100%;font-size:13.5px;min-width:max-content}
+.sd th,.sd td{padding:6px 8px;text-align:start;white-space:nowrap;border-bottom:1px solid var(--rule-2)}
+.sd thead th{position:sticky;top:0;background:var(--ink);color:var(--paper);font-weight:600;font-size:12.5px}
+.sd td.n,.sd th.n{text-align:end;font-family:var(--f-n);font-variant-numeric:tabular-nums}
+.sd td.nm{white-space:normal;min-width:120px;max-width:min(240px,44vw)}
+.sd .cd{font-family:var(--f-n);font-size:12px;color:var(--ink-2)}
+.sd tr.g td{background:var(--rule-2);font-weight:700;border-top:1.5px solid var(--ink);cursor:pointer}
+.sd tr.g td.nm::before{content:"▾ ";color:var(--ink-2)}.sd tbody.shut tr.g td.nm::before{content:"◂ "}
+.sd tbody.shut tr.i{display:none}
+.sd tfoot td{font-weight:700;border-top:2px solid var(--ink);background:var(--paper)}
+.sd .neg{color:var(--bad)}.sd .na{color:var(--ink-2)}
+.sd-note{font-size:13px;color:var(--ink-2);margin:6px 0 0}
 </style>
 <link rel="stylesheet" href="tags.css">
 </head>
@@ -395,47 +427,125 @@ async function salesData() {
   try { const s = Object.assign(JSON.parse(r.body.text), {sent: r.at}); if (!owner) { delete s.total; s.groups = s.groups || []; s.top = s.top || []; } return s; } catch { return null; }
 }
 
-/* ---------- החנות ---------- */
+/* ---------- החנות: באנר מכשירים קטן למעלה, ומתחתיו החבר (בלי מכירות – הן במסך "מכירות") ---------- */
+const ST_HE = {ok: "תקין", wait: "דורש תשומת לב", bad: "תקלה"};
 async function home() {
-  const v = $("#v"); v.innerHTML = `<h2>${esc(STORE.name)}</h2><div class="empty">טוען…</div>`;
-  const {data: st} = await sb.from("stores").select("last_seen,agent_version").eq("id", STORE.id).single();
-  const [pulse, s] = await Promise.all([lastReport("pulse"), salesData()]);
+  const v = $("#v");
+  v.innerHTML = `<div class="dev-bar" id="devBar" aria-busy="true"><span class="mut" style="font-size:13px">בודק את המכשירים…</span></div><div id="homeFriend"></div>`;
+  if (window.FRIEND) FRIEND.mount($("#homeFriend"), {embedded: true});   // אם החבר עוד לא נטען – mod_friend.js ימלא את #homeFriend
+  else $("#homeFriend").innerHTML = `<div class="empty">טוען את החבר…</div>`;
+  const [{data: st}, pulse] = await Promise.all([sb.from("stores").select("last_seen,agent_version").eq("id", STORE.id).single(), lastReport("pulse")]);
+  const bar = $("#devBar"); if (!bar) return;                             // עברו למסך אחר בינתיים
   const m = ago(st && st.last_seen);
-  const agent = m == null ? ["bad", "הסוכן עוד לא דיווח"] : m < 30 ? ["ok", "המחשב בחנות מחובר"] : m < 120 ? ["wait", `אין דיווח כבר ${Math.round(m)} דקות`] : ["bad", `אין דיווח מאז ${when(st.last_seen)}`];
-  const devs = (pulse && pulse.body && pulse.body.devices) || [];
-  const money = s && s.total != null;
-  v.innerHTML = `<h2>${esc(STORE.name)}</h2>
-    <div class="card ${agent[0]}"><span class="k">המחשב בחנות</span><span class="n">${agent[1]}</span><span class="t">דיווח אחרון ${when(st && st.last_seen)} · גרסה ${esc(st && st.agent_version || "—")}</span></div>
-    ${s ? `<h3>מכירות היום</h3><a href="#sales" style="text-decoration:none;color:inherit"><div class="kpis">
-      <div class="kpi"><span class="k">${money ? `סה"כ עד ${esc(s.time)}` : `עדכון ${esc(s.time)}`}</span><b>${money ? nis(s.total) : s.lines}</b><span class="s">${money ? `${s.lines} שורות` : "שורות מכירה"}</span></div>
-      <div class="kpi ${s.discounts && s.discounts.n ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${money ? nis(s.discounts.total) : (s.discounts && s.discounts.n) || 0}</b><span class="s">${(s.discounts && s.discounts.n) || 0} מוצרים</span></div>
-    </div></a>` : ""}
-    <h3>המכשירים</h3>
-    ${devs.length ? `<div class="grid">${devs.map(d => `<div class="card ${esc(d.state)}"><span class="k">${esc(d.kind)}</span><span class="n">${esc(d.name)}</span><span>${esc(d.detail)}</span><span class="t">${d.last ? "עדכון " + when(d.last) : ""}</span></div>`).join("")}</div>`
-      : `<p class="mut">מצב המכשירים יופיע אחרי הדופק הבא של המחשב בחנות.</p>`}
-    <div class="foot"><span>מהענן · ${pulse ? "דופק " + when(pulse.at) : "אין דופק עדיין"}</span></div>`;
+  const agent = m == null ? ["bad", "עוד לא דיווח"] : m < 30 ? ["ok", "מחובר"] : m < 120 ? ["wait", `אין דיווח ${Math.round(m)} דק'`] : ["bad", `אין דיווח מאז ${when(st.last_seen)}`];
+  const stale = agent[0] !== "ok";                                       // המחשב לא מדווח → מצב המכשירים ישן
+  const devs = [{kind: "המחשב בחנות", name: "המחשב בחנות", state: agent[0], detail: agent[1], last: st && st.last_seen,
+                 extra: `גרסה ${st && st.agent_version || "—"}`, pc: true},
+                ...(((pulse && pulse.body && pulse.body.devices) || []))];
+  const bad = devs.filter(d => d.state === "bad").length, wait = devs.filter(d => d.state === "wait").length;
+  const sum = [bad ? `${bad} בתקלה` : "", wait ? `${wait} לבדיקה` : ""].filter(Boolean).join(" · ") || "הכול תקין";
+  bar.removeAttribute("aria-busy");
+  bar.innerHTML = `<button type="button" class="dev-sum" id="devSum" aria-expanded="false" aria-controls="devList">
+      <span class="dev-chips">${devs.map(d => `<span class="dev-chip ${esc(d.state)}${stale && !d.pc ? " stale" : ""}" title="${esc(d.name)}: ${esc(d.detail || ST_HE[d.state] || "")}"><i aria-hidden="true"></i>${esc(d.name)}</span>`).join("")}</span>
+      <span class="dev-st ${bad ? "bad" : wait ? "wait" : "ok"}">${sum}</span></button>
+    <div class="dev-list" id="devList" hidden>${devs.map(d => `<div class="dev-row ${esc(d.state)}"><i aria-hidden="true"></i><span><b>${esc(d.name)}</b> <span class="mut">${esc(d.kind && d.kind !== d.name ? d.kind : "")}</span><br>${esc(d.detail || ST_HE[d.state] || "")}${d.extra ? ` · ${esc(d.extra)}` : ""}</span><span class="num mut">${d.last ? when(d.last) : ""}</span></div>`).join("")}
+      ${stale ? `<p class="mut" style="margin:6px 0 0;font-size:13px">המחשב בחנות לא מדווח – מצב המכשירים מהדופק האחרון ${pulse ? when(pulse.at) : ""}.</p>` : ""}
+      ${devs.length === 1 ? `<p class="mut" style="margin:6px 0 0;font-size:13px">מצב המכשירים יופיע אחרי הדופק הבא של המחשב בחנות.</p>` : ""}</div>`;
+  $("#devSum").onclick = () => { const l = $("#devList"), o = l.hidden; l.hidden = !o; $("#devSum").setAttribute("aria-expanded", String(o)); };
 }
 
-/* ---------- מכירות ---------- */
+/* ---------- מכירות ----------
+   הסיכום – מהדוח האחרון של הסוכן. ההשוואה לשבוע שעבר והפירוט – מההיסטוריה בענן (sales_day_detail, 0104):
+   שבוע שעבר עד אותה שעה מצילומי השעה ב-sales_days; אין צילום לשעה הזו → סוף היום, וכתוב במפורש.
+   כסף (סה"כ, מחיר, הנחה, עלות, רווח) – בעלים בלבד; מנהל – כמויות. אם 0104 עוד לא הורץ – המסך הקודם. */
+const hm = t => { const m = /^(\d\d):(\d\d)/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; };
+const dm = d => { const m = /^\d{4}-(\d\d)-(\d\d)/.exec(d || ""); return m ? `${+m[2]}/${+m[1]}` : ""; };
+const n2 = v => v == null ? "" : (+v).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const q3 = v => v == null ? "" : (+v).toLocaleString("he-IL", {maximumFractionDigits: 3});
 async function sales() {
   const v = $("#v"); v.innerHTML = `<h2>מכירות היום</h2><div class="empty">טוען…</div>`;
+  const owner = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
   const r = await salesData();
   if (!r) { v.innerHTML = `<h2>מכירות היום</h2><p class="mut">עוד לא הגיע דוח מכירות מהמחשב בחנות.</p>`; return; }
-  const money = r.total != null, wk = r.week_ago || {};
-  const diff = money && wk.total ? Math.round((r.total - wk.total) / wk.total * 100) : null;
+  let det = null;
+  try {
+    const {data, error} = await sb.rpc("sales_day_detail", {p_store: STORE.id, p_day: r.date || null, p_money: owner});
+    if (!error && data && data.ok) det = data;
+  } catch (_) {}
+  const money = r.total != null;
+  // שבוע שעבר: מהענן (0104), ואם אין – מה שהסוכן חישב
+  const w = det && det.week_ago ? det.week_ago
+          : r.week_ago && r.week_ago.total != null ? {total: r.week_ago.total, time: r.week_ago.time, date: r.week_ago.date, mode: "same_time"} : null;
+  const diff = money && w && w.total ? Math.round((r.total - w.total) / w.total * 100) : null;
+  const pct = diff == null ? "" : `<span dir="ltr" class="${diff >= 0 ? "up" : "down"}">${diff > 0 ? "+" : ""}${diff}%</span>`;
+  const near = w && w.mode === "same_time" && hm(w.time) != null && hm(r.time) != null && Math.abs(hm(w.time) - hm(r.time)) <= 20;
+  const wkK = !w ? "שבוע שעבר" : w.mode === "end_of_day" ? "שבוע שעבר – כל היום" : near ? "שבוע שעבר עד אותה שעה" : `שבוע שעבר עד ${esc(w.time)}`;
+  const wkS = !w ? "אין נתונים לאותו יום בשבוע שעבר"
+            : w.mode === "end_of_day" ? `${pct} · אין נתון לשעה הזו – מול סוף היום (${esc(w.time || "")})`
+            : `${pct} · ${dm(w.date)}${near ? "" : " · הצילום הקרוב לשעה הזו"}`;
   const max = Math.max(...r.groups.map(g => money ? g.total : g.qty), 1);
   v.innerHTML = `<h2>מכירות היום</h2>
     <div class="kpis">
       <div class="kpi"><span class="k">${money ? `סה"כ עד ${esc(r.time)}` : "עדכון אחרון"}</span><b>${money ? nis(r.total) : esc(r.time)}</b></div>
-      ${money ? `<div class="kpi"><span class="k">שבוע שעבר עד אותה שעה</span><b>${wk.total != null ? nis(wk.total) : "—"}</b><span class="s">${wk.total != null ? `<span dir="ltr" class="${diff >= 0 ? "up" : "down"}">${diff > 0 ? "+" : ""}${diff}%</span>` : "ההשוואה נאספת – מ־7/12"}</span></div>` : ""}
+      ${money ? `<div class="kpi"><span class="k">${wkK}</span><b>${w ? nis(w.total) : "—"}</b><span class="s">${wkS}</span></div>` : ""}
       <div class="kpi"><span class="k">שורות מכירה</span><b>${r.lines}</b></div>
       ${money ? `<div class="kpi ${r.discounts.n ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${nis(r.discounts.total)}</b><span class="s">${r.discounts.n} מוצרים</span></div>` : ""}
+      ${money && det && det.sum && det.sum.profit != null ? `<div class="kpi"><span class="k">רווח לפני מע"מ</span><b>${nis(det.sum.profit)}</b><span class="s">על ${det.sum.n_cost} מתוך ${det.sum.n} פריטים עם עלות</span></div>` : ""}
     </div>
-    <h3>לפי קבוצה</h3><div class="bars">${r.groups.map(g => { const val = money ? g.total : g.qty;
+    ${det ? `<h3>פירוט לפי קבוצה</h3><div id="sdBox"></div>`
+    : `<h3>לפי קבוצה</h3><div class="bars">${r.groups.map(g => { const val = money ? g.total : g.qty;
       return `<div class="bar-r"><span>${esc(g.group)}</span><span class="bv num">${money ? `${nis(g.total)} · ${g.share}%` : qn(g.qty)}</span><span class="bt"><i style="width:${Math.max(2, val / max * 100)}%"></i></span></div>`; }).join("")}</div>
-    <h3>${money ? "המובילים בכסף" : "המובילים בכמות"}</h3><div class="list">${r.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${esc(i.group)} · ${qn(i.qty)}</span></span>${money ? `<b>${nis(i.total)}</b>` : ""}</div>`).join("")}</div>
+    <h3>${money ? "המובילים בכסף" : "המובילים בכמות"}</h3><div class="list">${r.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${esc(i.group)} · ${qn(i.qty)}</span></span>${money ? `<b>${nis(i.total)}</b>` : ""}</div>`).join("")}</div>`}
     ${money && r.discounts.n ? `<h3>מכירה מתחת למחיר – ההנחות הגדולות</h3><div class="list">${r.discounts.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${qn(i.qty)} · ${nis(i.total)}</span></span><b>${nis(i.discount)}</b></div>`).join("")}</div>` : ""}
     <div class="foot"><span>מדוח הקופה ${esc(r.date)} ${esc(r.time)}</span><span>הגיע לענן ${when(r.sent)}</span></div>`;
+  if (det) salesTable($("#sdBox"), det);
+}
+
+/* טבלה כמו דוח הקופה: שורת קבוצה עם סיכום, ומתחתיה הפריטים. לחיצה על קבוצה – מכווץ/פותח */
+function salesTable(box, det) {
+  const m = !!det.money;
+  const cols = m ? ["קוד", "תיאור", "כמות", "מחיר", "הנחה", "סה\"כ ₪", "% תרומה", "עלות", "רווח"] : ["קוד", "תיאור", "כמות"];
+  const num = new Set(m ? [2, 3, 4, 5, 6, 7, 8] : [2]);
+  const code = i => { const bc = i.barcode && String(i.barcode).replace(/^0+/, "") !== String(i.code) ? i.barcode : "";
+    return `<span class="num">${esc(i.code)}</span>${bc ? `<br><span class="cd">${esc(bc)}</span>` : ""}`; };
+  const prof = (p, cost, sales) => p == null ? `<span class="na" title="אין עלות למוצר">—</span>`
+    : `<span class="${p < 0 ? "neg" : ""}" title="${cost > 0 ? `רווח מלמטה ${Math.round(p / cost * 100)}%` : ""}">${n2(p)}</span>`;
+  const shr = (x, t) => x == null ? "" : x === 0 && t > 0 ? "‎<0.1%" : (+x).toFixed(1) + "%";
+  const costCell = (c, part) => c == null ? `<span class="na" title="אין עלות למוצר">—</span>` : n2(c) + (part ? `<span class="na" title="רק לחלק מהפריטים יש עלות">*</span>` : "");
+  const iRow = i => `<tr class="i"><td>${code(i)}</td><td class="nm">${esc(i.name)}</td><td class="n">${q3(i.qty)}</td>${m ? `
+      <td class="n">${n2(i.price)}</td><td class="n">${i.discount ? n2(i.discount) : ""}</td><td class="n">${n2(i.total)}</td>
+      <td class="n">${shr(i.share, i.total)}</td><td class="n">${costCell(i.cost)}</td><td class="n">${prof(i.profit, i.cost)}</td>` : ""}</tr>`;
+  const gRow = g => `<tr class="g"><td class="mut" style="font-weight:400">${g.n}</td><td class="nm">${esc(g.group)}</td><td class="n">${q3(g.qty)}</td>${m ? `
+      <td></td><td class="n">${g.discount ? n2(g.discount) : ""}</td><td class="n">${n2(g.total)}</td><td class="n">${shr(g.share, g.total)}</td>
+      <td class="n">${costCell(g.cost, g.n_cost < g.n)}</td><td class="n">${prof(g.profit, g.cost)}</td>` : ""}</tr>`;
+  const s = det.sum || {};
+  const foot = `<tfoot><tr><td></td><td class="nm">סה"כ</td><td></td>${m ? `<td></td><td class="n">${n2(s.discount)}</td><td class="n">${n2(s.total)}</td><td class="n">100%</td>
+      <td class="n">${costCell(s.cost, s.n_cost < s.n)}</td><td class="n">${prof(s.profit, s.cost)}</td>` : ""}</tr></tfoot>`;
+  const notes = [
+    det.full_items === false ? `הפירוט חלקי: מהדוח של ${esc(det.time || "")} הגיעו רק המוצרים המובילים.` : "",
+    m ? `עלות ורווח – לפני מע"מ (המכירה ÷ ${det.vat}). העלות מאותו מקור של מסך הרווחיות: אצווה, מתכון, קבלה מספק, ואחרון – עלות מהקופה.
+         יש עלות ל־${s.n_cost || 0} מתוך ${s.n || 0} פריטים${s.sales_with_cost != null ? ` (${nis(s.sales_with_cost)} מתוך ${nis(s.total)} במכירות)` : ""}.` : "",
+  ].filter(Boolean);
+  box.innerHTML = `<div class="sd-tools"><input type="search" id="sdQ" placeholder="חיפוש מוצר, קוד או ברקוד" aria-label="חיפוש בפירוט" autocomplete="off">
+      <button class="link" type="button" id="sdAll">כווץ הכול</button></div>
+    <div class="sd-wrap"><table class="sd"><thead><tr>${cols.map((c, k) => `<th class="${num.has(k) ? "n" : ""}" scope="col">${c}</th>`).join("")}</tr></thead>
+      ${(det.groups || []).map((g, k) => `<tbody data-g="${k}">${gRow(g)}${g.items.map(iRow).join("")}</tbody>`).join("")}${foot}</table></div>
+    ${notes.map(t => `<p class="sd-note">${t}</p>`).join("")}`;
+  const bodies = [...box.querySelectorAll("tbody")];
+  bodies.forEach(b => (b.querySelector("tr.g").onclick = () => b.classList.toggle("shut")));
+  // בטלפון מתחילים מהקבוצות בלבד (לחיצה פותחת); במסך רחב – הכול פתוח, כמו דוח הקופה
+  if (matchMedia("(max-width: 700px)").matches && bodies.length > 1) { bodies.forEach(b => b.classList.add("shut")); $("#sdAll").textContent = "פתח הכול"; }
+  $("#sdAll").onclick = () => { const shut = !bodies.every(b => b.classList.contains("shut")); bodies.forEach(b => b.classList.toggle("shut", shut)); $("#sdAll").textContent = shut ? "פתח הכול" : "כווץ הכול"; };
+  $("#sdQ").oninput = () => {
+    const q = $("#sdQ").value.trim();
+    bodies.forEach((b, k) => {
+      const items = det.groups[k].items; let any = false;
+      [...b.querySelectorAll("tr.i")].forEach((tr, j) => { const i = items[j];
+        const hit = !q || String(i.name || "").includes(q) || String(i.code || "").startsWith(q) || String(i.barcode || "").includes(q);
+        tr.hidden = !hit; any = any || hit; });
+      b.hidden = !any; if (q) b.classList.remove("shut");
+    });
+  };
 }
 
 /* ---------- מוצרים ---------- */
@@ -484,7 +594,7 @@ $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeS
 
 /* ---------- המערכת ---------- */
 const MODS = [["ציוד DIGI", 1, "משקלים, מכונות אריזה ותגים ממסד מוצרים אחד, עם גיבוי לפני כל כתיבה."],
-  ["מכירות היום", 1, "סה\"כ, קבוצות, מובילים, הנחות בקופה והשוואה לשבוע שעבר."],
+  ["מכירות היום", 1, "סה\"כ, השוואה לשבוע שעבר עד אותה שעה, ופירוט לפי קבוצה כמו דוח הקופה – עם עלות ורווח לבעלים."],
   ["כרטיס מוצר מכל מקום", 1, "כל המוצרים מהחנות, מתעדכנים כל 10 דקות."],
   ["החבר", 0, "עוזר AI בתוך המערכת: שואלים כל שאלה על העסק, והוא מגדיר ומתאים – עם \"מה ישתנה\" ואישור."],
   ["קבלת סחורה", 0, "צילום תעודה ופענוח מיד, חשבוניות מהמייל, ספריית מדבקות ספקים משותפת."],
@@ -513,7 +623,7 @@ sb.auth.onAuthStateChange((ev, session) => {
 boot();
 </script>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="tags.js?v=4"></script>
+<script src="tags.js?v=5"></script>
 <script src="modules.js?v=2"></script>
 </body>
 </html>
