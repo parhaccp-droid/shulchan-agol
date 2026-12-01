@@ -1,0 +1,462 @@
+/* שולחן עגול – מודול מלאי (key: inventory). אפיון 8ז.
+   המלאי = סכום התנועות ביומן (stock_moves). כל מספר במסך אפשר לפתוח ולראות את השורות שבנו אותו.
+   תיקון = שורה חדשה עם סיבה. אין כאן כתיבה ישירה לטבלאות היומן – רק דרך פונקציות inv_* במסד (0020).
+   INVC = חישובים טהורים (בלי מסך) – אותם כללים כמו בפונקציות SQL, ונבדקים ב-node (cloud/tests/inventory_calc.test.js). */
+"use strict";
+
+const INVC = (() => {
+  const r3 = v => Math.round((+v || 0) * 1000) / 1000;
+  const num = s => { if (s == null || s === "") return null; const v = +String(s).replace(/,/g, ".").replace(/[^\d.\-]/g, ""); return isFinite(v) ? v : null; };
+  /* המלצת הזמנה – כמו private.inv_reco:
+     יעד = צריכה יומית × (אספקה + כיסוי + ביטחון), ולפחות מינימום + הצריכה עד שהסחורה מגיעה.
+     להזמין = יעד − מה שיש (שלילי נחשב 0), מעוגל למעלה לכפולת אריזה. */
+  function reco(onHand, rate, lead, cover, safety, min, pack) {
+    rate = Math.max(+rate || 0, 0);
+    const have = Math.max(+onHand || 0, 0);
+    const target = Math.max(rate * ((+lead || 0) + (+cover || 0) + (+safety || 0)), min == null ? 0 : +min + rate * (+lead || 0));
+    const need = target - have;
+    if (need <= 0.0005) return 0;
+    if (pack != null && +pack > 0) return Math.ceil(Math.round(need / pack * 1e6) / 1e6) * pack;
+    return r3(need);
+  }
+  /* צפי תפוקה – כמו private.inv_wip_forecast */
+  function forecast(inKg, expected) {
+    const outputs = (expected || []).map(e => ({plu: String(e.plu), kg: r3((+inKg || 0) * Math.max(+e.pct || 0, 0) / 100)}))
+      .sort((a, b) => a.plu < b.plu ? -1 : a.plu > b.plu ? 1 : 0);
+    return {in_kg: r3(inKg), outputs, loss_kg: r3((+inKg || 0) - outputs.reduce((s, o) => s + o.kg, 0))};
+  }
+  /* תוצאת סגירה: צפוי מול בפועל לכל מוצר, פחת ותפוקה – כמו inv_wip_close */
+  function closeResult(inKg, expected, outputs) {
+    const fc = forecast(inKg, expected), act = {};
+    (outputs || []).forEach(o => { act[String(o.plu)] = (act[String(o.plu)] || 0) + (+o.kg || 0); });
+    const outKg = Object.values(act).reduce((s, v) => s + v, 0);
+    const keys = [...new Set([...fc.outputs.map(o => o.plu), ...Object.keys(act)])];
+    const by = keys.map(plu => { const e = (fc.outputs.find(o => o.plu === plu) || {}).kg || 0, a = act[plu] || 0; return {plu, expected: e, actual: r3(a), diff: r3(a - e)}; });
+    return {in_kg: r3(inKg), out_kg: r3(outKg), loss_kg: r3(inKg - outKg), yield_pct: inKg > 0 ? Math.round(outKg / inKg * 1000) / 10 : null,
+            expected_loss_kg: fc.loss_kg, by_product: by};
+  }
+  const daysLeft = (onHand, rate) => rate > 0 ? Math.round(Math.max(+onHand || 0, 0) / rate * 10) / 10 : null;
+  function flags(onHand, min, rate, lead) {
+    const f = [];
+    if (onHand < -0.0005) f.push("negative");
+    if (min != null && onHand - (rate || 0) * (lead || 0) < min) f.push("low");
+    return f;
+  }
+  /* יתרה רצה ביומן: start = היתרה לפני השורה הראשונה שמוצגת */
+  function running(moves, start) {
+    let b = +start || 0;
+    return moves.map(m => { if ((m.place || "stock") === "stock") b = r3(b + (+m.qty)); return Object.assign({}, m, {balance: b}); });
+  }
+  const unitName = u => u === "unit" ? "יח'" : 'ק"ג';
+  /* הודעת הזמנה לספק – מעתיקים ושולחים בעצמנו (המערכת לא שולחת בשם אף אחד) */
+  function orderMessage(head, store, lines) {
+    const rows = lines.filter(l => +l.qty > 0).map(l => {
+      const packs = l.pack > 0 ? Math.round(l.qty / l.pack * 1000) / 1000 : null;
+      const q = packs != null ? `${packs} ${l.pack_name || "אריזות"} (${r3(l.qty)} ${unitName(l.unit)})` : `${r3(l.qty)} ${unitName(l.unit)}`;
+      return `• ${l.name} – ${q}${l.supplier_code ? ` [${l.supplier_code}]` : ""}`;
+    });
+    if (!rows.length) return "";
+    return [(head || "שלום, הזמנה" + (store ? " ל" + store : "") + ":").trim(), ...rows, "תודה"].join("\n");
+  }
+  /* דוח פערים: הגדולים ראשונים */
+  function gaps(lines) {
+    return lines.map(l => Object.assign({}, l, {diff: r3(l.counted - l.system), pct: l.system ? Math.round((l.counted - l.system) / Math.abs(l.system) * 1000) / 10 : null}))
+      .filter(l => l.diff !== 0).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  }
+  /* ברקוד → קוד מוצר: שקיל (2 + 6 ספרות קוד…) או קבוע עם קידומת (6 אחרונות), כמו בחנות */
+  function pluOfCode(code, fixed) {
+    const q = String(code || "").trim();
+    if (/^\d{13}$/.test(q) && q.startsWith("2")) return +q.slice(1, 7);
+    if (/^\d{8,14}$/.test(q) && (fixed || ["729"]).some(f => q.startsWith(f))) return +q.slice(-6);
+    if (/^\d{1,6}$/.test(q)) return +q;
+    return null;
+  }
+  return {r3, num, reco, forecast, closeResult, daysLeft, flags, running, unitName, orderMessage, gaps, pluOfCode};
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = INVC;
+
+if (typeof registerModule === "function") (() => {
+  const CATS = [["raw", "חומרי גלם"], ["resale", "למכירה"], ["packaging", "אריזה"], ["cleaning", "ניקוי"], ["consumable", "מתכלה"], ["product", "מוצרים"]];
+  const catName = c => (CATS.find(x => x[0] === c) || [0, "אחר"])[1];
+  const isBoss = () => ["owner", "manager"].includes(ROLE);
+  const U = INVC.unitName, Q = (v, u) => `<span class="num">${qn(INVC.r3(v))}</span> ${U(u)}`;
+  const KIND = {receive: "קבלה", issue: "הוצאה לייצור", wip_in: "נכנס לתהליך", wip_out: "יצא מהתהליך", pack: "נארז / נשקל", sale: "מכירה בקופה",
+                freeze: "הקפאה", count: "ספירה", adjust: "תיקון"};
+  const ST = {cat: "raw", q: "", ov: null};
+  const rpc = async (fn, args) => { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+  const head = (t, back) => `${back ? `<p><a href="#inventory${back === true ? "" : ":" + back}" class="link">← חזרה</a></p>` : ""}<h2>${esc(t)}</h2>`;
+  const flagTags = f => (f || []).map(x => x === "negative" ? `<span class="tag inv-neg">שלילי – חסרה תנועה</span>` : x === "low" ? `<span class="tag warn">נמוך</span>` : "").join("");
+  async function overview(force) { if (!ST.ov || force) ST.ov = await rpc("inv_overview", {p_store: STORE.id}); return ST.ov; }
+  const args = () => location.hash.slice(1).split(":").slice(1).map(decodeURIComponent);
+
+  /* ---------- מסך ראשי ---------- */
+  async function main() {
+    const v = $("#v"); v.innerHTML = head("מלאי") + `<div class="empty">טוען…</div>`;
+    const [ov, wip, cnt] = await Promise.all([overview(true), rpc("inv_wip_list", {p_store: STORE.id}),
+      sb.from("stock_counts").select("id,title,status").eq("store_id", STORE.id).eq("status", "open")]);
+    const low = ov.filter(x => x.flags.includes("low")), neg = ov.filter(x => x.flags.includes("negative"));
+    v.innerHTML = head("מלאי") + `
+      <div class="kpis inv-kpis">
+        <a class="kpi ${low.length ? "warn" : ""}" href="#inventory:alerts"><span class="k">מלאי נמוך</span><b>${low.length}</b></a>
+        <a class="kpi ${neg.length ? "warn" : ""}" href="#inventory:alerts"><span class="k">שלילי – לבדוק</span><b>${neg.length}</b></a>
+        <a class="kpi" href="#inventory:wip"><span class="k">בתהליך</span><b>${wip.length}</b><span class="s">אצוות פתוחות</span></a>
+        <a class="kpi" href="#inventory:count"><span class="k">ספירות פתוחות</span><b>${(cnt.data || []).length}</b></a>
+      </div>
+      <div class="inv-nav">
+        <a class="btn" href="#inventory:wip">בתהליך</a><a class="btn" href="#inventory:count">ספירת מלאי</a>
+        ${isBoss() ? `<a class="btn amber" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}
+      </div>
+      <div class="seg inv-seg" role="tablist">${CATS.map(([k, n]) => `<button type="button" data-c="${k}" class="${ST.cat === k ? "on" : ""}">${n}</button>`).join("")}</div>
+      <input type="search" id="iq" placeholder="חיפוש לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(ST.q)}">
+      <div class="list" id="il"></div>
+      <div class="foot"><span>המלאי = סכום התנועות. לחיצה על פריט מראה את השורות שבנו את המספר.</span></div>`;
+    const draw = () => {
+      const q = ST.q.trim();
+      const rows = ov.filter(x => x.category === ST.cat && (!q || String(x.name).includes(q) || String(x.item_id).startsWith(q)))
+        .sort((a, b) => b.flags.length - a.flags.length || String(a.name).localeCompare(String(b.name), "he"));
+      $("#il").innerHTML = rows.map(x => `<a class="row inv-row ${x.flags.includes("negative") ? "inv-bad" : x.flags.includes("low") ? "inv-low" : ""}" href="#inventory:item:${x.item_type}:${encodeURIComponent(x.item_id)}">
+          <span>${esc(x.name)} ${flagTags(x.flags)}<br><span class="mut inv-sub">${x.days_left != null ? `מספיק לכ־<span class="num">${qn(x.days_left)}</span> ימים` : "אין צריכה ב־28 הימים האחרונים"}${+x.in_wip ? ` · בתהליך ${Q(x.in_wip, x.unit)}` : ""}</span></span>
+          <b class="${x.on_hand < 0 ? "down" : ""}">${Q(x.on_hand, x.unit)}</b></a>`).join("")
+        || `<div class="empty">${q ? "לא נמצא" : `אין עדיין פריטים מסוג "${catName(ST.cat)}" במלאי. פריט נכנס למלאי בקבלת סחורה, או בהגדרה בכרטיס שלו.`}</div>`;
+    };
+    $$(".inv-seg button").forEach(b => b.onclick = () => { ST.cat = b.dataset.c; $$(".inv-seg button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
+    $("#iq").oninput = e => { ST.q = e.target.value; draw(); };
+    draw();
+  }
+
+  /* ---------- כרטיס פריט: היומן שבנה את המספר ---------- */
+  async function item(type, id) {
+    const v = $("#v"); v.innerHTML = head("פריט במלאי", true) + `<div class="empty">טוען…</div>`;
+    const ov = await overview();
+    const x = ov.find(o => o.item_type === type && String(o.item_id) === String(id)) ||
+      {item_type: type, item_id: id, name: id, unit: type === "packaging" ? "unit" : "kg", on_hand: 0, in_wip: 0, flags: [], category: type === "product" ? "product" : "raw"};
+    const [{data: mv, error}, {data: set}] = await Promise.all([
+      sb.from("stock_moves").select("id,place,qty,unit,kind,ref_type,ref_id,lot,expires_on,by_name,at,reason")
+        .eq("store_id", STORE.id).eq("item_type", type).eq("item_id", id).order("at", {ascending: false}).order("id", {ascending: false}).limit(300),
+      sb.from("stock_settings").select("*").eq("store_id", STORE.id).eq("item_type", type).eq("item_id", id).maybeSingle()]);
+    if (error) throw error;
+    const shown = (mv || []).slice().reverse();
+    const before = INVC.r3(x.on_hand - shown.filter(m => m.place === "stock").reduce((s, m) => s + +m.qty, 0));
+    const rows = INVC.running(shown, before).reverse();
+    const s = set || {};
+    v.innerHTML = head(x.name, true) + `
+      <div class="kpis">
+        <div class="kpi ${x.flags.length ? "warn" : ""}"><span class="k">במלאי</span><b class="${x.on_hand < 0 ? "down" : ""}">${Q(x.on_hand, x.unit)}</b><span class="s">${flagTags(x.flags) || "&nbsp;"}</span></div>
+        <div class="kpi"><span class="k">צריכה ליום</span><b>${Q(x.rate || 0, x.unit)}</b><span class="s">${x.days_left != null ? `מספיק לכ־${qn(x.days_left)} ימים` : "—"}</span></div>
+        ${+x.in_wip ? `<div class="kpi"><span class="k">בתהליך</span><b>${Q(x.in_wip, x.unit)}</b></div>` : ""}
+        <div class="kpi"><span class="k">מינימום</span><b>${s.min_qty != null ? Q(s.min_qty, x.unit) : "—"}</b><span class="s">${x.last_count_at ? "ספירה אחרונה " + when(x.last_count_at) : "עוד לא נספר"}</span></div>
+      </div>
+      ${x.on_hand < 0 ? `<p class="mob-note">המלאי שלילי: יצא יותר ממה שנרשם שנכנס. כנראה חסרה קבלה או סריקה. אפשר לבדוק ביומן למטה, או לספור ולתקן.</p>` : ""}
+      ${isBoss() ? `<div class="inv-nav"><button class="btn" id="aRecv" type="button">קבלה ידנית</button><button class="btn" id="aAdj" type="button">תיקון / נזרק</button>
+        ${type === "product" ? `<button class="btn" id="aFz" type="button">הקפאה</button>` : ""}<button class="btn" id="aSet" type="button">הגדרות</button></div>`
+        : type === "product" ? `<div class="inv-nav"><button class="btn" id="aFz" type="button">הקפאה</button></div>` : ""}
+      <h3>היומן – השורות שבנו את המספר</h3>
+      ${rows.length ? `<div class="inv-log">${rows.map(m => `<div class="inv-mv ${m.place === "wip" ? "inv-wipmv" : ""}">
+          <span class="inv-k">${KIND[m.kind] || m.kind}${m.place === "wip" ? " (בתהליך)" : ""}</span>
+          <b class="num ${+m.qty < 0 ? "down" : "up"}" dir="ltr">${+m.qty > 0 ? "+" : ""}${qn(m.qty)}</b>
+          <span class="num inv-bal">${m.place === "stock" ? "יתרה " + qn(m.balance) : ""}</span>
+          <span class="inv-meta">${when(m.at)} · ${esc(m.by_name || "")}${m.ref_type === "batch" ? ` · אצווה ${esc(m.ref_id)}` : ""}${m.lot ? ` · מנה ${esc(m.lot)}` : ""}${m.expires_on ? ` · תוקף ${esc(m.expires_on)}` : ""}${m.reason ? ` · ${esc(m.reason)}` : ""}</span></div>`).join("")}</div>
+        ${(mv || []).length >= 300 ? `<p class="mut">מוצגות 300 התנועות האחרונות. היתרה לפניהן: ${qn(before)}.</p>` : ""}`
+        : `<div class="empty">אין עדיין תנועות לפריט הזה.</div>`}`;
+    const reload = async () => { ST.ov = null; await item(type, id); };
+    const on = (sel, fn) => { const b = $(sel); if (b) b.onclick = fn; };
+    on("#aRecv", () => moveSheet(x, "receive", reload));
+    on("#aAdj", () => moveSheet(x, "adjust", reload));
+    on("#aFz", () => freezeSheet(x, reload));
+    on("#aSet", () => settingsSheet(x, s, reload));
+  }
+
+  function moveSheet(x, kind, done) {
+    const recv = kind === "receive";
+    openSheet(`<h3>${recv ? "קבלה ידנית" : "תיקון מלאי"} – ${esc(x.name)}</h3>
+      ${recv ? `<p class="mut">רק לסחורה שלא עברה בקבלת סחורה. קבלה רגילה נכנסת לבד מהתעודה.</p>` : `<p class="mut">התיקון נרשם כשורה חדשה עם הסיבה. שום מספר לא נמחק.</p>`}
+      ${recv ? "" : `<div class="seg" id="sg"><button type="button" class="on" data-s="-1">יצא / נזרק (−)</button><button type="button" data-s="1">נמצא עוד (+)</button></div>`}
+      <label>כמות (${U(x.unit)})<input id="mq" inputmode="decimal" autocomplete="off" class="inv-bignum"></label>
+      ${recv ? `<label>מנה (לא חובה)<input id="ml"></label><label>תוקף (לא חובה)<input id="me" type="date"></label>`
+             : `<label>סיבה (חובה)<input id="mr" list="mrl" placeholder="נזרק – פג תוקף / נשפך / טעות בקבלה…"></label>
+                <datalist id="mrl"><option>נזרק – פג תוקף</option><option>נזרק – פגום</option><option>טעות בקבלה</option><option>נלקח לשימוש בחנות</option></datalist>`}
+      <p class="err" id="mx"></p><button class="btn primary mob-big" id="mok" type="button">רישום</button>`);
+    let sign = -1;
+    $$("#sg button").forEach(b => b.onclick = () => { sign = +b.dataset.s; $$("#sg button").forEach(y => y.classList.toggle("on", y === b)); });
+    $("#mok").onclick = async () => {
+      const q = INVC.num($("#mq").value);
+      if (!(q > 0)) return $("#mx").textContent = "לכתוב כמות גדולה מאפס";
+      try {
+        await rpc("inv_move", {p_store: STORE.id, p_item_type: x.item_type, p_item_id: String(x.item_id), p_qty: recv ? q : sign * q, p_kind: kind,
+          p_reason: recv ? null : $("#mr").value.trim(), p_lot: recv ? $("#ml").value.trim() || null : null, p_expires: recv ? $("#me").value || null : null,
+          p_src_key: "ui:" + crypto.randomUUID()});
+        closeSheet(); toast("נרשם"); done();
+      } catch (e) { $("#mx").textContent = e.message; }
+    };
+  }
+
+  async function freezeSheet(x, done) {
+    const all = await loadProducts();
+    openSheet(`<h3>הקפאה – ${esc(x.name)}</h3><p class="mut">מוצר קפוא הוא מוצר אחר: הכמות יורדת מ"${esc(x.name)}" ועוברת למוצר הקפוא שבוחרים.</p>
+      <label>המוצר הקפוא<input id="fq" placeholder="שם או קוד" autocomplete="off"></label><div class="list" id="fl"></div>
+      <label>ק"ג<input id="fk" inputmode="decimal" class="inv-bignum"></label><label>הערה (לא חובה)<input id="fn"></label>
+      <p class="err" id="fx"></p><button class="btn primary mob-big" id="fok" type="button" disabled>הקפאה</button>`);
+    let to = null;
+    const draw = () => {
+      const q = $("#fq").value.trim();
+      const rows = all.filter(p => String(p.plu) !== String(x.item_id) && (/קפוא/.test(pname(p)) || q) && (!q || pname(p).includes(q) || String(p.plu).startsWith(q))).slice(0, 8);
+      $("#fl").innerHTML = rows.map(p => `<button type="button" class="row ${to === p.plu ? "inv-pick" : ""}" data-p="${p.plu}"><span>${esc(pname(p))}</span><b>${p.plu}</b></button>`).join("");
+      $$("#fl [data-p]").forEach(b => b.onclick = () => { to = +b.dataset.p; $("#fok").disabled = false; draw(); });
+    };
+    $("#fq").oninput = draw; draw();
+    $("#fok").onclick = async () => {
+      const kg = INVC.num($("#fk").value);
+      if (!(kg > 0)) return $("#fx").textContent = "לכתוב משקל";
+      try {
+        await rpc("inv_freeze", {p_store: STORE.id, p_from_plu: +x.item_id, p_to_plu: to, p_kg: kg, p_note: $("#fn").value.trim() || null, p_src_key: "ui:" + crypto.randomUUID()});
+        closeSheet(); toast("נרשמה הקפאה"); done();
+      } catch (e) { $("#fx").textContent = e.message; }
+    };
+  }
+
+  async function suppliers() {
+    try { const {data, error} = await sb.from("suppliers").select("*").limit(1000); if (error) return []; return (data || []).map(s => ({id: s.id, name: s.name || s.title || s.id})); }
+    catch { return []; }
+  }
+
+  async function settingsSheet(x, s, done) {
+    const sups = await suppliers();
+    openSheet(`<h3>הגדרות מלאי – ${esc(x.name)}</h3>
+      <label>יחידה<select id="su"><option value="kg" ${(s.unit || x.unit) === "kg" ? "selected" : ""}>ק"ג</option><option value="unit" ${(s.unit || x.unit) === "unit" ? "selected" : ""}>יחידות</option></select></label>
+      <label>מינימום – מתחת לזה התראה<input id="sm" inputmode="decimal" value="${s.min_qty ?? ""}"></label>
+      <label>מזמינים בכפולות של<input id="sp" inputmode="decimal" value="${s.pack_qty ?? ""}" placeholder="למשל 10 (קרטון של 10 ק&quot;ג)"></label>
+      <label>שם האריזה בהזמנה<input id="sn" value="${esc(s.pack_name || "")}" placeholder="קרטון / שק / גליל"></label>
+      <label>ספק להזמנה<select id="ss"><option value="">—</option>${sups.map(p => `<option value="${esc(p.id)}" ${p.id === s.supplier_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      ${sups.length ? "" : `<p class="mut">רשימת הספקים תופיע כשמודול קבלת הסחורה פעיל.</p>`}
+      <label>הקוד אצל הספק<input id="sc" value="${esc(s.supplier_code || "")}"></label>
+      ${x.item_type === "product" ? `<label class="inv-chk"><input type="checkbox" id="st" ${s.tracked !== false ? "checked" : ""}> מנוהל במלאי (מכירה בקופה יורדת ממנו)</label>` : ""}
+      <p class="err" id="sx"></p><button class="btn primary mob-big" id="sok" type="button">שמירה</button>`);
+    $("#sok").onclick = async () => {
+      const row = {tenant_id: STORE.tenant_id, store_id: STORE.id, item_type: x.item_type, item_id: String(x.item_id), unit: $("#su").value,
+        min_qty: INVC.num($("#sm").value), pack_qty: INVC.num($("#sp").value) || null, pack_name: $("#sn").value.trim() || null,
+        supplier_id: $("#ss").value || null, supplier_code: $("#sc").value.trim() || null, tracked: $("#st") ? $("#st").checked : true};
+      const {error} = await sb.from("stock_settings").upsert(row);
+      if (error) return $("#sx").textContent = error.message;
+      closeSheet(); toast("נשמר"); done();
+    };
+  }
+
+  /* ---------- בתהליך ---------- */
+  async function wip() {
+    const v = $("#v"); v.innerHTML = head("בתהליך", true) + `<div class="empty">טוען…</div>`;
+    const [list, all, ov] = await Promise.all([rpc("inv_wip_list", {p_store: STORE.id}), loadProducts(), overview()]);
+    const pn = plu => { const p = all.find(y => String(y.plu) === String(plu)); return p ? pname(p) : "מוצר " + plu; };
+    const iname = (t, id) => (ov.find(o => o.item_type === t && String(o.item_id) === String(id)) || {}).name || id;
+    v.innerHTML = head("בתהליך", true) + (list.length ? `<div class="mob-list">${list.map((b, i) => {
+      const fc = b.forecast, packed = {}; (b.packed || []).forEach(p => packed[p.plu] = p);
+      return `<div class="pcard inv-wip"><div class="pc-h"><b>אצווה ${esc(b.batch)}</b><span>${esc(b.title || "")} · נפתחה ${when(b.opened_at)}</span></div>
+        <div class="inv-in">נכנס: ${b.inputs.map(x => `${esc(iname(x.item_type, x.item_id))} ${Q(x.qty, x.unit)}`).join(" · ") || "עוד לא נסרק"}</div>
+        <table class="inv-t"><thead><tr><th>מוצר</th><th>צפוי</th><th>נארז עד עכשיו</th></tr></thead><tbody>
+        ${fc.outputs.map(o => `<tr><td>${esc(pn(o.plu))}</td><td class="num">${qn(o.kg)}</td><td class="num">${packed[o.plu] ? qn(packed[o.plu].kg) + ` (${packed[o.plu].n})` : "—"}</td></tr>`).join("")
+          || `<tr><td colspan="3" class="mut">אין תפוקה צפויה (המתכון/הפירוק לא הגדיר)</td></tr>`}
+        <tr class="inv-loss"><td>פחת צפוי</td><td class="num">${qn(fc.loss_kg)}</td><td></td></tr></tbody></table>
+        ${isBoss() || ROLE === "worker" ? `<button class="btn amber mob-big" data-close="${i}" type="button">סגירה במשקל בפועל</button>` : ""}</div>`; }).join("")}</div>`
+      : `<div class="empty">אין אצוות פתוחות. אצווה נפתחת כשסורקים חומר גלם להוצאה לייצור.</div>`);
+    $$("[data-close]").forEach(btn => btn.onclick = () => closeSheet2(list[+btn.dataset.close], pn));
+  }
+  function closeSheet2(b, pn) {
+    const packed = {}; (b.packed || []).forEach(p => packed[p.plu] = p);
+    const outs = b.forecast.outputs.map(o => ({plu: o.plu, kg: packed[o.plu] ? packed[o.plu].kg : ""}));
+    openSheet(`<h3>סגירת אצווה ${esc(b.batch)}</h3>
+      <p class="mut">המשקל הקובע הוא השקילה באריזה. מה שנארז במכונה כבר מולא; תפזורת לדלפק או שקילה אחרי הקפאה – להוסיף ידנית.</p>
+      <div id="co">${outs.map((o, i) => `<label>${esc(pn(o.plu))} <span class="mut">(צפוי ${qn(b.forecast.outputs[i].kg)})</span><input data-o="${esc(o.plu)}" inputmode="decimal" value="${o.kg}"></label>`).join("")}</div>
+      <div class="what" id="cr"></div><p class="err" id="cx"></p>
+      <button class="btn amber mob-big" id="cok" type="button">סגירה</button>`);
+    const read = () => $$("#co [data-o]").map(i => ({plu: i.dataset.o, kg: INVC.num(i.value) || 0}));
+    const show = () => { const r = INVC.closeResult(b.forecast.in_kg, b.expected, read());
+      $("#cr").innerHTML = `נכנס <b class="num">${qn(r.in_kg)}</b> · יצא <b class="num">${qn(r.out_kg)}</b> · פחת <b class="num">${qn(r.loss_kg)}</b> (צפוי ${qn(r.expected_loss_kg)})${r.yield_pct != null ? ` · תפוקה <b class="num">${r.yield_pct}%</b>` : ""}`; };
+    $$("#co input").forEach(i => i.oninput = show); show();
+    $("#cok").onclick = async () => {
+      try { const r = await rpc("inv_wip_close", {p_store: STORE.id, p_batch: b.batch, p_outputs: read().filter(o => o.kg > 0)});
+        closeSheet(); toast(`נסגרה. פחת ${qn(r.result.loss_kg)} ק"ג`); ST.ov = null; wip(); }
+      catch (e) { $("#cx").textContent = e.message; }
+    };
+  }
+
+  /* ---------- ספירת מלאי (בטלפון: סריקה או הקלדה) ---------- */
+  async function counts(id) {
+    const v = $("#v");
+    if (id) return countRun(+id);
+    v.innerHTML = head("ספירת מלאי", true) + `<div class="empty">טוען…</div>`;
+    const {data, error} = await sb.from("stock_counts").select("id,title,status,started_at,closed_at,report").eq("store_id", STORE.id).order("started_at", {ascending: false}).limit(30);
+    if (error) throw error;
+    const open = data.filter(c => c.status === "open"), done = data.filter(c => c.status === "closed");
+    v.innerHTML = head("ספירת מלאי", true) + `
+      ${open.map(c => `<a class="row" href="#inventory:count:${c.id}"><span><b>${esc(c.title)}</b><br><span class="mut">נפתחה ${when(c.started_at)}</span></span><span class="btn amber">להמשיך לספור</span></a>`).join("")}
+      ${isBoss() ? `<h3>ספירה חדשה</h3><div class="inv-nav">${["אחרי חגי תשרי", "אחרי פסח–שבועות", "סוף שנה 31/12", "ספירת תבלינים", "ספירת אריזות"].map(t => `<button class="btn" data-t="${t}" type="button">${t}</button>`).join("")}</div>` : ""}
+      ${done.length ? `<h3>ספירות שנסגרו</h3>${done.map(c => `<a class="row" href="#inventory:gaps:${c.id}"><span>${esc(c.title)}<br><span class="mut">${when(c.closed_at)}</span></span><b>${(c.report && c.report.with_gap) || 0} פערים</b></a>`).join("")}` : ""}`;
+    $$("[data-t]").forEach(b => b.onclick = async () => {
+      const t = b.dataset.t, types = /תבלינים/.test(t) ? ["raw"] : /אריזות/.test(t) ? ["packaging"] : ["raw", "product", "packaging"];
+      try { const r = await rpc("inv_count_start", {p_store: STORE.id, p_title: t, p_reason: t, p_types: types}); location.hash = "#inventory:count:" + r.id; }
+      catch (e) { toast(e.message); }
+    });
+  }
+  let SI = null;   // פריטי ספק (0010) לזיהוי ברקוד של קרטון
+  async function supplierItems() {
+    if (SI) return SI;
+    try { const {data} = await sb.from("supplier_items").select("*").limit(5000); SI = data || []; } catch { SI = []; }
+    return SI;
+  }
+  async function findItem(code, ov) {
+    const q = String(code).trim();
+    const byName = ov.filter(o => !/^\d+$/.test(q) && String(o.name).includes(q));
+    if (byName.length) return byName;
+    const plu = INVC.pluOfCode(q);
+    const prod = plu != null ? ov.filter(o => o.item_type === "product" && +o.item_id === plu) : [];
+    if (prod.length) return prod;
+    const all = await loadProducts();
+    const p = all.find(x => x.barcode === q || (plu != null && x.plu === plu));
+    if (p) return [{item_type: "product", item_id: String(p.plu), name: pname(p), unit: "kg", on_hand: 0}];
+    const si = (await supplierItems()).filter(s => ["barcode", "code", "supplier_code", "item_code", "ean"].some(k => s[k] != null && String(s[k]) === q));
+    const raws = si.map(s => ov.find(o => o.item_type !== "product" && String(o.item_id) === String(s.raw_material_id))).filter(Boolean);
+    return [...new Set(raws)];
+  }
+  async function countRun(id) {
+    const v = $("#v"); v.innerHTML = head("ספירה", "count") + `<div class="empty">טוען…</div>`;
+    const [{data: c}, {data: lines}, ov] = await Promise.all([
+      sb.from("stock_counts").select("*").eq("id", id).single(),
+      sb.from("stock_count_lines").select("*").eq("count_id", id).order("counted_at", {ascending: false}), overview(true)]);
+    if (!c) { v.innerHTML = `<p class="mut">הספירה לא נמצאה</p>`; return; }
+    if (c.status !== "open") { location.hash = "#inventory:gaps:" + id; return; }
+    const nm = l => (ov.find(o => o.item_type === l.item_type && String(o.item_id) === String(l.item_id)) || {}).name || l.item_id;
+    v.innerHTML = head(c.title, "count") + `<div class="mob">
+      <div id="cam"></div>
+      <input type="search" id="cq" placeholder="או לחפש פריט בשם" autocomplete="off"><div class="list" id="cl"></div>
+      <h3>נספרו ${lines.length} פריטים</h3>
+      <div class="list">${lines.map(l => `<button type="button" class="row" data-i="${l.item_type}|${esc(l.item_id)}"><span>${esc(nm(l))}<br><span class="mut inv-sub">${esc(l.counted_name || "")} · ${when(l.counted_at)}</span></span><b>${Q(l.counted, l.unit)}</b></button>`).join("")}</div>
+      ${isBoss() ? `<div class="tbar"><button class="btn" id="cc" type="button">ביטול</button><button class="btn amber mob-big" id="cz" type="button">סגירת הספירה ודוח פערים</button></div>` : ""}</div>`;
+    const pick = x => qtySheet(c, x, () => countRun(id));
+    const show = rows => { $("#cl").innerHTML = rows.slice(0, 12).map((x, i) => `<button type="button" class="row" data-k="${i}"><span>${esc(x.name)}<br><span class="mut inv-sub">${catName(x.category)}</span></span><b>${Q(x.on_hand, x.unit)}</b></button>`).join("");
+      $$("#cl [data-k]").forEach(b => b.onclick = () => { camStop(); pick(rows[+b.dataset.k]); }); };
+    camBox($("#cam"), async code => {
+      const r = await findItem(code, ov.filter(o => c.item_types.includes(o.item_type)));
+      if (r.length === 1) { camStop(); pick(r[0]); } else if (r.length) show(r); else toast("לא זוהה: " + code + ". אפשר לחפש בשם");
+    }, "סורקים ברקוד של מוצר או של קרטון");
+    $("#cq").oninput = e => { const q = e.target.value.trim(); show(q ? ov.filter(o => c.item_types.includes(o.item_type) && String(o.name).includes(q)) : []); };
+    $$("[data-i]").forEach(b => b.onclick = () => { const [t, i] = b.dataset.i.split("|"); camStop(); pick(ov.find(o => o.item_type === t && String(o.item_id) === i) || {item_type: t, item_id: i, name: i, unit: "kg"}); });
+    const cz = $("#cz"); if (cz) cz.onclick = async () => {
+      if (!confirm("לסגור את הספירה? ההפרשים יירשמו כתנועות ספירה. פריט שלא נספר לא משתנה.")) return;
+      try { camStop(); await rpc("inv_count_close", {p_count: id}); ST.ov = null; location.hash = "#inventory:gaps:" + id; } catch (e) { toast(e.message); }
+    };
+    const cc = $("#cc"); if (cc) cc.onclick = async () => {
+      if (!confirm("לבטל את הספירה? שום דבר לא יירשם במלאי.")) return;
+      try { camStop(); await rpc("inv_count_cancel", {p_count: id}); location.hash = "#inventory:count"; } catch (e) { toast(e.message); }
+    };
+  }
+  function qtySheet(c, x, done) {
+    openSheet(`<h3>${esc(x.name)}</h3><p class="mut">כמה יש בפועל? (${U(x.unit)})</p>
+      <input id="qq" inputmode="decimal" autocomplete="off" class="inv-bignum" autofocus>
+      <p class="err" id="qx"></p><button class="btn primary mob-big" id="qok" type="button">שמירה</button>`);
+    setTimeout(() => $("#qq") && $("#qq").focus(), 50);
+    const save = async () => {
+      const q = INVC.num($("#qq").value);
+      if (q == null || q < 0) return $("#qx").textContent = "לכתוב כמות (0 ומעלה)";
+      try { await rpc("inv_count_set", {p_count: c.id, p_item_type: x.item_type, p_item_id: String(x.item_id), p_qty: q}); closeSheet(); toast("נספר"); done(); }
+      catch (e) { $("#qx").textContent = e.message; }
+    };
+    $("#qok").onclick = save; $("#qq").onkeydown = e => { if (e.key === "Enter") save(); };
+  }
+  async function gapsView(id) {
+    const v = $("#v"); v.innerHTML = head("דוח פערים", "count") + `<div class="empty">טוען…</div>`;
+    const [{data: c}, ov] = await Promise.all([sb.from("stock_counts").select("*").eq("id", +id).single(), overview()]);
+    if (!c) { v.innerHTML = `<p class="mut">לא נמצא</p>`; return; }
+    const r = c.report || {gaps: []};
+    const nm = g => (ov.find(o => o.item_type === g.item_type && String(o.item_id) === String(g.item_id)) || {}).name || g.item_id;
+    v.innerHTML = head(c.title + " – פערים", "count") + `
+      <div class="kpis"><div class="kpi"><span class="k">נספרו</span><b>${r.lines || 0}</b></div><div class="kpi ${r.with_gap ? "warn" : ""}"><span class="k">עם פער</span><b>${r.with_gap || 0}</b></div></div>
+      <h3>הפערים הגדולים ראשונים</h3>
+      <div class="list">${(r.gaps || []).map(g => `<a class="row" href="#inventory:item:${g.item_type}:${encodeURIComponent(g.item_id)}"><span>${esc(nm(g))}<br><span class="mut inv-sub">נספרו ${qn(g.counted)} · במערכת ${qn(g.system)}${g.pct != null ? ` · ${g.pct}%` : ""}</span></span>
+        <b class="num ${g.diff < 0 ? "down" : "up"}" dir="ltr">${g.diff > 0 ? "+" : ""}${qn(g.diff)} ${U(g.unit)}</b></a>`).join("") || `<div class="empty">אין פערים</div>`}</div>
+      <div class="foot"><span>נסגרה ${when(c.closed_at)}. כל פער נרשם ביומן כתנועת ספירה עם הסיבה.</span></div>`;
+  }
+
+  /* ---------- המלצת הזמנה ---------- */
+  async function order() {
+    const v = $("#v"); v.innerHTML = head("המלצת הזמנה", true) + `<div class="empty">מחשב…</div>`;
+    const list = await rpc("inv_order_suggest", {p_store: STORE.id, p_supplier: null});
+    v.innerHTML = head("המלצת הזמנה", true) + `<p class="mut">לפי הצריכה בפועל, זמן האספקה של הספק ולכמה ימים מזמינים. אפשר לשנות כמות לפני ההעתקה. המערכת לא שולחת לספק – מעתיקים ושולחים בעצמכם.</p>
+      ${list.length ? list.map((s, i) => `<div class="pcard inv-ord" data-s="${i}">
+        <div class="pc-h"><b>${esc(s.supplier_name || "ספק")}</b><span>אספקה ${s.lead_days} ימים · מזמינים ל־${s.cover_days} ימים${s.order_day ? ` · <span class="tag warn">היום יום הזמנה</span>` : ""}</span></div>
+        ${s.lines.length ? `${s.lines.map((l, j) => `<label class="inv-ol"><span>${esc(l.name)}<br><span class="mut inv-sub">יש ${qn(l.on_hand)} · צריכה ${qn(l.rate)} ליום</span></span>
+            <input data-l="${j}" inputmode="decimal" value="${l.qty}" aria-label="כמות להזמנה ${esc(l.name)}"><span>${U(l.unit)}</span></label>`).join("")}
+          <div class="pc-b"><button class="btn amber" data-copy="${i}" type="button">העתק להודעה</button>${navigator.share ? `<button class="btn" data-share="${i}" type="button">שליחה…</button>` : `<span></span>`}</div>`
+          : `<p class="mut">אין מה להזמין – המלאי מספיק עד ההזמנה הבאה.</p>`}</div>`).join("")
+        : `<div class="empty">אין ספקים עם כללי הזמנה${ROLE === "owner" ? "" : " שאתה מוגדר כמזמין שלהם"}. מגדירים ב"ספקים והזמנות", ובכרטיס כל פריט – מאיזה ספק מזמינים.</div>`}`;
+    const msg = i => { const s = list[i], card = $(`[data-s="${i}"]`);
+      const lines = s.lines.map((l, j) => Object.assign({}, l, {qty: INVC.num(card.querySelector(`[data-l="${j}"]`).value) || 0}));
+      return INVC.orderMessage(s.message_head, STORE.name, lines); };
+    $$("[data-copy]").forEach(b => b.onclick = async () => {
+      const t = msg(+b.dataset.copy); if (!t) return toast("אין שורות להזמנה");
+      try { await navigator.clipboard.writeText(t); toast("ההזמנה הועתקה – להדביק בהודעה לספק"); }
+      catch { openSheet(`<h3>להעתיק את ההזמנה</h3><textarea class="inv-msg" readonly>${esc(t)}</textarea>`); }
+    });
+    $$("[data-share]").forEach(b => b.onclick = () => { const t = msg(+b.dataset.share); if (t) navigator.share({text: t}).catch(() => {}); });
+  }
+
+  /* ---------- ספקים והזמנות (מי מזמין, זמן אספקה) ---------- */
+  async function rules() {
+    const v = $("#v"); v.innerHTML = head("ספקים והזמנות", true) + `<div class="empty">טוען…</div>`;
+    const [{data: rs, error}, sups] = await Promise.all([sb.from("order_rules").select("*").eq("store_id", STORE.id), suppliers()]);
+    if (error) throw error;
+    const DOW = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+    v.innerHTML = head("ספקים והזמנות", true) + `<p class="mut">לכל ספק: מי מזמין, תוך כמה ימים הסחורה מגיעה, ולכמה ימים מזמינים. ביום ההזמנה המזמין מקבל התראה.</p>
+      <div class="list">${rs.map((r, i) => `<button type="button" class="row" data-r="${i}"><span><b>${esc(r.supplier_name || r.supplier_id)}</b>${r.active ? "" : ` <span class="tag">כבוי</span>`}<br>
+        <span class="mut inv-sub">מזמין: ${r.orderer_role === "owner" ? "הבעלים" : "המנהל"} · אספקה ${r.lead_days} · כיסוי ${r.cover_days} · ${r.order_weekdays ? "ימים " + r.order_weekdays.map(d => DOW[d]).join(",") : "כל יום"}</span></span></button>`).join("")
+        || `<div class="empty">עוד לא הוגדרו ספקים להזמנה.</div>`}</div>
+      <div class="inv-nav"><button class="btn primary" id="rn" type="button">ספק חדש</button><button class="btn" id="ra" type="button">בדיקת התראות מלאי עכשיו</button></div>`;
+    const edit = r => {
+      r = r || {lead_days: 1, cover_days: 7, safety_days: 1, usage_days: 28, orderer_role: "manager", active: true};
+      openSheet(`<h3>${r.supplier_id ? esc(r.supplier_name || "") : "ספק חדש"}</h3>
+        ${r.supplier_id ? "" : sups.length ? `<label>ספק<select id="es">${sups.filter(s => !rs.some(x => x.supplier_id === s.id)).map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}</select></label>`
+          : `<p class="mob-note">רשימת הספקים מגיעה ממודול קבלת הסחורה, שעוד לא פעיל כאן.</p>`}
+        <label>מי מזמין<select id="eo"><option value="manager" ${r.orderer_role === "manager" ? "selected" : ""}>המנהל</option><option value="owner" ${r.orderer_role === "owner" ? "selected" : ""}>רק הבעלים</option></select></label>
+        <div class="inv-3"><label>אספקה (ימים)<input id="el" inputmode="numeric" value="${r.lead_days}"></label><label>מזמינים ל־(ימים)<input id="ec" inputmode="numeric" value="${r.cover_days}"></label><label>ביטחון (ימים)<input id="ey" inputmode="numeric" value="${r.safety_days}"></label></div>
+        <fieldset class="inv-dow"><legend>ימי הזמנה (בלי סימון = כל יום)</legend>${DOW.map((d, i) => `<label><input type="checkbox" value="${i}" ${(r.order_weekdays || []).includes(i) ? "checked" : ""}>${d}</label>`).join("")}</fieldset>
+        <label>פתיח להודעה<input id="eh" value="${esc(r.message_head || "")}" placeholder="שלום, הזמנה ל${esc(STORE.name)}:"></label>
+        <label class="inv-chk"><input type="checkbox" id="ea" ${r.active ? "checked" : ""}> פעיל</label>
+        <p class="err" id="ex"></p><button class="btn primary mob-big" id="eok" type="button">שמירה</button>`);
+      $("#eok").onclick = async () => {
+        const sid = r.supplier_id || ($("#es") && $("#es").value);
+        if (!sid) return $("#ex").textContent = "לבחור ספק";
+        const days = $$(".inv-dow input:checked").map(i => +i.value);
+        const row = {tenant_id: STORE.tenant_id, store_id: STORE.id, supplier_id: sid,
+          supplier_name: r.supplier_name || (sups.find(s => s.id === sid) || {}).name || null, orderer_role: $("#eo").value,
+          lead_days: +$("#el").value || 0, cover_days: Math.max(+$("#ec").value || 1, 1), safety_days: +$("#ey").value || 0,
+          order_weekdays: days.length ? days : null, message_head: $("#eh").value.trim() || null, active: $("#ea").checked, updated_at: new Date().toISOString()};
+        const {error: e} = await sb.from("order_rules").upsert(row);
+        if (e) return $("#ex").textContent = e.message;
+        closeSheet(); toast("נשמר"); rules();
+      };
+    };
+    $$("[data-r]").forEach(b => b.onclick = () => edit(rs[+b.dataset.r]));
+    $("#rn").onclick = () => edit(null);
+    $("#ra").onclick = async () => { try { const r = await rpc("inv_check_alerts", {p_store: STORE.id}); toast(r.alerts ? `נפתחו/נבדקו ${r.alerts} התראות` : "אין התראות מלאי"); } catch (e) { toast(e.message); } };
+  }
+
+  /* ---------- התראות: נמוך ושלילי ---------- */
+  async function alertsView() {
+    const v = $("#v"); v.innerHTML = head("התראות מלאי", true) + `<div class="empty">טוען…</div>`;
+    const ov = await overview(true), bad = ov.filter(x => x.flags.length).sort((a, b) => (b.flags.includes("negative") - a.flags.includes("negative")));
+    v.innerHTML = head("התראות מלאי", true) + `<div class="list">${bad.map(x => `<a class="row" href="#inventory:item:${x.item_type}:${encodeURIComponent(x.item_id)}"><span>${esc(x.name)} ${flagTags(x.flags)}<br><span class="mut inv-sub">${catName(x.category)}${x.min != null ? ` · מינימום ${qn(x.min)}` : ""}</span></span><b class="${x.on_hand < 0 ? "down" : ""}">${Q(x.on_hand, x.unit)}</b></a>`).join("")
+      || `<div class="empty">אין מלאי נמוך או שלילי.</div>`}</div>`;
+  }
+
+  registerModule({key: "inventory", title: "מלאי", desc: "יומן תנועות, בתהליך, ספירה בטלפון, המלצת הזמנה לפי זמן אספקה.",
+    view: async () => {
+      camStop();
+      const [sub, a, b] = args();
+      if (sub === "item") return item(a, b);
+      if (sub === "wip") return wip();
+      if (sub === "count") return counts(a);
+      if (sub === "gaps") return gapsView(a);
+      if (sub === "order" && isBoss()) return order();
+      if (sub === "rules" && isBoss()) return rules();
+      if (sub === "alerts") return alertsView();
+      return main();
+    }});
+})();
