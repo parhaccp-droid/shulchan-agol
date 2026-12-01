@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="he" dir="rtl" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="google" content="notranslate">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111111">
+<title>קטלוג</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Karantina:wght@700&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='30'/%3E%3Crect x='52' y='8' width='16' height='14'/%3E%3Crect x='98' y='53' width='14' height='16'/%3E%3Crect x='52' y='98' width='16' height='14'/%3E%3Crect x='8' y='53' width='14' height='16' fill='%23e8a317'/%3E%3C/svg%3E">
+<style>
+:root{--paper:#fbfbf9;--ink:#111;--ink-2:#62625e;--rule:#11111124;--rule-2:#1111110c;--card:#fff;--amber:#e8a317;--amber-ink:#111;
+  --ok:#1f8a4c;--bad:#d22f27;--f-d:"Karantina","IBM Plex Sans Hebrew",sans-serif;--f-b:"IBM Plex Sans Hebrew",Arial,sans-serif;
+  --f-n:"IBM Plex Mono",ui-monospace,monospace;--r:2px;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#121211;--ink:#f1f1ec;--ink-2:#a3a39c;--rule:#f1f1ec26;--rule-2:#f1f1ec0d;--card:#1b1b19;--amber:#f0b13a;--amber-ink:#121211;color-scheme:dark}}
+:root[data-theme="dark"]{--paper:#121211;--ink:#f1f1ec;--ink-2:#a3a39c;--rule:#f1f1ec26;--rule-2:#f1f1ec0d;--card:#1b1b19;--amber:#f0b13a;--amber-ink:#121211;color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 var(--f-b);direction:rtl;
+  background-image:repeating-linear-gradient(0deg,transparent 0 27px,var(--rule-2) 27px 28px)}
+[hidden]{display:none!important}
+.num{font-family:var(--f-n);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+a{color:inherit}
+.wrap{max-width:1080px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 120px max(16px,env(safe-area-inset-left))}
+.hero{background:var(--ink);color:var(--paper);padding:28px max(16px,env(safe-area-inset-right)) 22px max(16px,env(safe-area-inset-left))}
+.hero-in{max-width:1080px;margin:0 auto;display:grid;gap:6px}
+.hero .kicker{display:flex;align-items:center;gap:8px;font-size:14px;letter-spacing:.04em;opacity:.8}
+.hero .kicker svg{width:20px;height:20px}
+.hero h1{font:700 clamp(54px,14vw,96px)/.85 var(--f-d);margin:4px 0 0}
+.hero .list{font-size:18px;font-weight:600}
+.hero .intro{margin:4px 0 0;max-width:60ch;opacity:.88}
+.bar{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1.5px solid var(--ink);padding:10px 0 8px;display:grid;gap:8px}
+.bar input{width:100%;min-height:48px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;font-size:17px}
+.bar input:focus-visible{outline:3px solid var(--amber);outline-offset:1px}
+.cats{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.cats::-webkit-scrollbar{display:none}
+.cats a{flex:none;min-height:40px;display:grid;place-items:center;padding:4px 14px;border:1px solid var(--rule);background:var(--card);border-radius:var(--r);text-decoration:none;font-size:15px;white-space:nowrap}
+.cats a.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:700}
+section{scroll-margin-top:120px}
+section h2{font:700 44px/.95 var(--f-d);margin:26px 0 12px;display:flex;align-items:baseline;gap:10px}
+section h2 small{font:500 14px var(--f-n);color:var(--ink-2)}
+.state{min-height:60vh;display:grid;place-items:center;text-align:center;padding:24px}
+.state div{max-width:420px;display:grid;gap:10px}
+.state h1{font:700 56px/.9 var(--f-d);margin:0}
+.state p{margin:0;color:var(--ink-2)}
+.cart{position:fixed;inset-inline:0;bottom:0;z-index:8;background:var(--card);border-top:1.5px solid var(--ink);padding:10px max(16px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.cart-in{max-width:1080px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.cart-in span{flex:1;font-size:15px}
+.cart-in a{min-height:52px;display:grid;place-items:center;padding:0 20px;background:var(--amber);color:var(--amber-ink);border-radius:var(--r);font-weight:700;text-decoration:none}
+.foot{margin-top:36px;color:var(--ink-2);font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.foot svg{width:16px;height:16px}
+.none{padding:30px;text-align:center;color:var(--ink-2)}
+</style>
+<link rel="stylesheet" href="mod_catalog.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 120 120"><circle cx="60" cy="60" r="30" fill="currentColor"/><g fill="currentColor"><rect x="52" y="8" width="16" height="14"/><rect x="98" y="53" width="14" height="16"/><rect x="52" y="98" width="16" height="14"/></g><rect x="8" y="53" width="14" height="16" fill="#e8a317"/></symbol></svg>
+
+<div id="state" class="state"><div><p>טוען את הקטלוג…</p></div></div>
+
+<div id="page" hidden>
+  <header class="hero"><div class="hero-in">
+    <span class="kicker" id="kick"></span>
+    <h1 id="store"></h1>
+    <div class="list" id="lname"></div>
+    <p class="intro" id="intro"></p>
+  </div></header>
+  <div class="wrap">
+    <div class="bar">
+      <input type="search" id="q" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" autocomplete="off">
+      <nav class="cats" id="cats" aria-label="קטגוריות"></nav>
+    </div>
+    <main id="main"></main>
+    <p class="foot"><span>המחירים לק"ג או ליחידה, לפי שקילה בפועל. ייתכנו שינויים.</span></p>
+  </div>
+</div>
+<div id="cart" class="cart" hidden><div class="cart-in"><span id="cartT"></span><a id="cartA" target="_blank" rel="noopener">שליחת הזמנה בוואטסאפ</a></div></div>
+
+<script src="mod_catalog.js"></script>
+<script>
+"use strict";
+/* עמוד הקטלוג ללקוח: קורא רק את catalog_public(token) – מה שהחנות סימנה "מוצג" בקטלוג ששותף.
+   המפתח כאן ציבורי בהגדרה (publishable), כמו במסך הענן. אין כאן סודות, ואין גישה לשום טבלה. */
+const CFG = {url: "https://unefhqaownkadwyvdgze.supabase.co", key: "sb_publishable_nrUL4INqR8GhgdQquSFVXw_wiAcM4wc"};
+const L = window.CatalogLogic;
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+let DATA = null, CART = {}, Q = "";
+
+function fail(title, text) {
+  $("#state").innerHTML = `<div><svg width="56" height="56" style="justify-self:center"><use href="#mark"/></svg><h1>${esc(title)}</h1><p>${esc(text)}</p></div>`;
+}
+
+async function boot() {
+  const token = L.tokenFrom(location);
+  if (!token) return fail("אין קישור", "הקישור לא שלם. בקשו מהחנות לשלוח אותו שוב.");
+  let r;
+  try {
+    const res = await fetch(CFG.url + "/rest/v1/rpc/catalog_public", {method: "POST",
+      headers: {"apikey": CFG.key, "Authorization": "Bearer " + CFG.key, "Content-Type": "application/json"},
+      body: JSON.stringify({p_token: token})});
+    if (!res.ok) throw new Error(res.status);
+    r = await res.json();
+  } catch (e) { return fail("אין חיבור", "לא הצלחנו לטעון את הקטלוג. בדקו את החיבור לאינטרנט ונסו שוב."); }
+  if (!r || !r.ok) return fail("הקטלוג לא זמין", "הקישור הזה כבר לא פעיל. בקשו מהחנות קישור חדש.");
+  DATA = r;
+  const lst = r.list;
+  document.title = `${lst.name} – ${lst.store || ""}`;
+  $("#kick").innerHTML = `<svg><use href="#mark"/></svg>${esc(L.AUDIENCE[lst.audience] && lst.audience !== "private" ? "קטלוג " + L.AUDIENCE[lst.audience] : "קטלוג")}`;
+  $("#store").textContent = lst.store || "";
+  $("#lname").textContent = lst.name;
+  $("#intro").textContent = lst.intro || ""; $("#intro").hidden = !lst.intro;
+  $("#q").oninput = e => { Q = e.target.value; draw(); };
+  $("#state").hidden = true; $("#page").hidden = false;
+  draw();
+}
+
+function draw() {
+  const items = DATA.items, order = DATA.category_order || [], can = !!DATA.list.phone;
+  const rows = L.search(items, Q);
+  const groups = Q ? [{category: "תוצאות", items: rows}] : L.groupByCategory(rows, order);
+  $("#cats").innerHTML = Q ? "" : groups.map((g, i) => `<a href="#c${i}" data-c="${i}">${esc(g.category)}</a>`).join("");
+  $("#main").innerHTML = groups.map((g, i) => `<section id="c${i}"><h2>${esc(g.category)} <small>${g.items.length}</small></h2>
+    <div class="cg-grid">${g.items.map(it => L.cardHtml(it, {order: can, qty: CART[it.plu]}, esc)).join("")}</div></section>`).join("")
+    || `<div class="none">${Q ? "לא נמצא מוצר כזה" : "אין מוצרים בקטלוג הזה כרגע"}</div>`;
+  bindAdd();
+  // קישורי הקטגוריות לא משנים את ה-hash (הטוקן נמצא שם)
+  document.querySelectorAll("#cats a").forEach(a => a.onclick = e => { e.preventDefault(); const s = document.getElementById("c" + a.dataset.c); if (s) s.scrollIntoView({behavior: "smooth"}); });
+  cart();
+}
+
+/* כפתורי הכמות: מחליפים רק את שורת הכמות בכרטיס, בלי לצייר את כל העמוד */
+function bindAdd() {
+  document.querySelectorAll(".cg-add:not([data-b])").forEach(box => {
+    box.dataset.b = "1";
+    box.querySelectorAll("[data-d]").forEach(b => b.onclick = () => {
+      const it = DATA.items.find(x => String(x.plu) === box.dataset.plu);
+      CART = L.cartAdd(CART, it.plu, it.unit, +b.dataset.d);
+      box.outerHTML = L.cardHtml(it, {order: true, qty: CART[it.plu]}, esc).match(/<div class="cg-add"[\s\S]*?<\/div>/)[0];
+      bindAdd(); cart();
+    });
+  });
+}
+
+function cart() {
+  const lines = L.cartLines(CART, DATA.items);
+  $("#cart").hidden = !lines.length || !DATA.list.phone;
+  if (!lines.length) return;
+  $("#cartT").innerHTML = `<b class="num">${lines.length}</b> מוצרים בהזמנה`;
+  $("#cartA").href = L.waLink(L.orderText(CART, DATA.items, DATA.list), DATA.list.phone);
+}
+
+boot();
+</script>
+</body>
+</html>
