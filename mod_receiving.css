@@ -1,0 +1,26 @@
+/* קבלת סחורה – בשפת "תווית". משתמש במחלקות של tags.css (mob, mcard, cube, pcard, seg, tbar, what) ומוסיף רק את מה שחסר */
+.rcv h2{font:700 46px/.95 var(--f-d);margin:6px 0 4px}
+.rcv-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rcv-row2 .btn{display:grid;place-items:center;text-align:center;text-decoration:none;width:100%;min-height:52px}
+.rcv-photo{cursor:pointer;min-height:170px}
+.rcv-photo:focus-within{border-color:var(--amber)}
+.rcv-doc{text-decoration:none}
+.rcv-doc .tag{justify-self:start;margin-top:2px}
+.rcv-form{display:grid;gap:10px}
+.rcv-form label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.rcv-form textarea,.rcv-form select,.sheet-in textarea,.sheet-in select{width:100%;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;min-height:48px;font:inherit;color:inherit}
+.rcv-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rcv-line{position:relative;background:var(--card);border:1px solid var(--rule);border-inline-start:4px solid var(--ink);border-radius:var(--r);padding:10px 12px 8px;display:grid;gap:6px}
+.rl-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}
+.rl-g label{font-size:12px;font-weight:600;color:var(--ink-2)}
+.rl-g input{min-height:44px;padding:8px 10px;font-size:16px}
+.rl-g .rl-w{grid-column:1/-1}
+.rl-x{justify-self:end;font-size:13px;color:var(--bad)}
+.rcv-ln .tag{justify-self:start}
+.rcv-chk{display:flex!important;align-items:center;gap:10px;font-weight:500!important;font-size:15px!important;min-height:44px}
+.rcv-chk input{width:22px;height:22px;min-height:0;accent-color:var(--ink)}
+.rcv-cats{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:4px 12px}
+.rcv .pcard input[type=search]{min-height:48px}
+.rcv .tbar{grid-template-columns:1fr 2fr}
+.rcv .facts dd{overflow-wrap:anywhere}
+@media (min-width:640px){.rl-g{grid-template-columns:repeat(4,minmax(0,1fr))}.rl-g .rl-w{grid-column:1/3}}
