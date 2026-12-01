@@ -268,18 +268,19 @@
     if (!SR) { say("הדפדפן הזה לא תומך בהקלטה. אפשר ללחוץ על המיקרופון במקלדת של הטלפון."); return; }
     if (S.rec) { try { S.rec.stop(); } catch {} return; }
     const ta = $("#frText"), base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
-    const r = new SR(); r.lang = "he-IL"; r.interimResults = true; r.continuous = true;
-    let fin = "";
+    // משפט אחד בכל לחיצה (continuous=false): בכרום של אנדרואיד מצב רציף שולח את המשפט שוב ושוב כ"סופי"
+    // ומכפיל טקסט. כל עדכון מחליף את מה שנכתב בהקלטה הזו – לא מוסיף.
+    const r = new SR(); r.lang = "he-IL"; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
     r.onresult = (e) => {
-      let tmp = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) fin += x[0].transcript; else tmp += x[0].transcript; }
-      ta.value = base + fin + tmp; ta.oninput();
+      const last = e.results[e.results.length - 1];
+      const said = last && last[0] ? last[0].transcript.trim() : "";
+      ta.value = base + said; ta.oninput();
     };
     r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") say("צריך לאשר גישה למיקרופון בדפדפן"); else if (e.error !== "no-speech" && e.error !== "aborted") say("ההקלטה נעצרה – נסה שוב"); };
     r.onend = () => { S.rec = null; btn.classList.remove("rec"); btn.setAttribute("aria-label", "הקלטה קולית"); ta.focus(); };
     try { r.start(); } catch { say("לא הצלחתי להתחיל הקלטה"); return; }
     S.rec = r; btn.classList.add("rec"); btn.setAttribute("aria-label", "עצור הקלטה");
-    say("מקשיב… לחץ שוב כדי לעצור");
+    say("מקשיב… ההקלטה נעצרת לבד בסוף המשפט");
   }
   const scrollDown = () => { const l = $("#frLog"); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: "end", behavior: "smooth" }); };
 
