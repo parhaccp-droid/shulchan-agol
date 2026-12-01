@@ -49,6 +49,38 @@ async function runTask(kind, payload) {
     if (Date.now() - t0 > 120000) return {ok: false, msg: "המחשב בחנות לא ענה. המשימה תבוצע כשיתחבר (עד 30 דקות)", pending: true};
   }
 }
+/* שליחה בלי לחכות (אפי 01/12): המשימה יוצאת לחנות, המשתמש ממשיך לתג הבא, והתוצאה מגיעה כהודעה כשהיא מוכנה */
+const BG = {n: 0};
+async function sendTaskBg(kind, payload, label, onDone) {
+  const {data, error} = await sb.rpc("member_tag_task", {p_store_id: STORE.id, p_kind: kind, p_payload: payload});
+  if (error) return {ok: false, msg: error.message};
+  BG.n++; bgDraw();
+  (async () => {
+    const id = data.id, t0 = Date.now();
+    let r = {ok: false, msg: "המחשב בחנות לא ענה. זה יבוצע כשיתחבר (עד 30 דקות)", pending: true};
+    while (Date.now() - t0 < 180000) {
+      await new Promise(res => setTimeout(res, 3000));
+      const {data: x} = await sb.from("agent_tasks").select("state,result").eq("id", id).single();
+      const st = x && x.state, res = (x && x.result) || {};
+      if (st === "done") { r = Object.assign({ok: true}, res); break; }
+      if (st === "failed" || st === "rejected") { r = Object.assign({}, res, {ok: false, msg: res.msg || res.error || "לא בוצע"}); break; }
+    }
+    BG.n--; bgDraw();
+    try { onDone(r); } catch (_) {}
+    if (!r.ok) toast(`${label}: ${r.msg || "לא הצליח"}`);
+  })();
+  return {ok: true};
+}
+/* פס קטן למעלה: כמה פעולות עוד בדרך לחנות */
+function bgDraw() {
+  let el = document.getElementById("tagsBg");
+  if (!el) { el = document.createElement("div"); el.id = "tagsBg"; el.className = "cloud-wait"; el.setAttribute("role", "status");
+    el.style.cssText = "position:sticky;top:0;z-index:5;padding:6px 10px;background:var(--card);border-bottom:1px solid var(--rule);font-size:14px"; }
+  const v = document.getElementById("v");
+  if (BG.n > 0 && v && !v.contains(el)) v.prepend(el);
+  el.textContent = BG.n > 0 ? `בדרך לחנות: ${BG.n} פעולות – אפשר להמשיך לעבוד` : "";
+  el.hidden = BG.n === 0;
+}
 
 /* ---------- ניתוב: #tags / #tags:prod / #tags:promo ---------- */
 async function tags(sec) {
@@ -341,10 +373,15 @@ function mPromoScan(body, st, p, mode) {
   $("#psback").onclick = $("#pscancel").onclick = () => backToPromos(body);
   $("#pssave").onclick = async () => {
     S.busy = true; draw();
-    const r = await runTask("promo_link", {promo: p.promo_id, tag: S.tag, location: S.loc, mode: rep ? "replace" : "add", name: p.name});
-    if (!r.ok) { toast(r.msg || "לא הצליח"); S.busy = false; draw(); return; }
-    const fr = (r.freed || []).filter(f => f.ok).map(f => f.tag), bad = (r.freed || []).filter(f => !f.ok);
-    toast(`✔ תג ${r.tag || S.tag} → ${r.promo || p.name}${r.location_name ? " · " + r.location_name : ""}${fr.length ? ` · פונו: ${fr.join(", ")}` : ""}${bad.length ? ` · לא פונו: ${bad.map(f => f.tag).join(", ")}` : ""}${r.msg ? " (" + r.msg + ")" : ""}`);
+    const tagNo = S.tag;
+    const sent = await sendTaskBg("promo_link", {promo: p.promo_id, tag: tagNo, location: S.loc, mode: rep ? "replace" : "add", name: p.name},
+      `תג ${tagNo}`, r => {
+        if (!r.ok) return;
+        const fr = (r.freed || []).filter(f => f.ok).map(f => f.tag), bad = (r.freed || []).filter(f => !f.ok);
+        toast(`✔ תג ${r.tag || tagNo} → ${r.promo || p.name}${r.location_name ? " · " + r.location_name : ""}${fr.length ? ` · פונו: ${fr.join(", ")}` : ""}${bad.length ? ` · לא פונו: ${bad.map(f => f.tag).join(", ")}` : ""}${r.msg ? " (" + r.msg + ")" : ""}`);
+      });
+    if (!sent.ok) { toast(sent.msg || "לא הצליח"); S.busy = false; draw(); return; }
+    toast(`נשלח לחנות: תג ${tagNo} → ${p.name}. אפשר להמשיך`);
     backToPromos(body);
   };
   draw();
@@ -358,10 +395,12 @@ function promoDesign(body, st, p) {
       <div class="seg">${Object.entries(st.locations).map(([k, n]) => `<button type="button" class="${t.location === k ? "on" : ""}" data-t="${esc(t.tag)}" data-l="${k}" ${t.location === k ? "disabled" : ""}>${esc(n)}</button>`).join("")}</div></div>`).join("")}</div><div id="shw"></div>`);
   qa("#sheetIn [data-close]").forEach(b => b.onclick = closeSheet);
   qa("#sheetIn [data-t]").forEach(b => b.onclick = async () => {
-    qa("#sheetIn [data-t]").forEach(x => x.disabled = true); $("#shw").innerHTML = waitMsg;
-    const r = await runTask("promo_location", {tag: b.dataset.t, location: b.dataset.l});
-    toast(r.ok ? `✔ תג ${r.tag || b.dataset.t} → ${r.location_name || st.locations[b.dataset.l]}${r.msg ? " (" + r.msg + ")" : ""}` : (r.msg || "לא הצליח"));
-    backToPromos(body);
+    qa("#sheetIn [data-t]").forEach(x => x.disabled = true);
+    const t = b.dataset.t, l = b.dataset.l;
+    const sent = await sendTaskBg("promo_location", {tag: t, location: l}, `תג ${t}`,
+      r => { if (r.ok) toast(`✔ תג ${r.tag || t} → ${r.location_name || st.locations[l]}${r.msg ? " (" + r.msg + ")" : ""}`); });
+    toast(sent.ok ? `נשלח לחנות: תג ${t}. אפשר להמשיך` : (sent.msg || "לא הצליח"));
+    closeSheet(); backToPromos(body);
   });
 }
 
@@ -374,9 +413,11 @@ function promoRemove(body, st, p, oneTag) {
       <button class="btn danger mob-big" type="button" data-rm="${esc(t.tag)}">להסיר מהתג הזה</button></div>`).join("")}</div><div id="shw"></div>`);
   qa("#sheetIn [data-close]").forEach(b => b.onclick = closeSheet);
   qa("#sheetIn [data-rm]").forEach(b => b.onclick = async () => {
-    qa("#sheetIn [data-rm]").forEach(x => x.disabled = true); $("#shw").innerHTML = waitMsg;
-    const r = await runTask("promo_unlink", {tag: b.dataset.rm});
-    toast(r.ok ? `✔ תג ${r.tag || b.dataset.rm} הוסר${r.msg ? " (" + r.msg + ")" : ""}` : `לא הוסר: ${r.msg || ""}`);
-    backToPromos(body);
+    qa("#sheetIn [data-rm]").forEach(x => x.disabled = true);
+    const t = b.dataset.rm;
+    const sent = await sendTaskBg("promo_unlink", {tag: t}, `הסרת תג ${t}`,
+      r => { if (r.ok) toast(`✔ תג ${r.tag || t} הוסר${r.msg ? " (" + r.msg + ")" : ""}`); });
+    toast(sent.ok ? `נשלח לחנות: הסרת תג ${t}. אפשר להמשיך` : `לא הוסר: ${sent.msg || ""}`);
+    closeSheet(); backToPromos(body);
   });
 }
