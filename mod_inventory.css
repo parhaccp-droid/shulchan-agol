@@ -1,0 +1,46 @@
+/* מודול מלאי – שפת "תווית": קווים דקים, פינות 2px, בלי צללים. מספרים ב-IBM Plex Mono. */
+.inv-kpis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+.inv-kpis a.kpi{text-decoration:none;color:inherit}
+.inv-nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.inv-nav .btn{min-height:48px;text-decoration:none;display:inline-grid;place-items:center;flex:1 1 140px}
+.inv-seg{grid-auto-flow:row;grid-template-columns:repeat(3,1fr);margin:6px 0 10px}
+.inv-seg button+button{border-inline-start:0}
+.inv-seg button{border-inline-end:1px solid var(--ink);border-bottom:1px solid var(--ink);font-size:16px}
+.inv-seg button:nth-child(3n){border-inline-end:0}
+.inv-seg button:nth-last-child(-n+3){border-bottom:0}
+@media (min-width:720px){.inv-seg{grid-template-columns:repeat(6,1fr)}.inv-seg button{border-bottom:0;border-inline-end:1px solid var(--ink)}.inv-seg button:last-child{border-inline-end:0}}
+#iq{margin-bottom:10px}
+.inv-row{border-inline-start:4px solid var(--rule)}
+.inv-row.inv-low{border-inline-start-color:var(--amber)}
+.inv-row.inv-bad{border-inline-start-color:var(--bad)}
+.inv-row b{white-space:nowrap}
+.inv-sub{font-size:13px}
+.tag.inv-neg{border-color:var(--bad);color:var(--bad);font-weight:700}
+.inv-log{display:grid;border:1px solid var(--rule);border-radius:var(--r);background:var(--card)}
+.inv-mv{display:grid;grid-template-columns:1fr auto auto;gap:2px 12px;padding:10px 12px;align-items:baseline}
+.inv-mv+.inv-mv{border-top:1px solid var(--rule)}
+.inv-mv.inv-wipmv{background:var(--rule-2)}
+.inv-k{font-weight:600}
+.inv-bal{color:var(--ink-2);font-size:13px;min-width:7ch;text-align:end}
+.inv-meta{grid-column:1/-1;font-size:12px;color:var(--ink-2)}
+.inv-bignum{font:600 28px/1.2 var(--f-n);text-align:center;min-height:64px}
+.sheet-in label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.sheet-in select,.inv-msg{width:100%;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;min-height:48px;font:inherit;color:inherit}
+.inv-msg{min-height:220px;direction:rtl;white-space:pre-wrap}
+.inv-chk{display:flex!important;align-items:center;gap:10px;font-weight:600}
+.inv-chk input{width:24px;height:24px;min-height:0}
+.inv-3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.inv-dow{border:1px solid var(--rule);border-radius:var(--r);display:flex;flex-wrap:wrap;gap:6px 12px;padding:8px 12px}
+.inv-dow legend{font-size:14px;font-weight:600;padding:0 4px}
+.inv-dow label{display:flex!important;align-items:center;gap:4px;font-weight:400}
+.inv-dow input{width:22px;height:22px;min-height:0}
+.inv-pick{border-color:var(--amber);background:#e8a31726}
+.inv-wip .inv-in{font-size:14px}
+.inv-t{width:100%;border-collapse:collapse;font-size:14px;margin:4px 0 8px}
+.inv-t th{text-align:start;font-weight:600;color:var(--ink-2);font-size:12px;border-bottom:1px solid var(--ink);padding:4px}
+.inv-t td{padding:6px 4px;border-bottom:1px solid var(--rule)}
+.inv-t .num{text-align:end}
+.inv-loss td{font-weight:700;border-bottom:0}
+.inv-ord{gap:8px}
+.inv-ol{display:grid;grid-template-columns:1fr 92px auto;gap:8px;align-items:center;border-top:1px solid var(--rule);padding-top:8px}
+.inv-ol input{min-height:48px;font:600 18px var(--f-n);text-align:center;padding:6px}
