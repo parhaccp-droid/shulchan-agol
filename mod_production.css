@@ -1,0 +1,50 @@
+/* ייצור ותחנות – לעובד עם כפפות: כפתורים גדולים, מספרים גדולים, מצב הרשת תמיד גלוי */
+.pd{display:grid;gap:10px;max-width:760px;margin:0 auto}
+.pd h3{margin:16px 0 4px}
+.pd-net{margin:0;font-size:14px;font-weight:600;padding:6px 10px;border-radius:var(--r);border:1px solid var(--rule);background:var(--card)}
+.pd-net.ok{color:var(--ok)}.pd-net.wait{border-color:var(--amber);background:#e8a31726}.pd-net.bad{color:#fff;background:var(--bad);border-color:var(--bad)}
+.pd-net a{color:inherit}
+.pd-cubes .cube{min-height:110px;text-decoration:none}
+.pd-day{display:flex;align-items:end;justify-content:space-between;gap:10px}
+.pd-day input{width:auto;min-height:44px}
+.pd-plan{align-items:center}.pd-plan.done{opacity:.6}
+.pd-pa{display:grid;gap:4px;justify-items:end}.pd-pa .btn{width:auto;min-height:48px}
+.pd-batches{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.pd-card{display:grid;gap:4px;background:var(--card);border:1px solid var(--rule);border-top:5px solid var(--amber);border-radius:var(--r);
+  padding:12px 14px;color:inherit;text-decoration:none}
+.pd-card.pending{border-top-style:dashed}
+.pd-card.big{min-height:150px;align-content:center}.pd-card.big b{font-size:22px}
+.pd-no{font-size:13px;color:var(--ink-2)}
+.pd-meter{height:10px;background:var(--rule-2);border-radius:var(--r);overflow:hidden}.pd-meter i{display:block;height:100%;background:var(--ink)}
+.pd-links{font-size:14px}
+.pd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.pd-st{min-height:130px}.pd-st b{font-size:22px}
+.pd-steps{display:flex;gap:4px;flex-wrap:wrap}
+.pd-step{font-size:13px;padding:4px 10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card)}
+.pd-step.done{background:var(--ok);color:#fff;border-color:var(--ok)}
+.pd-step.skipped{color:var(--ink-2);text-decoration:line-through}
+.pd-step.claimed{border-color:var(--amber)}
+.pd-step.now{background:var(--amber);color:var(--amber-ink);border-color:var(--amber);font-weight:700}
+.pd-now{display:grid;gap:10px;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:14px}
+.pd-now>b{font:700 40px/.95 var(--f-d)}
+.pd-now p{margin:0}
+.pd-lines{width:100%;border-collapse:collapse;font-size:18px}
+.pd-lines td{padding:8px 4px;border-bottom:1px solid var(--rule)}.pd-lines td.num{text-align:end;font-weight:600}
+.pd-check{display:grid;gap:2px}
+.pd-two{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+.pd-two .btn{min-height:58px}
+.pd-two input{min-height:58px;font-size:22px}
+.pd-scan{display:flex;gap:8px}.pd-scan input{flex:1;min-height:58px;font-size:20px}.pd-scan .btn{width:auto}
+.pd-cmp{width:100%;border-collapse:collapse;font-size:15px}
+.pd-cmp th{text-align:start;color:var(--ink-2);font-weight:600;padding:4px;border-bottom:1.5px solid var(--ink)}
+.pd-cmp td{padding:7px 4px;border-bottom:1px solid var(--rule)}
+.pd-cmp tr.low td{color:var(--bad);font-weight:600}
+.pd-out{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+.pd-out select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px;min-height:58px;font-size:17px}
+.pd-out input{min-height:58px;font-size:20px}
+.pd-out .btn{grid-column:1/-1}
+.pd .row .link{white-space:nowrap}
+.rc-form{display:grid;gap:10px}
+.rc-form label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.rc-form select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px;min-height:48px}
+@media (max-width:520px){.pd-two{grid-template-columns:1fr}.pd-batches{grid-template-columns:1fr}}
