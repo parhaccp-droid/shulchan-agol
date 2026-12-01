@@ -48,7 +48,12 @@
       <div id="frUsage"></div><div id="frPending"></div>
       <div class="fr-log" id="frLog" aria-live="polite"><div class="empty">טוען…</div></div>
       <div id="frSug" class="fr-sug"></div>
-      <form class="fr-in" id="frForm"><textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
+      <div class="fr-att" id="frAtt" hidden></div>
+      <form class="fr-in" id="frForm">
+        <button class="btn fr-ico" id="frClip" type="button" aria-label="צירוף תמונה, קובץ או סרטון" title="צירוף"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 6.5v10a4.5 4.5 0 0 1-9 0V5a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+        <input type="file" id="frFile" multiple hidden accept="image/*,video/*,application/pdf,.pdf,.csv,.txt,.xlsx,.xls,text/csv,text/plain">
+        <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
+        <button class="btn fr-ico" id="frMic" type="button" aria-label="הקלטה קולית" title="דבר – והטקסט ייכתב"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
     $("#frNew").onclick = () => { S.thread = null; history.replaceState(null, "", "#friend"); drawThread(); };
     $("#frList").onclick = threads;
@@ -56,6 +61,10 @@
     ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; };
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); $("#frForm").requestSubmit(); } };
     $("#frForm").onsubmit = (e) => { e.preventDefault(); send(ta.value); };
+    S.att = []; drawAtt();
+    $("#frClip").onclick = () => $("#frFile").click();
+    $("#frFile").onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ""; for (const f of fs) await addFile(f); };
+    $("#frMic").onclick = mic;
 
     if (S.enabled !== true) await status();   // עד שהופעל – בודקים בכל כניסה
     if (!S.enabled) return pending();
@@ -171,8 +180,106 @@
     log.innerHTML = items.map((i) => i.html).join("") || `<div class="empty">השיחה ריקה</div>`;
     wire(log); scrollDown();
   }
-  function bubble(role, text, at) {
-    return `<div class="fr-b ${role === "user" ? "me" : "him"}"><div class="fr-t">${role === "user" ? esc(text).replace(/\n/g, "<br>") : fmt(text)}</div>${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
+  function bubble(role, text, at, att) {
+    const files = (att || []).length ? `<div class="fr-files">${att.map((a) => a.thumb
+      ? `<img src="${a.thumb}" alt="${esc(a.name)}">` : `<span class="fr-file">${esc(a.label || a.name)}</span>`).join("")}</div>` : "";
+    return `<div class="fr-b ${role === "user" ? "me" : "him"}">${files}<div class="fr-t">${role === "user" ? esc(text).replace(/\n/g, "<br>") : fmt(text)}</div>${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
+  }
+
+  /* ---------- צירופים: תמונה, סרטון (כמה פריימים), PDF, טקסט/CSV, אקסל ---------- */
+  const LIM = { files: 10, imgSide: 1568, videoFrames: 6, frameSide: 1024, pdfBytes: 8e6, textChars: 150000, totalB64: 14e6 };
+  const kb = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
+  const b64len = () => (S.att || []).reduce((s, a) => s + (a.data ? a.data.length : 0) + (a.text ? a.text.length : 0), 0);
+
+  function drawAtt() {
+    const box = $("#frAtt"); if (!box) return;
+    const a = S.att || [];
+    box.hidden = !a.length && !S.preparing;
+    box.innerHTML = a.map((x, i) => `<span class="fr-chipf">${x.thumb ? `<img src="${x.thumb}" alt="">` : ""}<span>${esc(x.label || x.name)}</span>
+      <button type="button" data-rm="${i}" aria-label="הסר ${esc(x.name)}">×</button></span>`).join("") + (S.preparing ? `<span class="fr-chipf mut">מכין…</span>` : "");
+    box.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { S.att.splice(+b.dataset.rm, 1); drawAtt(); }));
+  }
+
+  async function addFile(f) {
+    if ((S.att || []).length >= LIM.files) { say(`אפשר עד ${LIM.files} קבצים בהודעה אחת`); return; }
+    S.preparing = true; drawAtt();
+    try {
+      const t = (f.type || "").toLowerCase(), n = f.name || "קובץ", ext = (n.split(".").pop() || "").toLowerCase();
+      let items = [];
+      if (t.startsWith("image/")) items = [await imageItem(f, n)];
+      else if (t.startsWith("video/")) items = await videoItems(f, n);
+      else if (t === "application/pdf" || ext === "pdf") {
+        if (f.size > LIM.pdfBytes) throw new Error(`הקובץ ${n} גדול מדי (${kb(f.size)}). עד ${kb(LIM.pdfBytes)}.`);
+        items = [{ kind: "pdf", name: n, media_type: "application/pdf", data: await fileB64(f), label: `${n} · ${kb(f.size)}` }];
+      } else if (["xlsx", "xls"].includes(ext) || /spreadsheet|excel/.test(t)) items = [await excelItem(f, n)];
+      else if (t.startsWith("text/") || ["csv", "txt", "tsv", "json"].includes(ext)) {
+        let s = await f.text(); const cut = s.length > LIM.textChars; if (cut) s = s.slice(0, LIM.textChars);
+        items = [{ kind: "text", name: n, text: s + (cut ? "\n…(הקובץ נחתך)" : ""), label: `${n} · ${kb(f.size)}` }];
+      } else throw new Error(`סוג הקובץ ${n} לא נתמך. אפשר תמונה, סרטון, PDF, אקסל או CSV.`);
+      S.att = (S.att || []).concat(items);
+      if (b64len() > LIM.totalB64) { S.att = S.att.slice(0, S.att.length - items.length); throw new Error("זה יותר מדי לשליחה אחת. שלח קודם את מה שכבר צירפת."); }
+    } catch (e) { say(e.message || "לא הצלחתי לקרוא את הקובץ"); }
+    finally { S.preparing = false; drawAtt(); }
+  }
+
+  const fileB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = () => no(new Error("לא הצלחתי לקרוא את הקובץ")); r.readAsDataURL(f); });
+  function toJpeg(src, w, h, side) {
+    const k = Math.min(1, side / Math.max(w, h)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+    const url = c.toDataURL("image/jpeg", 0.85);
+    const tc = document.createElement("canvas"), tk = Math.min(1, 160 / Math.max(c.width, c.height));
+    tc.width = Math.round(c.width * tk); tc.height = Math.round(c.height * tk); tc.getContext("2d").drawImage(c, 0, 0, tc.width, tc.height);
+    return { data: url.split(",")[1], thumb: tc.toDataURL("image/jpeg", 0.7) };
+  }
+  async function imageItem(f, n) {
+    let bmp;
+    try { bmp = await createImageBitmap(f, { imageOrientation: "from-image" }); }
+    catch { bmp = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(`לא הצלחתי לפתוח את התמונה ${n}`)); i.src = URL.createObjectURL(f); }); }
+    const j = toJpeg(bmp, bmp.width, bmp.height, LIM.imgSide);
+    return { kind: "image", name: n, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: n };
+  }
+  async function videoItems(f, n) {
+    const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = URL.createObjectURL(f);
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error(`לא הצלחתי לפתוח את הסרטון ${n}`)); });
+    const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 1, N = Math.max(1, Math.min(LIM.videoFrames, Math.ceil(dur / 2)));
+    const out = [];
+    for (let i = 0; i < N; i++) {
+      const at = N === 1 ? Math.min(0.5, dur / 2) : (dur * (i + 0.5)) / N;
+      await new Promise((ok) => { v.onseeked = ok; v.currentTime = at; setTimeout(ok, 3000); });
+      const j = toJpeg(v, v.videoWidth, v.videoHeight, LIM.frameSide);
+      out.push({ kind: "image", name: `${n} – תמונה ${i + 1} מתוך ${N} (שנייה ${at.toFixed(1)})`, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: i ? `+${i}` : `סרטון ${n}` });
+    }
+    URL.revokeObjectURL(v.src);
+    return out;
+  }
+  async function excelItem(f, n) {
+    if (!window.XLSX) await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = () => no(new Error("לא הצלחתי לטעון את קורא האקסל")); document.head.appendChild(s); });
+    const wb = window.XLSX.read(await f.arrayBuffer(), { type: "array" });
+    let s = wb.SheetNames.map((sh) => `### גיליון: ${sh}\n` + window.XLSX.utils.sheet_to_csv(wb.Sheets[sh], { blankrows: false })).join("\n\n");
+    const cut = s.length > LIM.textChars; if (cut) s = s.slice(0, LIM.textChars) + "\n…(הקובץ נחתך)";
+    return { kind: "text", name: n, text: s, label: `${n} · ${wb.SheetNames.length} גיליונות` };
+  }
+
+  /* ---------- הקלטה קולית: דיבור → טקסט בתיבה (זיהוי הדיבור של הדפדפן, עברית) ---------- */
+  function mic() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const btn = $("#frMic");
+    if (!SR) { say("הדפדפן הזה לא תומך בהקלטה. אפשר ללחוץ על המיקרופון במקלדת של הטלפון."); return; }
+    if (S.rec) { try { S.rec.stop(); } catch {} return; }
+    const ta = $("#frText"), base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+    const r = new SR(); r.lang = "he-IL"; r.interimResults = true; r.continuous = true;
+    let fin = "";
+    r.onresult = (e) => {
+      let tmp = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i]; if (x.isFinal) fin += x[0].transcript; else tmp += x[0].transcript; }
+      ta.value = base + fin + tmp; ta.oninput();
+    };
+    r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") say("צריך לאשר גישה למיקרופון בדפדפן"); else if (e.error !== "no-speech" && e.error !== "aborted") say("ההקלטה נעצרה – נסה שוב"); };
+    r.onend = () => { S.rec = null; btn.classList.remove("rec"); btn.setAttribute("aria-label", "הקלטה קולית"); ta.focus(); };
+    try { r.start(); } catch { say("לא הצלחתי להתחיל הקלטה"); return; }
+    S.rec = r; btn.classList.add("rec"); btn.setAttribute("aria-label", "עצור הקלטה");
+    say("מקשיב… לחץ שוב כדי לעצור");
   }
   const scrollDown = () => { const l = $("#frLog"); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: "end", behavior: "smooth" }); };
 
@@ -185,19 +292,27 @@
 
   async function send(text) {
     text = String(text || "").trim();
-    if (!text || S.busy) return;
+    if (S.busy) return;
+    if (S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
+    const att = (S.att || []).slice();
+    if (!text && !att.length) return;
+    if (!text) text = att.length === 1 ? "מה אתה רואה כאן? מה כדאי לעשות עם זה?" : "מה אתה רואה בקבצים האלה? מה כדאי לעשות איתם?";
+    if (S.rec) { try { S.rec.stop(); } catch {} }
     S.busy = true; $("#frSend").disabled = true;
     const ta = $("#frText"); ta.value = ""; ta.style.height = "auto";
+    S.att = []; drawAtt();
     const log = $("#frLog");
     if (!S.thread) log.innerHTML = "";
     $("#frSug").hidden = true;
-    log.insertAdjacentHTML("beforeend", bubble("user", text, new Date().toISOString()));
+    log.insertAdjacentHTML("beforeend", bubble("user", text, new Date().toISOString(), att));
     log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"><span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span></div><div class="fr-tool mut"></div></div>`);
     let cur = log.lastElementChild, buf = "";
     scrollDown();
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
     try {
-      const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text }, true);
+      const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text,
+        attachments: att.map(({ kind, name, media_type, data, text: t }) => ({ kind, name, media_type, data, text: t })) }, true);
+      if (res.status === 413) { buf = "הקבצים גדולים מדי לשליחה אחת. נסה פחות קבצים, או קובץ קטן יותר."; paint(); cur.classList.add("err"); return; }
       if (!res.body || !(res.headers.get("Content-Type") || "").includes("ndjson")) {
         const j = await res.json().catch(() => ({}));
         if (j.state === "pending_activation") { S.enabled = false; return view(); }
