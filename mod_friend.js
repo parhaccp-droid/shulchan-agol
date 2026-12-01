@@ -223,7 +223,8 @@
     const files = (att || []).length ? `<div class="fr-files">${att.map((a) => a.thumb
       ? `<img src="${a.thumb}" alt="${esc(a.name)}" tabindex="0"${a.data && /^image\//.test(a.media_type || "") ? ` data-full="${keepFull(`data:${a.media_type};base64,${a.data}`)}"` : ""}>`
       : `<span class="fr-file">${esc(a.label || a.name)}</span>`).join("")}</div>` : "";
-    return `<div class="fr-b ${role === "user" ? "me" : "him"}">${files}<div class="fr-t">${role === "user" ? esc(text).replace(/\n/g, "<br>") : fmt(text)}</div>${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
+    const body = role === "user" ? (text ? `<div class="fr-t">${esc(text).replace(/\n/g, "<br>")}</div>` : "") : `<div class="fr-t">${fmt(text)}</div>`;
+    return `<div class="fr-b ${role === "user" ? "me" : "him"}">${files}${body}${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
   }
 
   /* ---------- צירופים: תמונה, סרטון (כמה פריימים), PDF, טקסט/CSV, אקסל ---------- */
@@ -553,7 +554,6 @@
     if (S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
     const att = (S.att || []).slice();
     if (!text && !att.length) return;
-    if (!text) text = att.length === 1 ? "מה אתה רואה כאן? מה כדאי לעשות עם זה?" : "מה אתה רואה בקבצים האלה? מה כדאי לעשות איתם?";
     S.busy = true; $("#frSend").disabled = true;
     const ta = $("#frText"); clearBox(ta);
     S.att = []; drawAtt();
