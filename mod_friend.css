@@ -111,3 +111,10 @@
   background:var(--ink);color:var(--paper);border-radius:var(--r);padding:10px 14px;min-height:48px;text-decoration:none;font-weight:700;border:1.5px solid var(--ink)}
 .fr-fab svg{width:22px;height:22px;color:var(--paper)}
 .fr-fab:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+
+/* 0095 – תצוגה מקדימה של מדבקת מכונת אריזה (לפני / אחרי) */
+.fr-pics{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}
+.fr-pics figure{margin:0;flex:1 1 150px;max-width:260px;border:1px solid var(--line, #ccc);border-radius:var(--r);background:#fff;padding:6px}
+.fr-pics img{display:block;width:100%;height:auto;image-rendering:pixelated}
+.fr-pics figcaption{font-size:13px;color:#62625E;margin-top:4px;text-align:center}
+.fr-pics-note{flex-basis:100%;font-size:12px}
