@@ -13,7 +13,7 @@
   T.DAY_SHORT = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
   T.SCREENS = { home: "החנות", tags: "תגים", sales: "מכירות", products: "מוצרים", receiving: "קבלת סחורה",
     inventory: "מלאי", recipes: "מתכונים", production: "ייצור", safety: "בטיחות מזון", profit: "רווחיות",
-    team: "צוות והתראות", friend: "החבר" };
+    team: "צוות והתראות", friend: "החבר", catalog: "קטלוג מכירה" };
   T.PERMS = { "sales.view": "מכירות בכמויות", "sales.money": "מכירות בכסף", "cost.raw": "עלות חומר גלם",
     "cost.product": "עלות מוצר ורווחיות", "receiving.view": "צפייה בקבלת סחורה", "receiving.edit": "קבלת סחורה",
     "inventory.view": "צפייה במלאי", "inventory.edit": "תנועות וספירות מלאי", "inventory.order": "המלצות הזמנה",
@@ -33,7 +33,11 @@
     ["inventory_*", "מלאי"], ["order_due", "המלצת הזמנה"], ["production", "ייצור"]];
   T.LANGS = { he: "עברית", en: "English", ar: "العربية", ru: "Русский", th: "ไทย", si: "සිංහල" };
 
-  T.kindLabel = k => { const f = T.KINDS.find(x => x[0] === k); if (f) return f[1];
+  // תזכורות (0094)
+  T.REPEAT = { once: "פעם אחת", daily: "כל יום", weekly: "כל שבוע" };
+  T.daysText = days => (days || []).map(d => T.DAY_SHORT[d]).join(" ");
+
+  T.kindLabel = k => { if (k === "reminder") return "תזכורת"; const f = T.KINDS.find(x => x[0] === k); if (f) return f[1];
     const p = T.KINDS.find(x => x[0].endsWith("*") && x[0] !== "*" && String(k || "").startsWith(x[0].slice(0, -1)));
     return p ? p[1] : "התראה"; };
 
@@ -200,7 +204,7 @@
   }
 
   function nav(on) {
-    const items = [["alerts", "התראות"], isMgr() && ["people", "צוות"], isMgr() && ["rules", "כללים"], ["summary", "סיכום יום"], ["me", "הטלפון שלי"]].filter(Boolean);
+    const items = [["alerts", "התראות"], ["reminders", "תזכורות"], isMgr() && ["people", "צוות"], isMgr() && ["rules", "כללים"], ["summary", "סיכום יום"], ["me", "הטלפון שלי"]].filter(Boolean);
     return `<h2>צוות והתראות</h2><nav class="tm-nav" aria-label="צוות והתראות">${items.map(([k, t]) => `<a href="#team:${k}" class="${k === on ? "on" : ""}">${t}</a>`).join("")}</nav>`;
   }
 
@@ -224,7 +228,8 @@
     if (arg.startsWith("emp-")) return empCard(arg.slice(4));
     if (arg.startsWith("rule-")) return ruleEdit(arg.slice(5));
     if (arg.startsWith("summary-")) return summaryOne(+arg.slice(8));
-    return ({ alerts: () => alerts(), people, rules, summary, me: () => mePage(false), kiosk: () => kiosk() }[arg] || (() => alerts()))();
+    if (arg === "reminder-new") return reminderNew();
+    return ({ alerts: () => alerts(), reminders: () => reminders(), people, rules, summary, me: () => mePage(false), kiosk: () => kiosk() }[arg] || (() => alerts()))();
   }
 
   // ---------------------------------------------------------------- מרכז התראות
@@ -249,7 +254,8 @@
     const sent = (a.sent_to || []).length ? `נשלח אל: ${a.sent_to.join(", ")}` : (a.urgency === "summary" ? "יופיע בסיכום היום" : "עוד לא נשלח לאף אחד");
     const btn = (act, t, cls = "") => `<button type="button" class="btn ${cls}" data-act="${act}" data-id="${a.id}">${t}</button>`;
     let b = "";
-    if (a.status === "open") b = btn("take", "אני מטפל/ת", "amber") + btn("close", "טופל") + btn("remind", "הזכר לי");
+    if (a.status === "open" && a.kind === "reminder") b = btn("done", "בוצע", "amber") + btn("remind", "הזכר לי שוב");
+    else if (a.status === "open") b = btn("take", "אני מטפל/ת", "amber") + btn("close", "טופל") + btn("remind", "הזכר לי");
     else if (a.status === "acked") b = btn("close", "טופל", "amber") + btn("remind", "הזכר לי");
     else if (can("alerts.manage")) b = btn("reopen", "לפתוח מחדש");
     return `<article class="tm-al ${L.cls}">
@@ -268,6 +274,7 @@
       try {
         if (act === "take") { await rpc("team_alert_set", { p_alert: id, p_status: "acked", p_note: null }); say("סומן: בטיפול שלך"); reload(); }
         else if (act === "reopen") { await rpc("team_alert_set", { p_alert: id, p_status: "open", p_note: null }); say("נפתח מחדש"); reload(); }
+        else if (act === "done") { await rpc("team_alert_set", { p_alert: id, p_status: "closed", p_note: null }); say("סומן: בוצע"); bellTick(); reload(); }
         else if (act === "close") {
           openSheet(`<h3>סימון "טופל"</h3><label class="tm-f">מה נעשה? (לא חובה)<textarea id="tmNote" rows="3" maxlength="500"></textarea></label>
             <button class="btn amber mob-big" id="tmOk" type="button">טופל</button><button class="btn mob-big" type="button" onclick="closeSheet()">ביטול</button>`);
@@ -304,6 +311,104 @@
   async function empNames() {
     if (!EMPS) { const { data } = await sb.from("employees").select(EMP_COLS).eq("tenant_id", tid()).order("name"); EMPS = data || []; }
     return Object.fromEntries(EMPS.map(e => [e.id, e.name]));
+  }
+
+  // ---------------------------------------------------------------- תזכורות (0094)
+  let REM_SCOPE = "active";
+  async function reminders(scope) {
+    REM_SCOPE = scope || REM_SCOPE;
+    const v = $("#v");
+    v.innerHTML = nav("reminders") + `<div class="tm-actions"><a class="btn amber" href="#team:reminder-new">תזכורת חדשה</a></div>
+      <div class="seg tm-seg" role="tablist">${[["active", "פעילות"], ["all", "כולל שנשלחו ובוטלו"]].map(([s, t]) => `<button type="button" data-s="${s}" class="${s === REM_SCOPE ? "on" : ""}">${t}</button>`).join("")}</div>
+      <p class="tm-note mut">כאן מופיעות התזכורות שקבעת ושמיועדות לך. אפשר גם לבקש מהחבר: "תזכיר לי ביום ראשון ב-9 לבדוק…".</p>
+      <div class="tm-list" id="tmL"><div class="empty">טוען…</div></div>`;
+    v.querySelectorAll(".tm-seg button").forEach(b => b.onclick = () => reminders(b.dataset.s));
+    let rows;
+    try { rows = await rpc("reminders_list", { p_tenant: tid(), p_scope: REM_SCOPE, p_limit: 200 }); }
+    catch (e) { $("#tmL").innerHTML = `<p class="state bad">${esc(e.message)}</p><p class="mut">אם זה מופיע מיד אחרי עדכון – התזכורות עוד לא הותקנו בענן (0094).</p>`; return; }
+    const ST = { active: "פעילה", sent: "נשלחה", cancelled: "בוטלה" };
+    $("#tmL").innerHTML = rows.length ? rows.map(r => `<article class="tm-al ${r.status === "active" ? "wait" : "info"}">
+        <div class="tm-al-h"><span class="tm-lv">${esc(ST[r.status] || r.status)}</span><span class="num mut">${r.next_local ? esc(r.next_local.slice(8, 10) + "." + r.next_local.slice(5, 7) + " " + r.next_local.slice(11)) : r.last_sent_at ? "נשלחה " + when(r.last_sent_at) : ""}</span></div>
+        <p class="tm-al-d">${esc(r.text)}</p>
+        <div class="tm-al-m">${[r.when_he || T.REPEAT[r.repeat] || r.repeat, `ל${r.to_name || "—"}`, r.mine_created ? "" : `מ${r.by_name}`, r.source === "friend" ? "דרך החבר" : "", r.sent_count ? `נשלחה ${r.sent_count} פעמים` : ""].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("")}</div>
+        ${r.status === "active" && (r.mine_created || isOwner() || (r.for_me && r.target_employee)) ? `<div class="tm-al-b"><button type="button" class="btn" data-cancel="${esc(r.id)}">ביטול</button></div>` : ""}
+      </article>`).join("")
+      : `<div class="empty">${REM_SCOPE === "active" ? "אין תזכורות פעילות." : "אין תזכורות."}</div>`;
+    $("#tmL").onclick = async ev => {
+      const b = ev.target.closest("[data-cancel]"); if (!b) return;
+      if (!confirm("לבטל את התזכורת?")) return;
+      try { await rpc("reminder_cancel", { p_id: b.dataset.cancel }); say("התזכורת בוטלה"); reminders(); } catch (e) { fail(e); }
+    };
+  }
+  const localDate = (plus = 0) => new Date(Date.now() + plus * 864e5).toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
+  async function reminderNew() {
+    const v = $("#v");
+    let who = `<option value="me">אני</option>`;
+    if (isMgr()) {
+      try { await empNames(); } catch (_) { /* בלי רשימה – רק לעצמי */ }
+      const people = (EMPS || []).filter(e => e.active && e.role_key !== "device" && e.id !== ME.employee_id);
+      const roles = ROLES.filter(r => r.key !== "device");
+      who += people.length ? `<optgroup label="עובד">${people.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("")}</optgroup>` : "";
+      who += `<optgroup label="כל מי שבתפקיד">${roles.map(r => `<option value="${esc(r.key)}">${esc(r.title)} – כולם</option>`).join("")}</optgroup>`;
+    }
+    v.innerHTML = nav("reminders") + `<p><a class="link" href="#team:reminders">← התזכורות</a></p><h3>תזכורת חדשה</h3>
+      <form class="tm-form" id="tmRm" autocomplete="off">
+        <label class="tm-f">מה להזכיר<textarea name="text" rows="2" maxlength="300" required placeholder="למשל: לבדוק את הטמפרטורה במקרר 2"></textarea></label>
+        <label class="tm-f">למי<select name="to">${who}</select></label>
+        <div class="tm-lbl">חזרה</div>
+        <div class="seg" data-g="rep">${Object.entries(T.REPEAT).map(([k, t]) => `<button type="button" data-v="${k}" class="${k === "once" ? "on" : ""}">${t}</button>`).join("")}</div>
+        <label class="tm-f" id="tmRmD">תאריך<input type="date" name="date" value="${localDate(1)}" min="${localDate(0)}"></label>
+        <fieldset class="tm-fs" id="tmRmW" hidden><legend>באילו ימים</legend><div class="tm-checks">${T.DAYS.map((d, i) => `<label class="tm-chk"><input type="checkbox" data-day="${i}">יום ${d}</label>`).join("")}</div></fieldset>
+        <label class="tm-f">שעה<input type="time" name="time" value="09:00" required></label>
+        <p class="tm-note mut" id="tmRmN">${isMgr() ? "" : "עובד קובע תזכורות לעצמו. תזכורת לאחרים – בעלים או מנהל."}</p>
+        <button class="btn amber mob-big" type="submit">שמירה</button>
+      </form>`;
+    const f = $("#tmRm");
+    let rep = "once";
+    f.querySelectorAll(".seg[data-g=rep] button").forEach(b => b.onclick = () => {
+      rep = b.dataset.v;
+      f.querySelectorAll(".seg[data-g=rep] button").forEach(x => x.classList.toggle("on", x === b));
+      $("#tmRmD").hidden = rep !== "once";
+      $("#tmRmW").hidden = rep !== "weekly";
+    });
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const days = [...f.querySelectorAll("[data-day]")].filter(x => x.checked).map(x => +x.dataset.day);
+      if (rep === "weekly" && !days.length) return say("צריך לבחור לפחות יום אחד");
+      try {
+        const r = await rpc("reminder_create", { p_tenant: tid(), p_text: f.text.value, p_to: f.to.value,
+          p_date: rep === "once" ? f.date.value : null, p_time: f.time.value, p_repeat: rep, p_days: rep === "weekly" ? days : null,
+          p_store: (typeof STORE !== "undefined" && STORE && STORE.id) || null, p_check_only: false });
+        say(`נשמר: ${r.to_name} · ${r.when_he}`);
+        location.hash = "#team:reminders";
+      } catch (e) { fail(e); }
+    };
+  }
+
+  // פעמון: כל דקה (כשהמסך גלוי) – מריץ תזכורות שהגיע זמנן (גיבוי ל-pg_cron) ומראה כמה פתוחות לי
+  let BELL_SEEN = null, bellTimer = null;
+  async function bellTick() {
+    if (typeof STORE === "undefined" || !STORE || (ME && ME.is_device && !K.emp)) return;
+    let r; try { r = await rpc("reminders_tick", { p_tenant: tid() }); } catch (_) { return; }   // 0094 עוד לא בענן – שקט
+    let b = $("#tmBell");
+    if (!b) {
+      const out = $("#out"); if (!out) return;
+      out.insertAdjacentHTML("beforebegin", `<a id="tmBell" class="tm-bell" href="#team:alerts" aria-label="תזכורות"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17zM10 21h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><b class="num"></b></a>`);
+      b = $("#tmBell");
+    }
+    const n = +r.open || 0;
+    b.classList.toggle("on", n > 0);
+    b.querySelector("b").textContent = n ? String(n) : "";
+    b.setAttribute("aria-label", n ? `${n} תזכורות פתוחות` : "אין תזכורות פתוחות");
+    const latest = (r.latest || [])[0];
+    if (latest && BELL_SEEN !== null && latest.id > BELL_SEEN) say(latest.detail);
+    BELL_SEEN = Math.max(BELL_SEEN || 0, latest ? latest.id : 0);
+  }
+  function startBell() {
+    if (bellTimer) return;
+    bellTick();
+    bellTimer = setInterval(() => { if (!document.hidden) bellTick(); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) bellTick(); });
   }
 
   // ---------------------------------------------------------------- צוות
@@ -410,6 +515,29 @@
     };
   }
 
+  /* קישור לאיפוס סיסמה – לעובד שכבר נרשם (בעיקר מי שנרשם עם טלפון ואין לו מייל). חד-פעמי, 24 שעות.
+     קישור חדש מבטל את הקודם. אחרי האיפוס כל החיבורים הקודמים של העובד מתנתקים (0097). */
+  async function resetLinkSheet(e) {
+    let r;
+    try { r = await rpc("team_reset_link", { p_employee: e.id }); } catch (err) { return fail(err); }
+    const url = `${location.origin}${location.pathname}#reset:${r.token}`;
+    const text = `שלום ${r.name}, זה הקישור לבחירת סיסמה חדשה במערכת של ${r.tenant}:\n${url}\n\nפותחים, בוחרים סיסמה חדשה ונכנסים. הקישור לפעם אחת ובתוקף 24 שעות.`;
+    const d = String(r.phone || e.phone || "").replace(/\D/g, "");
+    const intl = /^0[5-9]\d{7,8}$/.test(d) ? "972" + d.slice(1) : /^972\d{8,9}$/.test(d) ? d : "";
+    const wa = `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
+    openSheet(`<h3>קישור לאיפוס סיסמה – ${esc(r.name)}</h3>
+      <p class="mut">שלח לעובד בלבד. מי שמחזיק בקישור יכול לבחור סיסמה לחשבון הזה. לפעם אחת, בתוקף 24 שעות. קישור חדש מבטל את הקודם.
+        אחרי האיפוס העובד מתנתק בכל המכשירים ונכנס מחדש עם הסיסמה החדשה.</p>
+      <textarea id="tmRt" rows="6" readonly style="width:100%;font:inherit;font-size:15px;padding:10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card)">${esc(text)}</textarea>
+      <a class="btn amber mob-big" href="${esc(wa)}" target="_blank" rel="noopener" style="text-decoration:none;display:grid;place-items:center">שליחה בוואטסאפ${intl ? "" : " (בחירת איש קשר)"}</a>
+      <button class="btn mob-big" type="button" id="tmRc">העתקה</button>
+      <button class="btn mob-big" type="button" onclick="closeSheet()">סגירה</button>`);
+    $("#tmRc").onclick = async () => {
+      try { await navigator.clipboard.writeText(text); say("הועתק – אפשר להדביק בכל הודעה"); }
+      catch { const t = $("#tmRt"); t.focus(); t.select(); say("סמן והעתק ידנית"); }
+    };
+  }
+
   async function empCard(id) {
     const v = $("#v");
     if (!isMgr()) return alerts();
@@ -443,6 +571,7 @@
       <div class="tm-actions">
         ${canEdit ? `<button class="btn amber" type="button" id="tmSave">שמירה</button>` : ""}
         ${canEdit && !isDev && !e.user_id ? `<button class="btn" type="button" id="tmJoin">קישור הצטרפות (וואטסאפ)</button>` : ""}
+        ${canEdit && !isDev && e.user_id && e.active && role.base_role !== "owner" && e.id !== ME.employee_id ? `<button class="btn" type="button" id="tmReset">קישור לאיפוס סיסמה (וואטסאפ)</button>` : ""}
         ${canEdit && !isDev && (e.shared_device || !e.user_id || own) ? `<button class="btn" type="button" id="tmPin">${e.has_pin ? "החלפת קוד" : "קביעת קוד"}</button>` : ""}
         ${canEdit ? `<label class="btn" style="cursor:pointer">תמונה<input type="file" accept="image/*" capture="user" id="tmPh" hidden></label>` : ""}
         ${canEdit && e.id !== ME.employee_id ? `<button class="btn ${e.active ? "danger" : ""}" type="button" id="tmAct">${e.active ? (isDev ? "ניתוק המכשיר" : "העובד עזב") : "החזרה לצוות"}</button>` : ""}
@@ -450,6 +579,7 @@
       <p class="mut tm-note">${e.active ? "" : `לא פעיל מ־${when(e.left_at)}. ההיסטוריה נשמרת.`}</p>`;
     if (!canEdit) return;
     if ($("#tmJoin")) $("#tmJoin").onclick = () => joinLinkSheet(e);
+    if ($("#tmReset")) $("#tmReset").onclick = () => resetLinkSheet(e);
     const collect = () => {
       const f = $("#tmF");
       const rk = f.role_key ? f.role_key.value : e.role_key;
@@ -884,6 +1014,8 @@
     can: p => (K.emp ? ((K.emp.perms || []).includes("*") || (K.emp.perms || []).includes(p)) : can(p)),
     employeeId: () => (K.emp ? K.emp.id : ME && ME.employee_id) || null,
     kiosk: () => !!K.emp,
+    // מסכים של העובד שנכנס במכשיר המשותף (null = לא במצב מכשיר משותף). index.html מסנן לפיהם.
+    kioskScreens: () => (K.emp ? (K.emp.screens || []) : null),
   };
 
   // manifest – נדרש להוספה למסך הבית (ולפוש באייפון). עדיף שיהיה גם ב-index.html.
@@ -919,7 +1051,8 @@
       await loadMe();
       if (ME && ME.is_device && !location.hash.startsWith("#team")) location.hash = "#team:kiosk";
       resyncPush(false);
+      startBell();
     } catch (_) { /* המודול עוד לא מותקן בענן – שקט */ }
   }, 500);
-  if (sb && sb.auth) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") { ME = null; EMPS = null; kioskLogout(true); document.body.classList.remove("tm-kiosk-on"); } });
+  if (sb && sb.auth) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") { ME = null; EMPS = null; BELL_SEEN = null; const bl = $("#tmBell"); if (bl) bl.remove(); kioskLogout(true); document.body.classList.remove("tm-kiosk-on"); } });
 })();
