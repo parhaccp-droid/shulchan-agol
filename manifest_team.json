@@ -1,0 +1,20 @@
+{
+  "name": "שולחן עגול",
+  "short_name": "שולחן עגול",
+  "description": "ניהול החנות: מכשירים, צוות והתראות",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FBFBF9",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' fill='%23FBFBF9'/%3E%3Ccircle cx='60' cy='60' r='30' fill='%23111111'/%3E%3Crect x='52' y='8' width='16' height='14' fill='%23111111'/%3E%3Crect x='98' y='53' width='14' height='16' fill='%23111111'/%3E%3Crect x='52' y='98' width='16' height='14' fill='%23111111'/%3E%3Crect x='8' y='53' width='14' height='16' fill='%23E8A317'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
