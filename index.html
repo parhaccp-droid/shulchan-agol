@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>שולחן עגול</title>
+<link rel="manifest" href="manifest_team.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Karantina:wght@700&display=swap">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Ccircle cx='60' cy='60' r='30'/%3E%3Crect x='52' y='8' width='16' height='14'/%3E%3Crect x='98' y='53' width='14' height='16'/%3E%3Crect x='52' y='98' width='16' height='14'/%3E%3Crect x='8' y='53' width='14' height='16' fill='%23e8a317'/%3E%3C/svg%3E">
@@ -30,6 +31,7 @@ input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(-
 .login form{width:min(380px,100%);background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:28px 22px;display:grid;gap:14px}
 .login h1{font:700 68px/.9 var(--f-d);margin:0}
 .login label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.login form .btn{background:var(--ink);color:var(--paper);min-height:48px}
 .mark{width:64px;height:64px;color:var(--ink)}
 .err{color:var(--bad);min-height:1.4em;margin:0;font-weight:600}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--paper);padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left))}
@@ -91,7 +93,23 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
     <label>מייל<input id="em" type="email" name="username" autocomplete="username" required dir="ltr"></label>
     <label>סיסמה<input id="pw" type="password" name="password" autocomplete="current-password" required dir="ltr"></label>
     <button class="btn" type="submit">כניסה</button>
+    <button class="link" id="forgot" type="button" style="justify-self:start">שכחתי סיסמה</button>
     <p class="err" id="le" role="alert"></p>
+  </form>
+</div>
+
+<div id="setpw" class="login" hidden>
+  <form id="spf" autocomplete="on">
+    <svg class="mark"><use href="#mark"/></svg>
+    <h1>שולחן עגול</h1>
+    <p id="spTitle" style="margin:0;font-weight:600">ברוך הבא! בחר סיסמה</p>
+    <p class="mut" id="spWho" style="margin:0" dir="ltr"></p>
+    <input type="email" name="username" autocomplete="username" id="spEm" hidden>
+    <label>סיסמה חדשה<input id="sp1" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <label>שוב, לאימות<input id="sp2" type="password" autocomplete="new-password" required minlength="8" dir="ltr"></label>
+    <p class="mut" style="margin:0;font-size:13px">לפחות 8 תווים. מומלץ לשלב אותיות ומספרים.</p>
+    <button class="btn" type="submit">שמירה וכניסה</button>
+    <p class="err" id="spe" role="alert"></p>
   </form>
 </div>
 
@@ -110,6 +128,11 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 /* שולחן עגול – מסך הענן. כניסה עם משתמש Supabase; הנתונים מוגנים ב-RLS לפי הלקוח והתפקיד.
    המפתח כאן ציבורי בהגדרה (publishable). אין כאן סודות. */
 const CFG = {url: "https://unefhqaownkadwyvdgze.supabase.co", key: "sb_publishable_nrUL4INqR8GhgdQquSFVXw_wiAcM4wc"};
+/* הגעה מקישור במייל (הזמנה / שחזור סיסמה): קוראים את הסוג לפני ש-supabase-js מנקה את הכתובת */
+const AUTH_LINK = (() => {
+  const h = new URLSearchParams(location.hash.replace(/^#/, "")), q = new URLSearchParams(location.search);
+  return {type: h.get("type") || q.get("type") || "", error: h.get("error_code") || h.get("error") || q.get("error_code") || ""};
+})();
 const sb = supabase.createClient(CFG.url, CFG.key, {auth: {persistSession: true, autoRefreshToken: true}});
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -126,11 +149,55 @@ $("#lf").addEventListener("submit", async e => {
   $("#pw").value = ""; boot();
 });
 $("#out").onclick = async () => { await sb.auth.signOut(); STORE = null; PRODUCTS = null; showLogin(); };
-function showLogin() { $("#app").hidden = true; $("#login").hidden = false; }
+function showLogin() { $("#app").hidden = true; $("#setpw").hidden = true; $("#login").hidden = false; }
+
+/* שכחתי סיסמה: שולחים קישור למייל, והוא חוזר לכאן למסך "סיסמה חדשה" */
+$("#forgot").onclick = async () => {
+  const em = $("#em").value.trim(); $("#le").textContent = "";
+  if (!em) { $("#le").textContent = "כתוב את המייל למעלה, ולחץ שוב על \"שכחתי סיסמה\""; $("#em").focus(); return; }
+  const {error} = await sb.auth.resetPasswordForEmail(em, {redirectTo: location.origin + location.pathname});
+  $("#le").textContent = error ? "השליחה נכשלה: " + error.message + ". נסה שוב בעוד דקה." : "אם המייל רשום, נשלח אליו קישור לבחירת סיסמה חדשה. בדוק גם בדואר זבל.";
+};
+
+/* מסך בחירת סיסמה – למוזמן חדש ולשחזור */
+function showSetPassword(kind, email) {
+  $("#app").hidden = true; $("#login").hidden = true; $("#setpw").hidden = false;
+  $("#spTitle").textContent = kind === "recovery" ? "בחירת סיסמה חדשה" : "ברוך הבא! בחר סיסמה לכניסה הבאה";
+  $("#spWho").textContent = email || ""; $("#spEm").value = email || "";
+  $("#sp1").focus();
+}
+$("#spf").addEventListener("submit", async e => {
+  e.preventDefault(); $("#spe").textContent = "";
+  const p1 = $("#sp1").value, p2 = $("#sp2").value;
+  if (p1.length < 8) { $("#spe").textContent = "הסיסמה קצרה מדי – לפחות 8 תווים"; return; }
+  if (p1 !== p2) { $("#spe").textContent = "שתי הסיסמאות לא זהות. הקלד שוב."; return; }
+  const btn = e.submitter || $("#spf button"); btn.disabled = true;
+  const {error} = await sb.auth.updateUser({password: p1});
+  btn.disabled = false;
+  if (error) {
+    $("#spe").textContent = /different|same/i.test(error.message) ? "זו הסיסמה הקודמת – בחר סיסמה אחרת"
+      : /weak|short|least/i.test(error.message) ? "הסיסמה חלשה מדי – הוסף אותיות ומספרים"
+      : "השמירה נכשלה: " + error.message;
+    return;
+  }
+  $("#sp1").value = $("#sp2").value = "";
+  AUTH_LINK.type = ""; history.replaceState(null, "", location.pathname + "#home");
+  toast("הסיסמה נשמרה");
+  boot();
+});
 
 async function boot() {
+  if (AUTH_LINK.error) {
+    $("#le").textContent = /expired/i.test(AUTH_LINK.error) ? "הקישור מהמייל פג תוקף. בקש מהבעלים הזמנה חדשה, או לחץ \"שכחתי סיסמה\"." : "הקישור מהמייל לא תקין. בקש קישור חדש.";
+    AUTH_LINK.error = ""; history.replaceState(null, "", location.pathname);
+    return showLogin();
+  }
   const {data: {session}} = await sb.auth.getSession();
   if (!session) return showLogin();
+  if (AUTH_LINK.type === "invite" || AUTH_LINK.type === "recovery") return showSetPassword(AUTH_LINK.type, session.user.email);
+  if (/access_token|refresh_token|type=/.test(location.hash)) history.replaceState(null, "", location.pathname + "#home");
+  // הזמנה שנשלחה למשתמש קיים מתקבלת כשהוא נכנס (מודול הצוות). אם המודול לא מותקן – מתעלמים.
+  try { await sb.rpc("team_accept_invites"); } catch (_) {}
   const [{data: stores, error}, {data: mem}] = await Promise.all([
     sb.from("stores").select("id,name,tenant_id,last_seen,agent_version").order("name"),
     sb.from("memberships").select("role,tenant_id").eq("user_id", session.user.id)]);
@@ -267,7 +334,10 @@ function mods() {
     ${MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("")}</div>`;
 }
 
-sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") showLogin(); });
+sb.auth.onAuthStateChange((ev, session) => {
+  if (ev === "SIGNED_OUT") showLogin();
+  if (ev === "PASSWORD_RECOVERY") { AUTH_LINK.type = "recovery"; showSetPassword("recovery", session && session.user && session.user.email); }
+});
 boot();
 </script>
 <div id="toast" class="toast" role="status" hidden></div>
