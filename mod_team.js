@@ -389,6 +389,27 @@
     };
   }
 
+  /* קישור הצטרפות אישי – לשלוח לעובד בוואטסאפ (בלי מייל). חד-פעמי, 7 ימים. קישור חדש מבטל את הקודם. */
+  async function joinLinkSheet(e) {
+    let r;
+    try { r = await rpc("team_join_link", { p_employee: e.id }); } catch (err) { return fail(err); }
+    const url = `${location.origin}${location.pathname}#join:${r.token}`;
+    const text = `שלום ${r.name}, זה הקישור שלך להצטרפות למערכת של ${r.tenant}:\n${url}\n\nבפתיחה: מקלידים מספר טלפון ובוחרים סיסמה. אחר כך נכנסים עם הטלפון והסיסמה. הקישור בתוקף 7 ימים.`;
+    const d = String(r.phone || e.phone || "").replace(/\D/g, "");
+    const intl = /^0[5-9]\d{7,8}$/.test(d) ? "972" + d.slice(1) : /^972\d{8,9}$/.test(d) ? d : "";
+    const wa = `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
+    openSheet(`<h3>קישור הצטרפות – ${esc(r.name)}</h3>
+      <p class="mut">שלח לעובד. הקישור אישי, לשימוש פעם אחת, בתוקף 7 ימים. יצירת קישור חדש מבטלת את הקודם.</p>
+      <textarea id="tmJt" rows="6" readonly style="width:100%;font:inherit;font-size:15px;padding:10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card)">${esc(text)}</textarea>
+      <a class="btn amber mob-big" href="${esc(wa)}" target="_blank" rel="noopener" style="text-decoration:none;display:grid;place-items:center">שליחה בוואטסאפ${intl ? "" : " (בחירת איש קשר)"}</a>
+      <button class="btn mob-big" type="button" id="tmJc">העתקה</button>
+      <button class="btn mob-big" type="button" onclick="closeSheet()">סגירה</button>`);
+    $("#tmJc").onclick = async () => {
+      try { await navigator.clipboard.writeText(text); say("הועתק – אפשר להדביק בכל הודעה"); }
+      catch { const t = $("#tmJt"); t.focus(); t.select(); say("סמן והעתק ידנית"); }
+    };
+  }
+
   async function empCard(id) {
     const v = $("#v");
     if (!isMgr()) return alerts();
@@ -421,12 +442,14 @@
       </form>
       <div class="tm-actions">
         ${canEdit ? `<button class="btn amber" type="button" id="tmSave">שמירה</button>` : ""}
+        ${canEdit && !isDev && !e.user_id ? `<button class="btn" type="button" id="tmJoin">קישור הצטרפות (וואטסאפ)</button>` : ""}
         ${canEdit && !isDev && (e.shared_device || !e.user_id || own) ? `<button class="btn" type="button" id="tmPin">${e.has_pin ? "החלפת קוד" : "קביעת קוד"}</button>` : ""}
         ${canEdit ? `<label class="btn" style="cursor:pointer">תמונה<input type="file" accept="image/*" capture="user" id="tmPh" hidden></label>` : ""}
         ${canEdit && e.id !== ME.employee_id ? `<button class="btn ${e.active ? "danger" : ""}" type="button" id="tmAct">${e.active ? (isDev ? "ניתוק המכשיר" : "העובד עזב") : "החזרה לצוות"}</button>` : ""}
       </div>
       <p class="mut tm-note">${e.active ? "" : `לא פעיל מ־${when(e.left_at)}. ההיסטוריה נשמרת.`}</p>`;
     if (!canEdit) return;
+    if ($("#tmJoin")) $("#tmJoin").onclick = () => joinLinkSheet(e);
     const collect = () => {
       const f = $("#tmF");
       const rk = f.role_key ? f.role_key.value : e.role_key;
