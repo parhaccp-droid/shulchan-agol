@@ -5,7 +5,6 @@
 (function () {
   const FN = () => `${CFG.url}/functions/v1/friend`;
   const S = { enabled: null, thread: null, busy: false, ctl: null };
-
   const TOOL_HE = {
     get_sales_today: "בודק את המכירות", search_products: "מחפש מוצרים", get_product: "פותח כרטיס מוצר",
     get_store_status: "בודק את החנות והמכשירים", list_alerts: "קורא התראות", list_team: "בודק את הצוות",
@@ -63,10 +62,12 @@
         <input type="file" id="frFile" multiple hidden accept="image/*,video/*,application/pdf,.pdf,.csv,.txt,.xlsx,.xls,text/csv,text/plain">
         <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
+    screenOff(); screenOn();   // מסך חדש – מחברים מחדש את הגלילה לסוף ואת המקלדת
     $("#frNew").onclick = () => { S.thread = null; history.replaceState(null, "", "#friend"); drawThread(); };
     $("#frList").onclick = threads;
     const ta = $("#frText");
     ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; };
+    ta.onfocus = ta.onblur = () => { if (S.onVV) setTimeout(S.onVV, 60); };
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); $("#frForm").requestSubmit(); } };
     $("#frForm").onsubmit = (e) => { e.preventDefault(); send(ta.value); };
     S.att = []; drawAtt();
@@ -213,7 +214,7 @@
     const items = [...(msgs || []).filter((m) => m.text).map((m) => ({ at: m.created_at, html: bubble(m.role, m.text, m.created_at) })),
       ...(acts || []).map((a) => ({ at: a.created_at, html: actionCard(a) }))].sort((x, y) => new Date(x.at) - new Date(y.at));
     log.innerHTML = items.map((i) => i.html).join("") || `<div class="empty">השיחה ריקה</div>`;
-    wire(log); scrollDown();
+    wire(log); scrollDown(true);
   }
   function bubble(role, text, at, att) {
     const files = (att || []).length ? `<div class="fr-files">${att.map((a) => a.thumb
@@ -308,7 +309,60 @@
     requestAnimationFrame(empty);
     setTimeout(() => { empty(); if (wasFocused && !matchMedia("(pointer:coarse)").matches) ta.focus(); }, 80);
   }
-  const scrollDown = () => { const l = $("#frLog"); if (l) l.lastElementChild && l.lastElementChild.scrollIntoView({ block: "end", behavior: "smooth" }); };
+  /* גלילה לסוף השיחה. הגלילה היא של הדף כולו, ושורת הכתיבה נדבקת מעל הלשוניות – לכן גוללים לתחתית הדף
+     (שם השורה יושבת במקומה, מיד אחרי ההודעה האחרונה) ולא scrollIntoView של ההודעה, שמשאיר אותה מאחורי השורה.
+     "דבוק לסוף" (S.stick): כל עוד המשתמש בתחתית – כל גדילה (הזרמה, כרטיס, תמונה, מקלדת) מחזירה לסוף;
+     גלל למעלה לקרוא – לא מושכים אותו. */
+  const atEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
+  const toEnd = (smooth) => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  const scrollDown = (force) => { if (force) S.stick = true; if (S.stick) toEnd(false); };
+
+  /* מצב המסך בטלפון: המקלדת מקטינה את התוכן (interactive-widget=resizes-content) כדי שהשורה תעלה איתה,
+     וכשהמקלדת פתוחה – הלשוניות מוסתרות והשורה יורדת לתחתית. רק במסך החבר; ביציאה הכול חוזר. */
+  const VP = document.querySelector('meta[name="viewport"]');
+  const VP0 = VP ? VP.getAttribute("content") : "";
+  function screenOn() {
+    if (S.on) return; S.on = true; S.stick = true; S.vvMax = 0;
+    document.documentElement.classList.add("fr-on");
+    if (VP && !/interactive-widget/.test(VP0)) VP.setAttribute("content", VP0 + ", interactive-widget=resizes-content");
+    // תזוזה למעלה = המשתמש גולל לקרוא (אנחנו גוללים רק למטה). חוזר לתחתית = נדבק שוב.
+    // שינוי גובה המסך (מקלדת נסגרת) מזיז את הגלילה בעצמו – לא נחשב.
+    S.lastY = window.scrollY;
+    S.onScroll = () => {
+      const y = window.scrollY;
+      // תוכן שהתקצר (צירוף שנשלח, תיבה שהתכווצה) מקצץ את הגלילה למעלה – אבל משאיר אותנו בתחתית בדיוק
+      const atMax = y >= document.documentElement.scrollHeight - window.innerHeight - 1;
+      if (y < S.lastY - 1 && !atMax && Date.now() - (S.vvAt || 0) > 400) S.stick = false;
+      else if (y > S.lastY && atEnd()) S.stick = true;
+      S.lastY = y;
+    };
+    S.onVV = () => {
+      S.vvAt = Date.now();
+      const vv = window.visualViewport, h = vv ? vv.height : window.innerHeight;
+      if (h > S.vvMax) S.vvMax = h;
+      const kb = h < S.vvMax - 120 && document.activeElement && document.activeElement.id === "frText";
+      document.documentElement.classList.toggle("fr-kb", !!kb);
+      if (S.stick) requestAnimationFrame(() => toEnd(false));
+    };
+    S.onRot = () => { S.vvMax = 0; };
+    window.addEventListener("scroll", S.onScroll, { passive: true });
+    (window.visualViewport || window).addEventListener("resize", S.onVV);
+    window.addEventListener("orientationchange", S.onRot);
+    // לפני שמושכים לסוף – בודקים קודם אם המשתמש גלל למעלה (אירוע ה-scroll עוד לא הגיע באותה מסגרת)
+    S.ro = new ResizeObserver(() => { S.onScroll(); if (S.stick) { toEnd(false); S.lastY = window.scrollY; } });
+    const fr = document.querySelector("#v .fr"); if (fr) S.ro.observe(fr);
+    S.onVV();
+  }
+  function screenOff() {
+    if (!S.on) return; S.on = false;
+    document.documentElement.classList.remove("fr-on", "fr-kb");
+    if (VP) VP.setAttribute("content", VP0);
+    window.removeEventListener("scroll", S.onScroll);
+    (window.visualViewport || window).removeEventListener("resize", S.onVV);
+    window.removeEventListener("orientationchange", S.onRot);
+    if (S.ro) S.ro.disconnect();
+  }
+  window.addEventListener("hashchange", () => { if ((location.hash.slice(1).split(":")[0] || "home") !== "friend") screenOff(); });
 
   async function threads() {
     const { data } = await sb.from("friend_threads").select("id,title,updated_at").eq("archived", false).order("updated_at", { ascending: false }).limit(40);
@@ -333,7 +387,7 @@
     log.insertAdjacentHTML("beforeend", bubble("user", text, new Date().toISOString(), att));
     log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"><span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span></div><div class="fr-tool mut"></div></div>`);
     let cur = log.lastElementChild, buf = "";
-    scrollDown();
+    scrollDown(true);
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
     try {
       const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text,
