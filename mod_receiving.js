@@ -413,13 +413,16 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     $("#fgo3").onclick = () => {
       if (!F.pages.length && !confirm("בלי צילום של התעודה? הטופס יישלח בלי מסמכים.")) return;
       if (F.pages.some(p => p.media !== "application/pdf" && !p.path)) return toast("מחכים שהדפים יעלו…");
-      // הקריאה רצה ברקע בזמן שהעובד ממשיך
-      F.parse = F.pages.length ? sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, images: F.pages.slice(0, 5).map(p => ({data: p.data, media_type: p.media}))}})
-        .then(async ({data, error}) => {
-          if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);
-          return data;
-        }).catch(() => null) : Promise.resolve(null);
-      flowCartons(box);
+      // 0121: הפענוח רץ בשרת ברקע (משימה). העובד ממשיך מיד לשאלות; הקבלה נקלטת לבד גם אם הטלפון נסגר
+      const paths = F.pages.filter(p => p.path).map(p => p.path);
+      if (paths.length && !F.job && !F.jobP) {
+        F.jobP = sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, mode: "job", paths, supplier_id: F.sup.id}})
+          .then(async ({data, error}) => {
+            if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);
+            if (data && data.ok && data.job_id) F && (F.job = data.job_id); else toast((data && data.message) || "קריאת התעודה לא התחילה – הטופס יישלח בלי שורות");
+          }).catch(() => toast("קריאת התעודה לא התחילה – הטופס יישלח בלי שורות"));
+      }
+      flowQuestions(box);
     };
     draw();
   }
@@ -431,21 +434,24 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const items = supItems(), code = String(l.code || "").trim(), bc = String(l.barcode || "").replace(/\D/g, "");
     return items.find(i => code && i.code === code) || items.find(i => bc && i.barcode === bc) || items.find(i => l.name && i.doc_name === l.name) || null;
   }
-  async function flowCartons(box) {
-    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(4, "מה הגיע – קרטונים")}<div id="fc"><div class="empty">קורא את התעודה…</div></div>`;
-    box.prepend(rfBack("מסמכים", () => flowDocs(box)));
-    if (!F.doc) {
-      const res = await F.parse;
-      if (res && res.ok) {
-        F.doc = RCV.normalizeParsed(res.doc); F.docRaw = res.doc;
-        F.lines = F.doc.lines.map(l => Object.assign({}, l, {cartons: []}));
-        F.lines.forEach(l => { const it = lineItem(l); l.supplier_item_id = it ? it.id : null; });
-        await cropRegions(res.doc.documents || []);
-      } else {
-        F.doc = {doc_type: "delivery", doc_no: "", lines: []};
-        if (F.pages.length) toast((res && res.message) || "התעודה לא נקראה – מוסיפים שורות ידנית");
-      }
+  /* מצב משימת הפענוח (0121). כשהסתיימה – השורות והמסמכים שזוהו נכנסים למצב, והקטעים נחתכים מהצילומים שבטלפון */
+  async function pollJob() {
+    if (!F || !F.job || F.jobDone) return F && F.jobDone;
+    const {data: j} = await sb.from("receipt_parse_jobs").select("status,result,error,created_at,done_at").eq("id", F.job).maybeSingle();
+    if (!j || j.status === "running") return false;
+    F.jobDone = j.status;
+    if (j.status === "done" && j.result) {
+      F.doc = RCV.normalizeParsed(j.result);
+      F.lines = F.doc.lines.map(l => Object.assign({}, l, {cartons: []}));
+      F.lines.forEach(l => { const it = lineItem(l); l.supplier_item_id = it ? it.id : null; });
+      await cropRegions(j.result.documents || []);
     }
+    F.jobSecs = j.done_at ? Math.round((new Date(j.done_at) - new Date(j.created_at)) / 1000) : null;
+    return F.jobDone;
+  }
+  /* קרטונים – אחרי השליחה, כשהקבלה כבר נקלטה מהתעודה (לא חובה: "סיום" בלי סריקה) */
+  function flowCartons(box) {
+    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "קרטונים (לא חובה)")}<div id="fc"></div>`;
     drawCartons(box);
   }
   function drawCartons(box) {
@@ -459,16 +465,30 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           <div class="rf-lb">${ok ? `<button class="btn" type="button" data-scan="${i}">סריקה</button>` : `<button class="btn amber" type="button" data-photo="${i}">צלם מדבקה</button>`}
             <button class="btn ghost" type="button" data-nolabel="${i}">בלי מדבקה</button></div></div>`; }).join("")
         || `<p class="mut">לא נקראו שורות מהתעודה. מוסיפים את מה שהגיע:</p>`}</div>
-      <button class="btn ghost" type="button" id="faddl">+ מוצר</button>
       ${any ? `<button class="btn mob-big" type="button" id="fscan">סריקת קרטונים</button>` : ""}
       <div id="fcam"></div>
-      <button class="btn amber mob-big" type="button" id="fgo4">המשך לשאלות</button>`;
+      <button class="btn amber mob-big" type="button" id="fgo4">סיום</button>`;
     $$("#fc [data-scan]").forEach(b => b.onclick = () => scanCartons(+b.dataset.scan));
     $("#fc #fscan") && ($("#fscan").onclick = () => scanCartons(null));
     $$("#fc [data-photo]").forEach(b => b.onclick = () => photoLabel(+b.dataset.photo));
     $$("#fc [data-nolabel]").forEach(b => b.onclick = () => noLabelCarton(+b.dataset.nolabel));
-    $("#faddl").onclick = () => addLine(box);
-    $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); flowQuestions(box); };
+    $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); saveCartons(box); };
+  }
+  /* שמירת הקרטונים לשורות הקבלה שנקלטה (השורה ה-i בתעודה = line_no i+1) */
+  async function saveCartons(box) {
+    const btn = $("#fgo4"); if (btn) { btn.disabled = true; btn.textContent = "שומר…"; }
+    try {
+      const {data: rows} = await sb.from("receipt_lines").select("id,line_no").eq("receipt_id", F.rid).order("line_no");
+      let n = 0, pend = 0;
+      for (const [i, l] of F.lines.entries()) {
+        if (!l.cartons.length || !rows[i] || l.cartonsSaved) continue;
+        await rpc("receiving_add_cartons", {p_line: rows[i].id, p_cartons: l.cartons});
+        l.cartonsSaved = true; n += l.cartons.length; pend += l.cartons.filter(c => c.label_pending).length;
+      }
+      const rid = F.rid; F = null; await load(true);
+      box.innerHTML = `<h2>נשמר</h2><div class="mob-note"><b>הקבלה נקלטה.</b>${n ? `<p><span class="num">${n}</span> קרטונים${pend ? ` · <span class="num">${pend}</span> מדבקות חדשות לאישור מנהל` : ""}</p>` : ""}</div>
+        <a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a><a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
+    } catch (e) { if (btn) { btn.disabled = false; btn.textContent = "סיום"; } fail(e); }
   }
   function addLine(box) {
     const el = $("#fcam");
@@ -585,14 +605,10 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     }
   }
 
-  /* ---------- 5. שאלות הטופס + שליחה ---------- */
+  /* ---------- 4. שאלות הטופס + שליחה (הפענוח ממשיך ברקע) ---------- */
   const REGION_HE = {vet: "תעודה וטרינרית", moh: "אישור משרד הבריאות", kosher: "כשרות"};
-  function flowQuestions(box) {
-    const def = (F.form.definition || {}).fields || [], A = F.answers;
-    A.supplier = F.sup.name;
-    const docField = def.find(f => f.type === "photos" && /invoice|doc$/.test(f.id) && f.required) || def.find(f => f.type === "photos");
-    if (docField) A[docField.id] = F.pages.filter(p => p.path).map(p => p.path);
-    // מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet)
+  /* מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet). רק לשאלות שעוד לא נענו */
+  function applyRegions(def, A) {
     const regionsFor = id => F.regions.filter(r => (id === "kosher" && r.kind === "kosher") || (id === "vet" && (r.kind === "vet" || r.kind === "moh")));
     def.filter(f => f.type === "yesno").forEach(f => {
       const rs = regionsFor(f.id); if (!rs.length || A[f.id] != null) return;
@@ -600,43 +616,68 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       A[f.id + "_note"] = "זוהה: " + rs.map(r => REGION_HE[r.kind] + (r.value ? " " + r.value : "") + (r.issuer ? " (" + r.issuer + ")" : "")).join(" · ");
       A[f.id + "_photos"] = rs.filter(r => r.crop).map(r => r.crop);
     });
-    def.filter(f => f.type === "photos" && f !== docField).forEach(f => {
+    // שדות "צילום תעודה וטרינרית / כשרות" – מתמלאים מהקטעים שנחתכו (העובד לא מצלם שוב)
+    def.filter(f => f.type === "photos").forEach(f => {
       const kind = /kosher/.test(f.id) ? "kosher" : /vet/.test(f.id) ? "vet" : null;
       const crops = F.regions.filter(r => r.crop && (r.kind === kind || (kind === "vet" && r.kind === "moh"))).map(r => r.crop);
       if (crops.length && !(A[f.id] || []).length) A[f.id] = crops;
     });
-    const qs = def.filter(f => !["supplier"].includes(f.type) && f !== docField);
-    box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(5, "שאלות ושליחה")}
-      ${F.regions.length ? `<div class="mob-list">${F.regions.map(r => `<div class="rf-reg">${r.cropUrl ? `<img src="${r.cropUrl}" alt="">` : ""}<span><b>${REGION_HE[r.kind]}</b> <span class="ok-msg">זוהתה</span>
-        <span class="mut num">${esc([r.value, r.issuer, r.valid_until && "בתוקף עד " + r.valid_until].filter(Boolean).join(" · "))}</span></span></div>`).join("")}</div>` : ""}
-      <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
-        <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
-        <p id="fqe" class="tag-err" role="alert"></p>
-        <button class="btn amber mob-big" type="submit" id="fqs">שליחה</button></form>`;
-    box.prepend(rfBack("קרטונים", () => { box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(4, "מה הגיע – קרטונים")}<div id="fc"></div>`; box.prepend(rfBack("מסמכים", () => flowDocs(box))); drawCartons(box); }));
-    $("#fqf").addEventListener("click", e => { const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
-      $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
-    $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value; if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; });
-    $("#fqf").addEventListener("change", async e => {
-      const t = e.target; if (t.type !== "file" || !t.files.length) return;
-      const key = t.dataset.ph; t.disabled = true;
-      for (const f of t.files) { try { const path = photoPath(); const {error} = await sb.storage.from("safety").upload(path, await (await fetch(await shrink(f))).blob(), {contentType: "image/jpeg"});
-        if (error) throw error; (A[key] = A[key] || []).push(path); } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
-      t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`;
-    });
-    $("#fqf").onsubmit = e => { e.preventDefault(); flowSubmit(box, qs); };
+  }
+  const jobLine = () => !F.job ? (F.pages.length ? "מתחיל לקרוא את התעודה…" : "")
+    : F.jobDone === "done" ? `התעודה נקראה ✓ ${F.lines.length ? `(<span class="num">${F.lines.length}</span> שורות)` : "– לא נמצאו שורות"}${F.jobSecs != null ? ` · <span class="num">${F.jobSecs}</span> שנ'` : ""}`
+    : F.jobDone === "failed" ? "התעודה לא נקראה – הטופס יישלח עם הצילומים"
+    : "קורא את התעודה ברקע… אפשר להמשיך לענות";
+  function flowQuestions(box) {
+    const def = (F.form.definition || {}).fields || [], A = F.answers;
+    A.supplier = F.sup.name;
+    const docField = def.find(f => f.type === "photos" && /invoice|doc$/.test(f.id) && f.required) || def.find(f => f.type === "photos");
+    if (docField) A[docField.id] = F.pages.filter(p => p.path).map(p => p.path);
+    applyRegions(def, A);
+    // אין צילום נוסף בשלב הזה: מסמכים (וטרינרית, משרד הבריאות, כשרות) נלקחים מהצילומים שכבר צולמו. צילום ליקוי – בתוך שאלת כן/לא
+    const qs = def.filter(f => f.type !== "supplier" && f.type !== "photos");
+    const regsHtml = () => F.regions.length ? F.regions.map(r => `<div class="rf-reg">${r.cropUrl ? `<img src="${r.cropUrl}" alt="">` : ""}<span><b>${REGION_HE[r.kind]}</b> <span class="ok-msg">זוהתה</span>
+        <span class="mut num">${esc([r.value, r.issuer, r.valid_until && "בתוקף עד " + r.valid_until].filter(Boolean).join(" · "))}</span></span></div>`).join("") : "";
+    const render = () => {
+      box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(4, "שאלות ושליחה")}
+        <p class="rf-job mut rf-sm" id="fjs">${jobLine()}</p>
+        <div class="mob-list" id="freg">${regsHtml()}</div>
+        <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
+          <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(A._notes != null ? A._notes : F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
+          <p id="fqe" class="tag-err" role="alert"></p>
+          <button class="btn amber mob-big" type="submit" id="fqs">שליחה</button></form>`;
+      box.prepend(rfBack("מסמכים", () => { clearInterval(F.poll); flowDocs(box); }));
+      $("#fqf").addEventListener("click", e => { const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
+        $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
+      $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value; if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; if (t.id === "fqn") A._notes = t.value; });
+      $("#fqf").addEventListener("change", async e => {
+        const t = e.target; if (t.type !== "file" || !t.files.length) return;
+        const key = t.dataset.ph; t.disabled = true;
+        for (const f of t.files) { try { const path = photoPath(); const {error} = await sb.storage.from("safety").upload(path, await (await fetch(await shrink(f))).blob(), {contentType: "image/jpeg"});
+          if (error) throw error; (A[key] = A[key] || []).push(path); } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
+        t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`;
+      });
+      $("#fqf").onsubmit = e => { e.preventDefault(); clearInterval(F.poll); flowSubmit(box, qs); };
+    };
+    render();
+    // כל 3 שניות: האם הפענוח הסתיים? אם כן – מה שזוהה נכנס לטופס (בלי לאבד מה שכבר נענה)
+    clearInterval(F.poll);
+    const cur = F;
+    F.poll = setInterval(async () => {
+      if (F !== cur || !document.body.contains($("#fqf"))) return clearInterval(cur.poll);
+      const was = F.jobDone, st = await pollJob().catch(() => false);
+      if (st && !was) { applyRegions(def, A); render(); } else { const el = $("#fjs"); if (el) el.innerHTML = jobLine(); }
+      if (st) clearInterval(cur.poll);
+    }, 3000);
   }
   function fieldHtml(f, A) {
     const hint = f.hint ? `<span class="mut rf-sm">${esc(f.hint)}</span>` : "";
     if (f.type === "section") return `<h3>${esc(f.label)}</h3>`;
     if (f.type === "yesno") return `<div class="rf-yn"><b>${esc(f.label)}</b>${hint}<div class="rcv-row2">
         <button type="button" class="btn ${A[f.id] === "yes" ? "on" : ""}" data-yn="${f.id}:yes">כן</button><button type="button" class="btn ${A[f.id] === "no" ? "on" : ""}" data-yn="${f.id}:no">לא</button></div>
-        ${A[f.id + "_note"] ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}
+        ${A[f.id + "_note"] && A[f.id] !== "no" ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}
         <label data-no="${f.id}" ${A[f.id] === "no" ? "" : "hidden"}>מה הבעיה?<input data-note="${f.id}" value="${esc(A[f.id + "_note"] && A[f.id] === "no" ? A[f.id + "_note"] : "")}">
           ${f.photo_on_no ? `<span class="btn ghost">צילום הליקוי<input type="file" accept="image/*" capture="environment" data-ph="${f.id}_photos" hidden></span><span class="rf-phn mut"></span>` : ""}</label></div>`;
     if (f.type === "number") return `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ""}${hint}<input data-f="${f.id}" inputmode="decimal" class="num" value="${esc(A[f.id] || "")}"></label>`;
-    if (f.type === "photos") return `<label class="rf-phl">${esc(f.label)}${hint}<span class="btn ghost">צילום<input type="file" accept="image/*" capture="environment" multiple data-ph="${f.id}" hidden></span>
-        <span class="rf-phn mut">${(A[f.id] || []).length ? `${A[f.id].length} תמונות${F.regions.some(r => (A[f.id] || []).includes(r.crop)) ? " (נחתך מהמסמך)" : ""}` : ""}</span></label>`;
     if (f.type === "choice") return `<label>${esc(f.label)}${hint}<select data-f="${f.id}"><option value=""></option>${(f.options || []).map(o => `<option ${A[f.id] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
     return `<label>${esc(f.label)}${hint}<input data-f="${f.id}" value="${esc(A[f.id] || "")}"></label>`;
   }
@@ -647,52 +688,38 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (missing.length) return err("חסר למלא: " + missing.join(", "));
     const btn = $("#fqs"); btn.disabled = true; btn.textContent = "שולח…";
     try {
+      if (F.jobP) await F.jobP;                  // פתיחת המשימה מחזירה מיד (202); מחכים רק לה, לא לפענוח
+      await pollJob().catch(() => false);
+      const answers = Object.assign({}, A); delete answers._notes;
+      if (A._notes || (F.doc && F.doc.handwritten)) answers.notes = A._notes != null ? A._notes : "בכתב יד: " + F.doc.handwritten;
       // 1. הטופס (רשומת הבטיחות). בשליחה חוזרת אחרי תקלה – לא שולחים שוב מה שכבר נשמר
       if (!F.fe) {
         const {data: fe0, error: fe1} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: F.form.id,
-          for_date: isoToday(), answers: A, client_id: F.client_id}).select("id,no,has_deviation,status").single();
+          for_date: isoToday(), answers, client_id: F.client_id}).select("id,no,has_deviation,status").single();
         if (fe1 && !/duplicate|unique/i.test(fe1.message || "")) throw fe1;
         F.fe = fe0 || {id: null};
       }
       const fe = F.fe.id ? F.fe : null;
-      // 2. הקבלה (שורות → מלאי), אם יש שורות
-      let rid = F.rid || null;
-      const lines = F.lines.filter(l => l.name || l.code);
-      if (lines.length && !rid) {
-        const d = F.doc || {};
-        const r = await rpc("receiving_save_receipt", {p_store_id: STORE.id, p_doc: {supplier_id: F.sup.id, doc_type: d.doc_type || "delivery",
-          doc_no: d.doc_no || null, doc_date: d.doc_date || null, ref_doc_nos: d.ref_doc_nos || [], source: F.pages.length ? "photo" : "manual",
-          status: "received", notes: $("#fqn").value, total: d.total, lines: lines.map(l => ({supplier_item_id: l.supplier_item_id || null, code: l.code,
-            barcode: l.barcode, name: l.name, qty_kg: l.qty_kg, units: l.units, price_per_kg: l.price_per_kg, unit_price: l.unit_price,
-            line_total: l.line_total, lot: l.lot, expires_on: l.expires_on, produced_on: l.produced_on, notes: l.notes}))}});
-        rid = F.rid = r.id;
+      // 2. הקבלה: מהמשימה – עכשיו (אם הפענוח הסתיים) או לבד בשרת כשהוא יסתיים
+      let att = null;
+      if (F.job && fe) att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id,
+        p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null});
+      if (att && att.receipt_id) F.rid = att.receipt_id;
+      const head = `<h2>נשלח</h2><div class="mob-note"><b>הטופס נשמר${fe ? ` · מספר <span class="num">${fe.no}</span>` : ""}.</b>
+        ${fe && fe.has_deviation ? "<p><b>נרשמה חריגה ונשלחה התראה למנהל</b></p>" : ""}${fe && fe.status === "submitted" ? "<p>ממתין לחתימת מנהל.</p>" : ""}`;
+      if (F.rid && F.lines.length) {             // הקבלה כבר נקלטה → אפשר לסרוק קרטונים (לא חובה)
+        toast(`הקבלה נקלטה · ${F.lines.length} שורות`);
+        return flowCartons(box);
       }
-      if (rid) {
-        if (!F.attached) {
-          await rpc("receiving_attach", {p_receipt: rid, p_form_entry: fe ? fe.id : null, p_photos: F.pages.filter(p => p.path).map(p => p.path),
-            p_regions: F.regions.map(({cropUrl, ...x}) => x)});
-          F.attached = true;
-        }
-        // 3. הקרטונים לשורות (השורה ה-i שנשלחה = line_no i+1)
-        const {data: rows} = await sb.from("receipt_lines").select("id,line_no").eq("receipt_id", rid).order("line_no");
-        for (const [i, l] of lines.entries()) {
-          if (!l.cartons.length || !rows[i] || l.cartonsSaved) continue;
-          await rpc("receiving_add_cartons", {p_line: rows[i].id, p_cartons: l.cartons});
-          l.cartonsSaved = true;
-        }
-      }
-      const pend = lines.reduce((a, l) => a + l.cartons.filter(c => c.label_pending).length, 0);
+      const msg = !F.job ? (F.pages.length ? "<p>התעודה לא נקראה – נשמרו הצילומים בטופס.</p>" : "")
+        : att && att.status === "running" ? "<p>התעודה נקראת ברקע ותיקלט לבד (שורות ומלאי). אפשר לסגור.</p>"
+        : att && att.error ? `<p>הקבלה לא נקלטה: ${esc(att.error)}</p>` : "";
       F = null; await load(true);
-      box.innerHTML = `<h2>נשלח</h2><div class="mob-note"><b>הקבלה נקלטה.</b>
-        ${fe ? `<p>הטופס נשמר · מספר <span class="num">${fe.no}</span>${fe.has_deviation ? " · <b>נרשמה חריגה ונשלחה התראה למנהל</b>" : ""}${fe.status === "submitted" ? " · ממתין לחתימת מנהל" : ""}</p>` : ""}
-        ${rid ? `<p><span class="num">${lines.length}</span> שורות, <span class="num">${lines.reduce((a, l) => a + l.cartons.length, 0)}</span> קרטונים${pend ? ` · <span class="num">${pend}</span> מדבקות חדשות לאישור מנהל` : ""}</p>` : ""}</div>
-        ${rid ? `<a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a>` : ""}
-        <a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
+      box.innerHTML = `${head}${msg}</div><a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
     } catch (e) {
       btn.disabled = false; btn.textContent = "שליחה"; err((e && e.message) || "השליחה נכשלה – לנסות שוב");
     }
   }
-
   /* ---------- בית ---------- */
   async function home(box) {
     box = box || $(".rcv");
