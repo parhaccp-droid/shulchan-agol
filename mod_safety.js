@@ -531,6 +531,9 @@ async function setup() {
   const asgOf = c => (asg.data || []).filter(a => a.template_code === c);
   v.innerHTML = `${navHtml("setup")}<h2>טפסים ותזמון</h2>
     <p class="mut">הטפסים נגזרים מתוכנית בטיחות המזון (HACCP) של העסק. טופס חדש מהתוכנית מגיע כטיוטה ומחכה לאישור כאן.</p>
+    <div class="pcard"><div class="pc-h"><b>שליחה במייל</b><span id="sf-mst">…</span></div>
+      <span class="pc-s">כל טופס חתום נשלח במייל. בטופס קבלה – גם הקטעים מהתעודה (וטרינרית, משרד הבריאות, כשרות).</span>
+      <div class="pc-b"><button class="btn" type="button" id="sf-mail">למי נשלח</button></div></div>
     ${drafts.length ? `<h3>טיוטות לאישור</h3><div class="mob-list">${drafts.map(t => `<div class="pcard"><div class="pc-h"><b>${h(t.short)}</b><span>גרסה <span class="num">${t.version}</span>${t.haccp_ref ? " · " + h(t.haccp_ref) : ""}</span></div>
       <span class="pc-s">${h(t.group_title)} · ${(t.definition.fields || []).filter(f => f.type !== "section").length} שאלות · ${h(L.FREQ[t.frequency])}</span>
       <div class="pc-b"><button class="btn" type="button" data-pv="${t.id}">תצוגה</button><button class="btn amber" type="button" data-ap="${t.id}">אישור והפעלה</button></div></div>`).join("")}</div>` : ""}
@@ -545,6 +548,71 @@ async function setup() {
     if (error) return say(errText(error)); say("הטופס הופעל"); setup();
   });
   v.querySelectorAll("[data-sc]").forEach(b => b.onclick = () => schedule(tpl.find(t => t.code === b.dataset.sc && t.status === "active"), asgOf(b.dataset.sc)));
+  $("#sf-mail").onclick = () => mailSheet(tpl.filter(t => t.status === "active"));
+  sb.from("form_mail_queue").select("status").eq("store_id", STORE.id).gte("created_at", addDays(todayISO(), -7)).then(({data}) => {
+    const el = $("#sf-mst"); if (!el) return;
+    const c = s => (data || []).filter(x => x.status === s).length;
+    el.innerHTML = !data ? "" : `שבוע: <span class="num">${c("sent")}</span> נשלחו${c("pending") + c("sending") ? ` · <span class="num">${c("pending") + c("sending")}</span> ממתינים` : ""}${c("failed") ? ` · <b class="bad-t">${c("failed")} נכשלו</b>` : ""}`;
+  });
+}
+
+/* ---------- למי נשלחים הטפסים במייל (0130) ---------- */
+async function mailSheet(tpl) {
+  const [{data: st, error}, {data: q}] = await Promise.all([sb.rpc("form_mail_settings", {p_tenant: STORE.tenant_id}),
+    sb.from("form_mail_queue").select("id,entry_id,kind,status,sent_to,last_error,attempts,created_at,sent_at").eq("store_id", STORE.id).order("id", {ascending: false}).limit(12)]);
+  if (error) return say(errText(error));
+  const M = st.mail || {}, D = M.default || {roles: ["owner"], emails: []}, T = M.templates || {};
+  const owner = ROLE === "owner", dis = owner ? "" : "disabled";
+  const ruleHtml = (key, r, isDef) => {
+    const mode = isDef ? "set" : !r ? "def" : r.off ? "off" : "set";
+    return `<div class="sf-mr" data-key="${h(key)}">
+      ${isDef ? "" : `<select data-k="mode" ${dis} aria-label="נמענים"><option value="def" ${mode === "def" ? "selected" : ""}>כמו ברירת המחדל</option>
+        <option value="set" ${mode === "set" ? "selected" : ""}>נמענים אחרים</option><option value="off" ${mode === "off" ? "selected" : ""}>לא לשלוח</option></select>`}
+      <div data-k="set" ${mode === "set" ? "" : "hidden"}>
+        <label class="sf-on"><input type="checkbox" data-r="owner" ${dis} ${((r || {}).roles || []).includes("owner") ? "checked" : ""}> הבעלים</label>
+        <label class="sf-on"><input type="checkbox" data-r="manager" ${dis} ${((r || {}).roles || []).includes("manager") ? "checked" : ""}> המנהלים</label>
+        <input data-k="emails" ${dis} dir="ltr" inputmode="email" placeholder="כתובות נוספות, מופרדות בפסיק" value="${h(((r || {}).emails || []).join(", "))}"></div></div>`;
+  };
+  const ST = {sent: ["ok", "נשלח"], pending: ["wait", "ממתין"], sending: ["wait", "נשלח עכשיו"], failed: ["bad", "נכשל"], skipped: ["", "לא נשלח"]};
+  openSheet(`<h2>שליחה במייל</h2>
+    <p class="mut">כל טופס נשלח אחרי החתימה. הבעלים: <span dir="ltr">${h((st.owners || []).join(", ") || "—")}</span>${(st.managers || []).length ? ` · מנהלים: <span dir="ltr">${h(st.managers.join(", "))}</span>` : ""}</p>
+    <label class="sf-on"><input type="checkbox" id="sf-men" ${dis} ${M.enabled !== false ? "checked" : ""}> לשלוח טפסים חתומים במייל</label>
+    <h3>ברירת מחדל</h3>${ruleHtml("default", D, true)}
+    <h3>לפי טופס</h3>${tpl.map(t => `<div class="sf-mt"><b>${h(t.short)}</b>${ruleHtml(t.code, T[t.code], false)}</div>`).join("")}
+    ${owner ? `<button class="btn amber mob-big" type="button" id="sf-msave">שמירה</button>` : `<p class="mut">רק הבעלים משנה למי נשלח.</p>`}
+    <p class="tag-err" id="sf-mse" role="alert"></p>
+    ${owner ? `<button class="btn" type="button" id="sf-mtest">מייל ניסיון אליי</button>` : ""}
+    <h3>נשלחו לאחרונה</h3><div class="mob-list">${(q || []).map(x => `<div class="pcard"><div class="pc-h"><b class="${(ST[x.status] || [""])[0]}-t">${(ST[x.status] || ["", x.status])[1]}${x.kind === "test" ? " · ניסיון" : x.kind === "resend" ? " · שוב" : ""}</b>
+      <span class="num">${h(L.dmy(String(x.created_at).slice(0, 10)))} ${h(new Date(x.created_at).toTimeString().slice(0, 5))}</span></div>
+      <span class="pc-s"><a href="#safety:entry.${h(x.entry_id)}" onclick="closeSheet()">הטופס</a>${x.sent_to ? ` · <span dir="ltr">${h(x.sent_to.join(", "))}</span>` : ""}${x.last_error && x.status !== "sent" ? ` · ${h(x.last_error)}` : ""}</span>
+      ${x.status === "failed" || x.status === "skipped" ? `<div class="pc-b"><button class="btn" type="button" data-rs="${h(x.entry_id)}">לשלוח שוב</button></div>` : ""}</div>`).join("") || `<div class="empty">עוד לא נשלח כלום.</div>`}</div>
+    <button class="btn ghost" type="button" onclick="closeSheet()">סגירה</button>`);
+  document.querySelectorAll(".sf-mr select[data-k=mode]").forEach(s => s.onchange = () => { s.parentElement.querySelector("[data-k=set]").hidden = s.value !== "set"; });
+  const call = async (body, okMsg) => {
+    const {data, error: e} = await sb.functions.invoke("form-mail", {body});
+    let msg = e ? errText(e) : null;
+    if (e && e.context && typeof e.context.json === "function") { try { msg = (await e.context.json()).error || msg; } catch (x) { /* */ } }
+    if (msg || !data || !data.ok) return say(msg || (data && (data.error || "השליחה נכשלה")) || "השליחה נכשלה");
+    say(okMsg + (data.to ? " – " + data.to.join(", ") : ""));
+  };
+  document.querySelectorAll("[data-rs]").forEach(b => b.onclick = async () => { b.disabled = true; await call({action: "resend", entry_id: b.dataset.rs}, "נשלח שוב"); mailSheet(tpl); });
+  const tb = $("#sf-mtest"); if (tb) tb.onclick = async () => { tb.disabled = true; tb.textContent = "שולח…"; await call({action: "test", tenant_id: STORE.tenant_id}, "מייל הניסיון נשלח"); tb.disabled = false; tb.textContent = "מייל ניסיון אליי"; };
+  const sv = $("#sf-msave"); if (!sv) return;
+  sv.onclick = async () => {
+    const read = el => ({roles: [...el.querySelectorAll("[data-r]:checked")].map(x => x.dataset.r),
+      emails: el.querySelector("[data-k=emails]").value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean)});
+    const out = {enabled: $("#sf-men").checked, templates: {}};
+    for (const el of document.querySelectorAll(".sf-mr")) {
+      const mode = el.querySelector("select[data-k=mode]");
+      if (el.dataset.key === "default") out.default = read(el);
+      else if (mode.value === "off") out.templates[el.dataset.key] = {off: true};
+      else if (mode.value === "set") out.templates[el.dataset.key] = read(el);
+    }
+    if (!out.default.roles.length && !out.default.emails.length) { $("#sf-mse").textContent = "בברירת המחדל צריך לפחות נמען אחד"; return; }
+    const {error: e} = await sb.rpc("form_mail_settings_set", {p_tenant: STORE.tenant_id, p_mail: out});
+    if (e) { $("#sf-mse").textContent = errText(e); return; }
+    closeSheet(); say("נשמר");
+  };
 }
 function preview(t) {
   const fs = (t.definition && t.definition.fields) || [];
