@@ -30,6 +30,14 @@ const RCV = (function () {
     const dt = new Date(Date.UTC(y, 0, +doy));
     return +doy >= 1 && +doy <= 366 ? dt.toISOString().slice(0, 10) : null;
   }
+  /* יום בשנה (3 ספרות) בלי ספרת שנה → השנה הנוכחית, ואם יוצא בעתיד – השנה שעברה */
+  function dayOfYear(doy, today) {
+    const now = today || new Date(); if (!/^\d{3}$/.test(String(doy)) || +doy < 1 || +doy > 366) return null;
+    let y = now.getFullYear(), dt = new Date(Date.UTC(y, 0, +doy));
+    if (dt.getTime() > Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) + 2 * 864e5) dt = new Date(Date.UTC(y - 1, 0, +doy));
+    return dt.toISOString().slice(0, 10);
+  }
+  const addDays = (isoD, n) => { const t = new Date(isoD + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + +n); return t.toISOString().slice(0, 10); };
   /* "30/11/26", "30.11.2026", "2026-11-30" → 2026-11-30 */
   function dateISO(s) {
     s = String(s == null ? "" : s).trim();
@@ -109,11 +117,13 @@ const RCV = (function () {
     if (rule.prodPos != null) out.produced = byFmt(cut(rule.prodPos, fmtLen(rule.prodFmt, rule.prodLen)), rule.prodFmt);
     if (rule.lotPos != null) out.lot = cut(rule.lotPos, rule.lotLen);
     if (rule.dayPos != null && rule.yearPos != null) out.produced = out.produced || julian(d[rule.yearPos], cut(rule.dayPos, 3), today);
+    if (rule.dayPos != null && rule.yearPos == null) out.produced = out.produced || dayOfYear(cut(rule.dayPos, 3), today);   // יום בשנה בלי שנה (עוף עוז)
+    if (rule.expDays && out.produced && !out.expires) out.expires = addDays(out.produced, rule.expDays);                  // "ימי תוקף משחיטה"
     return out.item ? out : null;
   }
 
   /* לומד מבנה מברקוד + מה שהמנהל אישר (קוד הפריט, משקל, תאריך ייצור/תוקף) – כמו learnRule_ באפליקציה */
-  function learnRule(raw, codes, kg, produced, expires) {
+  function learnRule(raw, codes, kg, produced, expires, lot) {
     const d = digits(raw);
     if (d.length < 8) return null;
     let item = null, pos = -1;
@@ -127,9 +137,16 @@ const RCV = (function () {
     const free = (i, l) => taken.every(([p, L]) => i + l <= p || i >= p + L);
     const find = (t, last) => { let i = last ? d.lastIndexOf(t) : d.indexOf(t); while (i >= 0 && !free(i, t.length)) i = last ? d.lastIndexOf(t, i - 1) : d.indexOf(t, i + 1); return i; };
     if (kg) {
-      const cents = String(Math.round(+kg * 100));
+      const cents = String(Math.round(+kg * 100)), grams = String(Math.round(+kg * 1000));
       for (const L of [5, 4, 6]) { const t = cents.padStart(L, "0").slice(-L), i = find(t, true); if (i >= 0) { rule.kgPos = i; rule.kgLen = L; rule.kgDec = 2; taken.push([i, L]); break; } }
+      // גרמים (5 ספרות, למשל 12724 = 12.724) – כשהמשקל שנרשם מעוגל לשתי ספרות, מחפשים 4 ספרות ראשונות + ספרה
+      if (rule.kgPos == null) for (const L of [5, 6]) {
+        const t = grams.padStart(L, "0").slice(-L), pre = t.slice(0, L - 1);
+        let i = find(t, true); if (i < 0) { i = find(pre, true); if (i >= 0 && !(i + L <= d.length && free(i, L))) i = -1; }
+        if (i >= 0) { rule.kgPos = i; rule.kgLen = L; rule.kgDec = 3; taken.push([i, L]); break; }
+      }
     }
+    if (lot && String(lot).replace(/\D/g, "").length >= 3) { const t = String(lot).replace(/\D/g, ""), i = find(t); if (i >= 0) { rule.lotPos = i; rule.lotLen = t.length; taken.push([i, t.length]); } }
     const dateAt = (isoD, key) => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoD || ""); if (!m) return;
       for (const [t, L] of [[m[3] + m[2] + m[1], 8], [m[3] + m[2] + m[1].slice(2), 6]]) {
@@ -142,7 +159,8 @@ const RCV = (function () {
       const p = new Date(produced + "T00:00:00Z"), doy = String(Math.round((p - Date.UTC(p.getUTCFullYear(), 0, 1)) / 864e5) + 1).padStart(3, "0"), y = String(p.getUTCFullYear() % 10);
       let j = find(y + doy);
       if (j >= 0) { rule.yearPos = j; rule.dayPos = j + 1; taken.push([j, 4]); }
-      else { j = find(doy + y); if (j >= 0) { rule.dayPos = j; rule.yearPos = j + 3; taken.push([j, 4]); } }
+      else { j = find(doy + y); if (j >= 0) { rule.dayPos = j; rule.yearPos = j + 3; taken.push([j, 4]); }
+        else { j = find(doy); if (j >= 0) { rule.dayPos = j; taken.push([j, 3]); } } }
     }
     return rule;
   }
@@ -166,7 +184,8 @@ const RCV = (function () {
     for (const it of list) {
       if (!it.label_rule || it.label_rule.kind === "gs1") continue;
       const p = applyRule(raw, it.label_rule, today);
-      if (p && it.code && String(it.code).replace(/\D/g, "").endsWith(p.item)) return {how: "rule", item: it, parsed: {kg: p.kg, lot: p.lot, expires: p.expires, produced: p.produced, code: p.item}};
+      const want = String(it.label_rule.itemCode || it.code || "").replace(/\D/g, "");
+      if (p && want && want.endsWith(p.item)) return {how: "rule", item: it, parsed: {kg: p.kg, lot: p.lot, expires: p.expires, produced: p.produced, code: p.item}};
     }
     const exact = byBarcode(d);
     if (d && exact.length === 1) return {how: "barcode", item: exact[0], parsed: {code: d}};
@@ -244,9 +263,10 @@ const RCV = (function () {
     return (c.cartons_no_doc || []).length + (c.drafts || []).length + (c.no_invoice || []).length + (+c.pending_labels || 0);
   }
 
+  const isDeposit = name => /^\s*(משטח|פלסטון|ארגז|פלטה|מכל להחזרה|פיקדון|פקדון|קרטון ריק)/.test(String(name || ""));   // רק כשהשם מתחיל כך ("כרעיים בפלסטון" – לא)
   const CATS = {raw: "חומר גלם", resale: "למכירה כמו שהוא", packaging: "אריזה", cleaning: "ניקוי וחיטוי", consumable: "ציוד מתכלה"};
   return {clean, digits, yymmdd, ddmmyy, julian, dateISO, num, parseGs1, parse729, applyRule, learnRule, matchCarton,
-          normalizeParsed, matchSupplier, totals, openCount, cropBox, CATS};
+          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = RCV;
 
@@ -272,7 +292,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       rpc("receiving_me", {p_store_id: STORE.id}),
       sb.from("suppliers").select("id,name,categories,recv_forms,tax_id,phone,mail_from,notes,active").order("name"),
       sb.from("raw_materials").select("id,name,category,unit,storage,sold_direct,pos_plu,notes,active").order("name"),
-      sb.from("supplier_items").select("id,supplier_id,raw_material_id,code,barcode,doc_name,country,slaughterhouse,kosher,label_rule,label_status,active").order("doc_name"),
+      sb.from("supplier_items").select("id,supplier_id,raw_material_id,code,barcode,doc_name,country,slaughterhouse,kosher,label_rule,label_status,deposit,active").order("doc_name"),
       sb.from("label_library").select("id,supplier_name,plant,kind,rule")]);
     for (const x of [s, r, i]) if (x.error) throw new Error(x.error.message);
     D.me = me || {can: false}; D.sup = s.data; D.raw = r.data; D.items = i.data; D.libs = l.data || [];
@@ -357,7 +377,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       if (F !== cur || !$("#fl")) return clearInterval(cur.poll);
       const was = F.jobDone, st = await pollJob().catch(() => false);
       const el = $("#fjs"); if (el) el.innerHTML = jobLine();
-      if (st && !was && !$("#fq").value.trim()) draw();
+      const fq = $("#fq"); if (st && !was && fq && !fq.value.trim()) draw();
       if (st) clearInterval(cur.poll);
     }, 3000);
   }
@@ -365,14 +385,18 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* ---------- 2. הודעות על הספק + איזה טופס ---------- */
   async function flowSupplier(box, sup) {
     F.sup = sup; F.form = null; F.answers = {}; matchLines();      // השורות שכבר נקראו – משויכות לפריטי הספק שנבחר
-    const {data: notes} = await sb.from("supplier_notes").select("id,note,created_by_name,created_at").eq("supplier_id", sup.id).eq("status", "open").order("created_at");
+    const [{data: notes}, deps] = await Promise.all([
+      sb.from("supplier_notes").select("id,note,created_by_name,created_at").eq("supplier_id", sup.id).eq("status", "open").order("created_at"),
+      rpc("receiving_deposits", {p_supplier: sup.id}).catch(() => [])]);
     const forms = formsOf(sup);
     const meat = forms.includes("recv_meat") && forms.length > 1;
     box.innerHTML = `<h2>${esc(sup.name)}</h2>${step(3, (notes || []).length ? "הודעה על הספק" : "איזה סחורה?")}
       <div id="fn" class="mob-list">${(notes || []).map(n => `<div class="rf-note" data-n="${n.id}"><b>הודעה מ${esc(n.created_by_name || "המנהל")}</b>
         <span>${esc(n.note)}</span><span class="mut rf-sm num">${when(n.created_at)}</span><button class="btn amber" type="button">בוצע</button></div>`).join("")}</div>
+      <div id="fdep">${depositsHtml(deps)}</div>
       <div id="fk"></div>`;
     box.prepend(rfBack("ספק אחר", () => flowPickSupplier(box)));
+    wireDeposits(sup);
     const pending = new Set((notes || []).map(n => n.id));
     $$("#fn [data-n]").forEach(el => el.querySelector("button").onclick = async ev => {
       ev.target.disabled = true;
@@ -452,6 +476,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const supItems = () => F && F.sup ? D.items.filter(i => i.supplier_id === F.sup.id && i.active) : [];
   const matchLines = () => F.lines.forEach(l => { const it = lineItem(l); l.supplier_item_id = it ? it.id : null; });
   const learned = it => !!(it && it.label_status === "approved" && it.label_rule);
+  const deposit = l => { const it = itemOf(l.supplier_item_id); return !!(it && it.deposit) || RCV.isDeposit(l.name); };
   function lineItem(l) {
     const items = supItems(), code = String(l.code || "").trim(), bc = String(l.barcode || "").replace(/\D/g, "");
     return items.find(i => code && i.code === code) || items.find(i => bc && i.barcode === bc) || items.find(i => l.name && i.doc_name === l.name) || null;
@@ -459,9 +484,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* מצב משימת הפענוח (0121). כשהסתיימה – השורות והמסמכים שזוהו נכנסים למצב, והקטעים נחתכים מהצילומים שבטלפון */
   async function pollJob() {
     if (!F || !F.job || F.jobDone) return F && F.jobDone;
+    if (F.jobBusy) return false;                              // בדיקה אחת בכל פעם (כמה מסכים בודקים)
+    F.jobBusy = true;
+    try {
     const {data: j} = await sb.from("receipt_parse_jobs").select("status,result,error,created_at,done_at").eq("id", F.job).maybeSingle();
     if (!j || j.status === "running") return false;
-    F.jobDone = j.status;
     if (j.status === "done" && j.result) {
       F.doc = RCV.normalizeParsed(j.result);
       F.lines = F.doc.lines.map(l => Object.assign({}, l, {cartons: []}));
@@ -469,7 +496,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       await cropRegions(j.result.documents || []);
     }
     F.jobSecs = j.done_at ? Math.round((new Date(j.done_at) - new Date(j.created_at)) / 1000) : null;
+    F.jobDone = j.status;                                     // רק אחרי שהשורות והקטעים מוכנים
     return F.jobDone;
+    } finally { F.jobBusy = false; }
   }
   /* ---------- 4. קרטונים – סריקה חופשית, בלי לחכות לפענוח (לא חובה). השיוך לשורה – בשרת כשהקבלה נקלטת ---------- */
   const cartonName = c => (itemOf(c.supplier_item_id) || {}).doc_name || c.name || "לא ידוע עדיין";
@@ -630,6 +659,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     }
   }
 
+  /* יתרת פיקדון אצל הספק (משטחים, פלסטונים, ארגזים) – "חייבים להחזיר X". "החזרנו" נרשם עם מי ומתי */
+  function depositsHtml(deps) {
+    const owe = (deps || []).filter(d => d.balance > 0);
+    if (!owe.length) return "";
+    return `<div class="rf-note rf-dep"><b>פיקדון אצלנו – להחזיר לספק:</b>${owe.map(d => `<span><b class="num">${qn(d.balance)}</b> ${esc(d.name)}
+      <button class="link" type="button" data-ret="${d.item_id}" data-n="${d.balance}">החזרנו</button></span>`).join("")}</div>`;
+  }
+  function wireDeposits(sup) {
+    $$("#fdep [data-ret]").forEach(b => b.onclick = async () => {
+      const n = prompt("כמה החזרתם עכשיו?", b.dataset.n); if (n == null) return;
+      const v = RCV.num(n); if (!v || v <= 0) return toast("כמות לא תקינה");
+      try { const r = await rpc("receiving_deposit_return", {p_item: b.dataset.ret, p_units: v}); $("#fdep").innerHTML = depositsHtml(r.deposits); wireDeposits(sup); toast("נרשם"); }
+      catch (e) { fail(e); }
+    });
+  }
   /* ---------- 4. שאלות הטופס + שליחה (הפענוח ממשיך ברקע) ---------- */
   const REGION_HE = {vet: "תעודה וטרינרית", moh: "אישור משרד הבריאות", kosher: "כשרות"};
   /* מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet). רק לשאלות שעוד לא נענו */
@@ -683,9 +727,13 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           <button class="btn amber mob-big" type="submit" id="fqs">המשך</button>
           <button class="btn ghost" type="button" id="fskip" hidden>להמשיך בלי לחכות – הקריאה תושלם ברקע</button></form>`;
       box.prepend(rfBack("מסמכים", () => { clearInterval(F.poll); flowDocs(box); }));
-      $("#fqf").addEventListener("click", e => { const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
+      $("#fqf").addEventListener("click", e => {
+        const ng = e.target.closest("[data-neg]");
+        if (ng) { const id = ng.dataset.neg, inp = $(`#fqf [data-f="${id}"]`); let v = String(inp.value || "").trim().replace(/^[−–]/, "-");
+          v = v.startsWith("-") ? v.slice(1) : "-" + v; inp.value = v === "-" ? "-" : v; A[id] = inp.value === "-" ? "" : inp.value; inp.focus(); return; }
+        const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
         $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
-      $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value; if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; if (t.id === "fqn") A._notes = t.value; });
+      $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value.replace(/^[−–]/, "-").replace(",", "."); if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; if (t.id === "fqn") A._notes = t.value; });
       $("#fqf").addEventListener("change", async e => {
         const t = e.target; if (t.type !== "file" || !t.files.length) return;
         const key = t.dataset.ph; t.disabled = true;
@@ -731,7 +779,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         ${A[f.id + "_note"] && A[f.id] !== "no" ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}
         <label data-no="${f.id}" ${A[f.id] === "no" ? "" : "hidden"}>מה הבעיה?<input data-note="${f.id}" value="${esc(A[f.id + "_note"] && A[f.id] === "no" ? A[f.id + "_note"] : "")}">
           ${f.photo_on_no ? `<span class="btn ghost">צילום הליקוי<input type="file" accept="image/*" capture="environment" data-ph="${f.id}_photos" hidden></span><span class="rf-phn mut"></span>` : ""}</label></div>`;
-    if (f.type === "number") return `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ""}${hint}<input data-f="${f.id}" inputmode="decimal" class="num" value="${esc(A[f.id] || "")}"></label>`;
+    if (f.type === "number") return `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ""}${hint}<span class="rf-num"><input data-f="${f.id}" inputmode="decimal" class="num" dir="ltr" value="${esc(A[f.id] || "")}">
+        <button type="button" class="btn ghost" data-neg="${f.id}" aria-label="פלוס/מינוס">±</button></span></label>`;
     if (f.type === "choice") return `<label>${esc(f.label)}${hint}<select data-f="${f.id}"><option value=""></option>${(f.options || []).map(o => `<option ${A[f.id] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
     return `<label>${esc(f.label)}${hint}<input data-f="${f.id}" value="${esc(A[f.id] || "")}"></label>`;
   }
@@ -751,11 +800,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* שלב 5 – המוצרים מהתעודה. מוצר שלא מכירים את המדבקה שלו: המלצה "צלם קרטון אחד". מוצר מוכר – בלי בקשה */
   function flowLabels(box, qs) {
     const draw = () => {
-      const lines = F.lines, unk = lines.filter(l => !learned(itemOf(l.supplier_item_id))).length;
+      const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id))).length;
       box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}
         ${unk ? `<p class="mut" style="margin:0">ליד מוצר שעוד לא מכירים את המדבקה שלו – צלם קרטון אחד. בפעם הבאה לא נבקש.</p>` : ""}
-        <div class="mob-list">${lines.map((l, i) => { const ok = learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i);
-          return `<div class="rf-line"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
+        <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i);
+          return `<div class="rf-line"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
             <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}</span>
             ${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : ""}</div>`; }).join("")}</div>
         <div id="fcam"></div>
