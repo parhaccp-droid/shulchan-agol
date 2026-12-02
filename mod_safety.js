@@ -179,7 +179,7 @@ async function templates(force) {
 }
 const canFill = t => (t.fill_roles || []).includes(ROLE);
 const navHtml = cur => {
-  const items = [["", "להיום"], ["history", "היסטוריה"], ["trace", "עקיבות"]].concat(MGR() ? [["sign", "לחתימה"], ["audit", "למבקר"], ["setup", "טפסים ותזמון"]] : []);
+  const items = [["", "טפסים"], ["history", "היסטוריה"], ["trace", "עקיבות"]].concat(MGR() ? [["sign", "לחתימה"], ["audit", "למבקר"], ["setup", "טפסים ותזמון"]] : []);
   return `<nav class="sf-nav sf-noprint" aria-label="בטיחות מזון">${items.map(([k, t]) =>
     `<a href="#safety${k ? ":" + k : ""}"${k === cur ? ' class="on" aria-current="page"' : ""}>${t}</a>`).join("")}</nav>`;
 };
@@ -197,18 +197,33 @@ async function today() {
   const rows = (due.data || []).filter(r => MGR() || r.mine || r.state === "done");
   rows.sort((a, b) => (b.mine - a.mine) || ({missed: 0, open: 1, later: 2, done: 3}[a.state] - {missed: 0, open: 1, later: 2, done: 3}[b.state]));
   const pending = (pend.data || []).length, pendDev = (pend.data || []).filter(x => x.has_deviation).length;
-  const onDemand = L.groupTemplates(tpl.filter(t => t.status === "active" && t.frequency === "on_demand" && canFill(t)));
+  /* אפי 02/12: כל טפסי הביקורת כקוביות (כמו שיוך תגים), בלי קבלת סחורה והוצאה להפשרה – הם במסך הקבלה ובייצור */
+  const inMenu = t => !OUT_OF_MENU(t);
+  const forms = L.groupTemplates(tpl.filter(t => t.status === "active" && canFill(t) && inMenu(t)));
+  const dueOf = {}; rows.filter(r => r.mine).forEach(r => { const p = dueOf[r.template_code]; if (!p || ORDER[r.state] < ORDER[p.state]) dueOf[r.template_code] = r; });
+  const cube = t => {
+    const r = dueOf[t.code];
+    const [cls, txt] = r ? (L.STATE[r.state] || ["", r.state]) : ["", ""];
+    const go = r && r.state === "done" ? `#safety:entry.${r.entry_id}` : `#safety:fill.${t.code}`;
+    const sub = r ? `${txt}${r.state !== "done" ? ` · עד <span class="num">${h(String(r.until_time).slice(0, 5))}</span>` : ""}` : h(L.FREQ[t.frequency] || "");
+    return `<a class="cube sf-cube ${cls}" href="${go}">${ICON_FORM}<b>${h(t.short)}</b><span class="${r ? "mst " + cls : ""}">${sub}</span></a>`;
+  };
+  // מנהל: טפסים של אחרים שמתוזמנים להיום (רשימה קצרה, כמו קודם)
+  const others = MGR() ? rows.filter(r => !r.mine && inMenu({code: r.template_code, group_code: r.group_code})) : [];
   const card = r => {
     const [cls, txt] = L.STATE[r.state] || ["", r.state];
     const go = r.state === "done" ? `#safety:entry.${r.entry_id}` : `#safety:fill.${r.template_code}`;
-    return `<a class="sf-due ${cls}" href="${go}"><span><b>${h(r.short)}</b><br><span class="mut sf-small">${h(r.group_title)} · עד <span class="num">${h(String(r.until_time).slice(0, 5))}</span>${r.mine ? "" : " · " + h(L.ROLES[r.role] || "")}</span></span><span class="mst ${cls}">${txt}</span></a>`;
+    return `<a class="sf-due ${cls}" href="${go}"><span><b>${h(r.short)}</b><br><span class="mut sf-small">${h(r.group_title)} · עד <span class="num">${h(String(r.until_time).slice(0, 5))}</span> · ${h(L.ROLES[r.role] || "")}</span></span><span class="mst ${cls}">${txt}</span></a>`;
   };
-  v.innerHTML = `${navHtml("")}<h2>בטיחות מזון</h2>
+  v.innerHTML = `${navHtml("")}<h2>HACCP</h2>
     ${MGR() && pending ? `<a class="sf-alert ${pendDev ? "bad" : ""}" href="#safety:sign"><b class="num">${pending}</b> טפסים ממתינים לחתימה${pendDev ? ` · <b class="num">${pendDev}</b> עם חריגה` : ""}</a>` : ""}
-    <h3>להיום</h3>
-    <div class="mob-list">${rows.map(card).join("") || `<div class="empty">אין טפסים מתוזמנים להיום${MGR() ? ` – אפשר לקבוע ב<a href="#safety:setup">טפסים ותזמון</a>` : ""}.</div>`}</div>
-    ${onDemand.map(g => `<h3>${h(g.title)}</h3><div class="sf-tiles">${g.items.map(t => `<a class="sf-tile" href="#safety:fill.${h(t.code)}">${h(t.short)}</a>`).join("")}</div>`).join("")}`;
+    ${forms.map(g => `<h3>${h(g.title)}</h3><div class="cubes sf-cubes">${g.items.map(cube).join("")}</div>`).join("")
+      || `<div class="empty">אין טפסים פתוחים לתפקיד שלך${MGR() ? ` – אפשר להגדיר ב<a href="#safety:setup">טפסים ותזמון</a>` : ""}.</div>`}
+    ${others.length ? `<h3>להיום – של אחרים</h3><div class="mob-list">${others.map(card).join("")}</div>` : ""}`;
 }
+const ORDER = {missed: 0, open: 1, later: 2, done: 3};
+const OUT_OF_MENU = t => t.group_code === "receive" || /^(recv_|thaw)/.test(String(t.code || ""));
+const ICON_FORM = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="10" width="36" height="46" rx="1"/><path d="M24 10V6h16v4"/><path d="M22 26h20M22 36h20M22 46h12"/></g><path d="M37 45l4 4 8-9" fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /* ---------- מילוי טופס ---------- */
 async function fill(code) {
