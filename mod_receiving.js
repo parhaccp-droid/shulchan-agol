@@ -344,7 +344,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
 
   /* ---------- 2. הודעות על הספק + איזה טופס ---------- */
   async function flowSupplier(box, sup) {
-    F = {sup, form: null, pages: [], parse: null, doc: null, lines: [], answers: {}, regions: [], client_id: uuidv4()};
+    F = {sup, form: null, pages: [], parse: null, doc: null, lines: [], cartons: [], answers: {}, regions: [], client_id: uuidv4()};
     const {data: notes} = await sb.from("supplier_notes").select("id,note,created_by_name,created_at").eq("supplier_id", sup.id).eq("status", "open").order("created_at");
     const forms = formsOf(sup);
     const meat = forms.includes("recv_meat") && forms.length > 1;
@@ -422,7 +422,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
             if (data && data.ok && data.job_id) F && (F.job = data.job_id); else toast((data && data.message) || "קריאת התעודה לא התחילה – הטופס יישלח בלי שורות");
           }).catch(() => toast("קריאת התעודה לא התחילה – הטופס יישלח בלי שורות"));
       }
-      flowQuestions(box);
+      flowCartons(box);
     };
     draw();
   }
@@ -449,93 +449,98 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     F.jobSecs = j.done_at ? Math.round((new Date(j.done_at) - new Date(j.created_at)) / 1000) : null;
     return F.jobDone;
   }
-  /* קרטונים – אחרי השליחה, כשהקבלה כבר נקלטה מהתעודה (לא חובה: "סיום" בלי סריקה) */
+  /* ---------- 4. קרטונים – סריקה חופשית, בלי לחכות לפענוח (לא חובה). השיוך לשורה – בשרת כשהקבלה נקלטת ---------- */
+  const cartonName = c => (itemOf(c.supplier_item_id) || {}).doc_name || c.name || "לא ידוע עדיין";
   function flowCartons(box) {
-    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "קרטונים (לא חובה)")}<div id="fc"></div>`;
-    drawCartons(box);
+    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(4, "קרטונים (לא חובה)")}
+      <p class="rf-job mut rf-sm" id="fjs">${jobLine()}</p><div id="fc"></div>`;
+    box.prepend(rfBack("מסמכים", () => { if (typeof camStop === "function") camStop(); clearInterval(F.poll); flowDocs(box); }));
+    drawCartons();
+    clearInterval(F.poll);
+    const cur = F;
+    F.poll = setInterval(async () => {
+      if (F !== cur || !$("#fc")) return clearInterval(cur.poll);
+      const was = F.jobDone, st = await pollJob().catch(() => false);
+      const el = $("#fjs"); if (el) el.innerHTML = jobLine();
+      if (st && !was) { matchCartonsToLines(); drawCartons(); }
+      if (st) clearInterval(cur.poll);
+    }, 3000);
   }
-  function drawCartons(box) {
+  /* כשהשורות מגיעות: קרטון בלי פריט שקוד המוצר שלו מופיע בשורה – משויך אליה */
+  function matchCartonsToLines() {
+    F.cartons.forEach(c => {
+      if (c.supplier_item_id || !c.code) return;
+      const l = F.lines.find(x => x.supplier_item_id && (String(x.code || "").replace(/\D/g, "").endsWith(c.code) || String(x.barcode || "") === c.code));
+      if (l) c.supplier_item_id = l.supplier_item_id;
+    });
+  }
+  function drawCartons() {
     const el = $("#fc"); if (!el) return;
-    const any = F.lines.length;
-    el.innerHTML = `${F.doc.doc_no ? `<p class="mut rf-sm">${F.doc.doc_type === "invoice" ? "חשבונית" : "תעודה"} <span class="num">${esc(F.doc.doc_no)}</span>${F.doc.handwritten ? ` · בכתב יד: ${esc(F.doc.handwritten)}` : ""}</p>` : ""}
-      <div class="mob-list">${F.lines.map((l, i) => { const it = itemOf(l.supplier_item_id), ok = learned(it), n = l.cartons.length;
-        return `<div class="rf-line" data-i="${i}"><span class="pc-h"><b>${esc(l.name || (it && it.doc_name) || l.code || "שורה")}</b>
-          <span class="rf-pill ${ok ? "ok" : "new"}">${ok ? "מוכר" : "מדבקה חדשה"}</span></span>
-          <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}</span>
-          <div class="rf-lb">${ok ? `<button class="btn" type="button" data-scan="${i}">סריקה</button>` : `<button class="btn amber" type="button" data-photo="${i}">צלם מדבקה</button>`}
-            <button class="btn ghost" type="button" data-nolabel="${i}">בלי מדבקה</button></div></div>`; }).join("")
-        || `<p class="mut">לא נקראו שורות מהתעודה. מוסיפים את מה שהגיע:</p>`}</div>
-      ${any ? `<button class="btn mob-big" type="button" id="fscan">סריקת קרטונים</button>` : ""}
+    const byItem = {}; F.cartons.forEach(c => { const k = c.supplier_item_id || "?"; byItem[k] = (byItem[k] || 0) + 1; });
+    const linesHtml = F.lines.length ? `<span class="mut rf-sm">מהתעודה${F.doc && F.doc.doc_no ? ` <span class="num">${esc(F.doc.doc_no)}</span>` : ""}:</span>`
+      + F.lines.map(l => { const it = itemOf(l.supplier_item_id), n = (l.supplier_item_id && byItem[l.supplier_item_id]) || 0;
+        return `<div class="rf-line"><span class="pc-h"><b>${esc(l.name || (it && it.doc_name) || l.code || "שורה")}</b>
+          <span class="rf-pill ${learned(it) ? "ok" : "new"}">${learned(it) ? "מוכר" : "מדבקה חדשה"}</span></span>
+          <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}</span></div>`; }).join("") : "";
+    el.innerHTML = `<div class="mob-list">${linesHtml}
+        ${F.cartons.length ? `<span class="mut rf-sm">נסרקו <b class="num">${F.cartons.length}</b> קרטונים:</span>` + F.cartons.map((c, i) => `<div class="rf-line rf-ct">
+          <span class="pc-h"><b>${esc(cartonName(c))}</b><button class="link rl-x" type="button" data-del="${i}">מחיקה</button></span>
+          <span class="mut num">${[c.qty_kg != null && kg(c.qty_kg) + (c.estimated ? " (משוער)" : ""), c.expires_on && "תוקף " + c.expires_on.split("-").reverse().join("/"), c.label_pending && "מדבקה חדשה – לאישור"].filter(Boolean).map(esc).join(" · ")}</span></div>`).join("") : ""}</div>
+      <button class="btn mob-big" type="button" id="fscan">סריקת קרטונים</button>
+      <div class="rcv-row2"><button class="btn ghost" type="button" id="fphoto">קרטון לא מוכר – צלם מדבקה</button><button class="btn ghost" type="button" id="fnol">קרטון בלי מדבקה</button></div>
       <div id="fcam"></div>
-      <button class="btn amber mob-big" type="button" id="fgo4">סיום</button>`;
-    $$("#fc [data-scan]").forEach(b => b.onclick = () => scanCartons(+b.dataset.scan));
-    $("#fc #fscan") && ($("#fscan").onclick = () => scanCartons(null));
-    $$("#fc [data-photo]").forEach(b => b.onclick = () => photoLabel(+b.dataset.photo));
-    $$("#fc [data-nolabel]").forEach(b => b.onclick = () => noLabelCarton(+b.dataset.nolabel));
-    $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); saveCartons(box); };
+      <button class="btn amber mob-big" type="button" id="fgo4">המשך לשאלות</button>`;
+    $("#fscan").onclick = () => scanCartons();
+    $("#fphoto").onclick = () => pickCartonItem(it => photoLabel(null, it));
+    $("#fnol").onclick = () => pickCartonItem(it => noLabelCarton(it), true);
+    $$("#fc [data-del]").forEach(b => b.onclick = () => { F.cartons.splice(+b.dataset.del, 1); drawCartons(); });
+    $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); clearInterval(F.poll); flowQuestions($(".rcv")); };
   }
-  /* שמירת הקרטונים לשורות הקבלה שנקלטה (השורה ה-i בתעודה = line_no i+1) */
-  async function saveCartons(box) {
-    const btn = $("#fgo4"); if (btn) { btn.disabled = true; btn.textContent = "שומר…"; }
-    try {
-      const {data: rows} = await sb.from("receipt_lines").select("id,line_no").eq("receipt_id", F.rid).order("line_no");
-      let n = 0, pend = 0;
-      for (const [i, l] of F.lines.entries()) {
-        if (!l.cartons.length || !rows[i] || l.cartonsSaved) continue;
-        await rpc("receiving_add_cartons", {p_line: rows[i].id, p_cartons: l.cartons});
-        l.cartonsSaved = true; n += l.cartons.length; pend += l.cartons.filter(c => c.label_pending).length;
-      }
-      const rid = F.rid; F = null; await load(true);
-      box.innerHTML = `<h2>נשמר</h2><div class="mob-note"><b>הקבלה נקלטה.</b>${n ? `<p><span class="num">${n}</span> קרטונים${pend ? ` · <span class="num">${pend}</span> מדבקות חדשות לאישור מנהל` : ""}</p>` : ""}</div>
-        <a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a><a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
-    } catch (e) { if (btn) { btn.disabled = false; btn.textContent = "סיום"; } fail(e); }
+  /* בחירת המוצר של הקרטון: מהשורות שנקראו + מוצרי הספק. "לא יודע" – המנהל ישייך */
+  function pickCartonItem(done, required) {
+    if (typeof camStop === "function") camStop();
+    const ids = new Set(), opts = [];
+    F.lines.forEach(l => { if (l.supplier_item_id && !ids.has(l.supplier_item_id)) { ids.add(l.supplier_item_id); opts.push(itemOf(l.supplier_item_id)); } });
+    supItems().forEach(i => { if (!ids.has(i.id)) { ids.add(i.id); opts.push(i); } });
+    $("#fcam").innerHTML = `<div class="pcard"><b>איזה מוצר?</b><input type="search" id="fpq" placeholder="חיפוש" autocomplete="off" aria-label="חיפוש מוצר">
+      <div class="mob-list" id="fpl"></div>${required ? "" : `<button class="btn ghost" type="button" id="fpx">לא יודע – המנהל ישייך</button>`}</div>`;
+    const draw = () => { const q = $("#fpq").value.trim();
+      $("#fpl").innerHTML = opts.filter(i => i && (!q || i.doc_name.includes(q) || (i.code || "").includes(q))).slice(0, 30)
+        .map(i => `<button class="mcard" type="button" data-i="${i.id}"><b>${esc(i.doc_name)}</b>${i.code ? `<span class="mut num">${esc(i.code)}</span>` : ""}</button>`).join("") || `<div class="empty">אין מוצרים לספק הזה עדיין</div>`;
+      $$("#fpl [data-i]").forEach(b => b.onclick = () => done(itemOf(b.dataset.i))); };
+    $("#fpq").oninput = draw; draw();
+    const x = $("#fpx"); if (x) x.onclick = () => done(null);
   }
-  function addLine(box) {
-    const el = $("#fcam");
-    el.innerHTML = `<div class="pcard"><b>איזה מוצר?</b><input id="fai" list="fail" placeholder="שם המוצר"><datalist id="fail">${supItems().map(i => `<option value="${esc(i.doc_name)}">`).join("")}</datalist>
-      <div class="rcv-2"><label>ק"ג<input id="fak" inputmode="decimal" class="num"></label><label>יחידות<input id="fau" inputmode="decimal" class="num"></label></div>
-      <button class="btn amber" type="button" id="faok">הוספה</button></div>`;
-    $("#faok").onclick = () => {
-      const nm = $("#fai").value.trim(); if (!nm) return toast("חסר שם מוצר");
-      const it = supItems().find(i => i.doc_name === nm);
-      F.lines.push({name: nm, code: it ? it.code || "" : "", qty_kg: RCV.num($("#fak").value), units: RCV.num($("#fau").value), supplier_item_id: it ? it.id : null, cartons: []});
-      el.innerHTML = ""; drawCartons(box);
-    };
+  /* סריקה רציפה: מוכר → נרשם עם משקל/תוקף/מנה מהברקוד. לא מוכר → צילום המדבקה */
+  function scanCartons() {
+    $("#fcam").innerHTML = `<div id="fcb"></div><div id="fcr"></div>`;
+    later(() => camBox($("#fcb"), code => onScan(code), "ברקוד הקרטון בתוך המסגרת"));
   }
-  /* סריקה רציפה: כל קרטון נשייך לשורה לפי המבנה שנלמד; לא מזוהה → בוחרים שורה ומצלמים מדבקה */
-  function scanCartons(only) {
-    const el = $("#fcam");
-    el.innerHTML = `<div id="fcb"></div><div id="fcr"></div>`;
-    later(() => camBox($("#fcb"), code => onScan(code, only), "ברקוד הקרטון בתוך המסגרת"));
-  }
-  const allCartons = () => F.lines.flatMap(l => l.cartons);
-  async function onScan(code, only) {
+  async function onScan(code) {
     const raw = RCV.clean(code), out = $("#fcr"); if (!out) return;
-    if (allCartons().some(c => c.carton_barcode === raw)) { out.innerHTML = `<p class="tag-err">הקרטון הזה כבר נסרק עכשיו</p>`; return; }
+    if (F.cartons.some(c => c.carton_barcode === raw)) { out.innerHTML = `<p class="tag-err">הקרטון הזה כבר נסרק עכשיו</p>`; return; }
     try { const s = await rpc("receiving_carton_seen", {p_store_id: STORE.id, p_barcode: raw}); if (s.seen) { out.innerHTML = `<p class="tag-err">הקרטון כבר נקלט (${esc(s.supplier)} · ${when(s.at)})</p>`; return; } }
     catch (e) { return fail(e); }
-    const m = RCV.matchCarton(raw, supItems().filter(learned), D.libs);
-    let i = m.item ? F.lines.findIndex(l => l.supplier_item_id === m.item.id) : -1;
-    if (i < 0 && only != null && m.item && F.lines[only] && !F.lines[only].supplier_item_id) i = only;
-    if (i >= 0) {
-      const p = m.parsed || {};
-      F.lines[i].cartons.push({carton_barcode: raw, qty_kg: p.kg, lot: p.lot || null, expires_on: p.expires || null, produced_on: p.produced || null});
-      out.innerHTML = `<p class="ok-msg">✓ ${esc(F.lines[i].name || m.item.doc_name)}${p.kg != null ? " · " + esc(kg(p.kg)) : ""}</p>`;
+    const m = RCV.matchCarton(raw, supItems().filter(learned), D.libs), p = m.parsed || {};
+    if (m.item) {
+      F.cartons.push({carton_barcode: raw, qty_kg: p.kg, lot: p.lot || null, expires_on: p.expires || null, produced_on: p.produced || null, supplier_item_id: m.item.id});
+      out.innerHTML = `<p class="ok-msg">✓ ${esc(m.item.doc_name)}${p.kg != null ? " · " + esc(kg(p.kg)) : ""}</p>`;
       if (navigator.vibrate) navigator.vibrate(60);
-      return drawCount();
+      return drawList();
     }
-    // לא מזוהה: לאיזו שורה? ואז צילום המדבקה כדי ללמוד אותה
-    out.innerHTML = `<div class="pcard none"><b>קרטון לא מוכר – מאיזה מוצר?</b><span class="num mut">${esc(raw)}</span>
-      <div class="mob-list">${F.lines.map((l, j) => `<button class="mcard" type="button" data-j="${j}"><b>${esc(l.name || l.code)}</b></button>`).join("")}</div></div>`;
-    $$("#fcr [data-j]").forEach(b => b.onclick = () => photoLabel(+b.dataset.j, raw));
+    out.innerHTML = `<div class="pcard none"><b>קרטון לא מוכר</b><span class="num mut">${esc(raw)}</span>${parsedLine(p)}
+      <button class="btn amber" type="button" id="fun">לצלם את המדבקה (פעם אחת למוצר הזה)</button></div>`;
+    $("#fun").onclick = () => pickCartonItem(it => photoLabel(raw, it, p.code));
   }
-  function drawCount() { $$(".rf-line").forEach(el => { const l = F.lines[+el.dataset.i], n = l.cartons.length, s = el.querySelector(".mut");
-    if (s) s.innerHTML = `${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}`; }); }
-  /* צילום מדבקה אחת: הברקוד מהצילום (או מהסריקה) + הקריאה של המדבקה → המבנה נלמד ונשלח לאישור מנהל הקבלה */
-  function photoLabel(i, rawFromScan) {
-    const l = F.lines[i], el = $("#fcam");
+  /* רק הרשימה (בלי לגעת במצלמה שפתוחה) */
+  function drawList() {
+    const cam = $("#fcam"); const keep = cam ? [...cam.childNodes] : [];
+    drawCartons(); const c2 = $("#fcam"); if (c2 && keep.length) { c2.innerHTML = ""; keep.forEach(n => c2.appendChild(n)); }
+  }
+  /* צילום מדבקה אחת: הברקוד (מהסריקה או מהצילום) + קריאת המדבקה → המבנה נלמד ונשלח לאישור מנהל הקבלה */
+  function photoLabel(rawFromScan, it, code) {
     if (typeof camStop === "function") camStop();
-    el.innerHTML = `<div class="pcard"><b>צילום מדבקה – ${esc(l.name || l.code)}</b><span class="mut">מקרוב, שהברקוד והכיתוב יהיו חדים</span>
+    $("#fcam").innerHTML = `<div class="pcard"><b>צילום מדבקה${it ? " – " + esc(it.doc_name) : ""}</b><span class="mut">מקרוב, שהברקוד והכיתוב יהיו חדים</span>
       <label class="btn amber mob-big">צילום<input type="file" accept="image/*" capture="environment" id="flp" hidden></label><div id="flr"></div></div>`;
     $("#flp").onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
@@ -548,17 +553,17 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         const lb = res && res.ok ? res.label : {};
         if (!raw && lb.barcode_digits && lb.barcode_digits.length) raw = lb.barcode_digits.slice().sort((a, b) => b.length - a.length)[0];
         const {error: ue} = await up; if (ue) throw ue;
-        const it = itemOf(l.supplier_item_id);
         const g = raw ? RCV.parseGs1(raw) : null;
-        const rule = g && g.gtin ? {kind: "gs1"} : raw ? RCV.learnRule(raw, [it && it.code, it && it.barcode, l.code, l.barcode], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on)) : null;
+        const rule = !raw ? null : g && g.gtin ? {kind: "gs1"} : it ? RCV.learnRule(raw, [it.code, it.barcode], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on)) : null;
         const c = {carton_barcode: raw ? RCV.clean(raw) : null, qty_kg: lb.net_kg != null ? lb.net_kg : null, lot: lb.lot || null,
           expires_on: RCV.dateISO(lb.expires_on), produced_on: RCV.dateISO(lb.produced_on), label_photo: path, label_pending: true,
+          supplier_item_id: it ? it.id : null, code: code || null, name: lb.product_name || null,
           label_parse: {raw: raw || null, how: "photo", parsed: {kg: lb.net_kg, lot: lb.lot, expires: lb.expires_on, produced: lb.produced_on}, label: lb, rule}};
-        if (c.carton_barcode && allCartons().some(x => x.carton_barcode === c.carton_barcode)) c.carton_barcode = null;
-        l.cartons.push(c);
-        $("#flr").innerHTML = `<p class="ok-msg">✓ נשמר${lb.net_kg != null ? " · " + esc(kg(lb.net_kg)) : ""}${lb.expires_on ? " · תוקף " + esc(lb.expires_on) : ""}</p>
-          <p class="mut rf-sm">${rule ? "המבנה נלמד – מנהל הקבלה יאשר, ובפעם הבאה רק סורקים." : "לא נמצא ברקוד שאפשר ללמוד ממנו – מנהל הקבלה יבדוק."}</p>`;
-        drawCount();
+        if (c.carton_barcode && F.cartons.some(x => x.carton_barcode === c.carton_barcode)) c.carton_barcode = null;
+        F.cartons.push(c);
+        drawCartons();
+        $("#fcam").innerHTML = `<p class="ok-msg">✓ נשמר${lb.net_kg != null ? " · " + esc(kg(lb.net_kg)) : ""}${lb.expires_on ? " · תוקף " + esc(lb.expires_on) : ""}</p>
+          <p class="mut rf-sm">${rule ? "המבנה נלמד – מנהל הקבלה יאשר, ובפעם הבאה רק סורקים." : "מנהל הקבלה יזהה את המדבקה."}</p>`;
       } catch (err) { $("#flr").innerHTML = `<p class="tag-err">${esc(err.message || "הצילום לא נשמר")} – לנסות שוב</p>`; }
     };
   }
@@ -570,19 +575,16 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       return r.length ? r.map(x => x.rawValue).sort((a, b) => RCV.digits(b).length - RCV.digits(a).length)[0] : null;
     } catch (e) { return null; }
   }
-  function noLabelCarton(i) {
-    const l = F.lines[i], el = $("#fcam");
-    if (typeof camStop === "function") camStop();
-    el.innerHTML = `<div class="pcard"><b>קרטון בלי מדבקה – ${esc(l.name || l.code)}</b>
+  function noLabelCarton(it) {
+    $("#fcam").innerHTML = `<div class="pcard"><b>קרטון בלי מדבקה – ${esc(it.doc_name)}</b>
       <div class="rcv-2"><label>משקל מוערך (ק"ג)<input id="fnk" inputmode="decimal" class="num"></label><label>כמה קרטונים<input id="fnn" inputmode="numeric" class="num" value="1"></label></div>
       <button class="btn amber" type="button" id="fnok">הוספה</button></div>`;
     $("#fnok").onclick = () => {
       const k = RCV.num($("#fnk").value), n = Math.max(1, Math.min(50, parseInt($("#fnn").value, 10) || 1));
-      for (let j = 0; j < n; j++) l.cartons.push({carton_barcode: null, qty_kg: k, estimated: true});
-      el.innerHTML = ""; drawCount();
+      for (let j = 0; j < n; j++) F.cartons.push({carton_barcode: null, qty_kg: k, estimated: true, supplier_item_id: it.id});
+      drawCartons();
     };
   }
-
   /* חיתוך מה שזוהה (וטרינרית / משרד הבריאות / כשרות) מתוך הצילום, ושמירת הקטע לטופס */
   async function cropRegions(docs) {
     F.regions = [];
@@ -638,14 +640,14 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const regsHtml = () => F.regions.length ? F.regions.map(r => `<div class="rf-reg">${r.cropUrl ? `<img src="${r.cropUrl}" alt="">` : ""}<span><b>${REGION_HE[r.kind]}</b> <span class="ok-msg">זוהתה</span>
         <span class="mut num">${esc([r.value, r.issuer, r.valid_until && "בתוקף עד " + r.valid_until].filter(Boolean).join(" · "))}</span></span></div>`).join("") : "";
     const render = () => {
-      box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(4, "שאלות ושליחה")}
+      box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(5, "שאלות ושליחה")}
         <p class="rf-job mut rf-sm" id="fjs">${jobLine()}</p>
         <div class="mob-list" id="freg">${regsHtml()}</div>
         <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
           <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(A._notes != null ? A._notes : F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
           <p id="fqe" class="tag-err" role="alert"></p>
           <button class="btn amber mob-big" type="submit" id="fqs">שליחה</button></form>`;
-      box.prepend(rfBack("מסמכים", () => { clearInterval(F.poll); flowDocs(box); }));
+      box.prepend(rfBack("קרטונים", () => { clearInterval(F.poll); flowCartons(box); }));
       $("#fqf").addEventListener("click", e => { const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
         $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
       $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value; if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; if (t.id === "fqn") A._notes = t.value; });
@@ -701,21 +703,29 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       }
       const fe = F.fe.id ? F.fe : null;
       // 2. הקבלה: מהמשימה – עכשיו (אם הפענוח הסתיים) או לבד בשרת כשהוא יסתיים
+      // הקרטונים שנסרקו נשלחים עם הטופס; השרת משייך כל קרטון לשורה שלו כשהקבלה נקלטת (עכשיו או ברקע)
       let att = null;
-      if (F.job && fe) att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id,
-        p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null});
+      const cartons = F.cartons.map(c => ({carton_barcode: c.carton_barcode, qty_kg: c.qty_kg, lot: c.lot, expires_on: c.expires_on, produced_on: c.produced_on,
+        estimated: !!c.estimated, label_photo: c.label_photo || null, label_pending: !!c.label_pending, label_parse: c.label_parse || null,
+        supplier_item_id: c.supplier_item_id || null, code: c.code || null, name: c.name || null}));
+      if (F.job && fe && !F.attached) {
+        att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id,
+          p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null, p_cartons: cartons});
+        F.attached = true;
+      } else if (!F.job && fe && cartons.length && !F.attached) {
+        await rpc("receiving_job_without_parse", {p_store: STORE.id, p_form_entry: fe.id, p_supplier: F.sup.id, p_cartons: cartons});
+        F.attached = true;
+      }
       if (att && att.receipt_id) F.rid = att.receipt_id;
       const head = `<h2>נשלח</h2><div class="mob-note"><b>הטופס נשמר${fe ? ` · מספר <span class="num">${fe.no}</span>` : ""}.</b>
         ${fe && fe.has_deviation ? "<p><b>נרשמה חריגה ונשלחה התראה למנהל</b></p>" : ""}${fe && fe.status === "submitted" ? "<p>ממתין לחתימת מנהל.</p>" : ""}`;
-      if (F.rid && F.lines.length) {             // הקבלה כבר נקלטה → אפשר לסרוק קרטונים (לא חובה)
-        toast(`הקבלה נקלטה · ${F.lines.length} שורות`);
-        return flowCartons(box);
-      }
-      const msg = !F.job ? (F.pages.length ? "<p>התעודה לא נקראה – נשמרו הצילומים בטופס.</p>" : "")
-        : att && att.status === "running" ? "<p>התעודה נקראת ברקע ותיקלט לבד (שורות ומלאי). אפשר לסגור.</p>"
+      const rid = F.rid, nc = cartons.length;
+      const msg = F.rid ? `<p>הקבלה נקלטה: <span class="num">${F.lines.length}</span> שורות${nc ? `, <span class="num">${nc}</span> קרטונים` : ""}${att && att.cartons_left ? ` (<span class="num">${att.cartons_left}</span> לא שויכו – המנהל ישייך)` : ""}.</p>`
+        : !F.job ? (F.pages.length ? "<p>התעודה לא נקראה – הצילומים נשמרו בטופס.</p>" : "") + (nc ? `<p><span class="num">${nc}</span> קרטונים נשמרו לשיוך של המנהל.</p>` : "")
+        : att && att.status === "running" ? `<p>התעודה נקראת ברקע – השורות${nc ? " והקרטונים" : ""} ייקלטו לבד. אפשר לסגור.</p>`
         : att && att.error ? `<p>הקבלה לא נקלטה: ${esc(att.error)}</p>` : "";
       F = null; await load(true);
-      box.innerHTML = `${head}${msg}</div><a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
+      box.innerHTML = `${head}${msg}</div>${rid ? `<a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a>` : ""}<a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
     } catch (e) {
       btn.disabled = false; btn.textContent = "שליחה"; err((e && e.message) || "השליחה נכשלה – לנסות שוב");
     }
