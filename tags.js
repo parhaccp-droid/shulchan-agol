@@ -123,11 +123,13 @@ const ICON_TAG = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path 
 const ICON_PROMO = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><circle cx="19" cy="19" r="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M28 42l12-14" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/><circle cx="29" cy="31" r="3" fill="var(--amber)"/><circle cx="39" cy="40" r="3" fill="var(--amber)"/></svg>`;
 const ICON_NFC = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><path d="M6 8a8 8 0 0 1 0 8M10 5.5a12 12 0 0 1 0 13M14 3a16 16 0 0 1 0 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 const ICON_LOCK =`<svg viewBox="0 0 24 24" aria-hidden="true" class="ico-s"><rect x="5" y="11" width="14" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
+const ICON_DESIGN = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><rect x="8" y="14" width="40" height="30" rx="1" fill="none" stroke="currentColor" stroke-width="3"/><path d="M15 24h18M15 32h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M52 18l6 6-18 18h-6v-6z" fill="none" stroke="var(--amber)" stroke-width="3" stroke-linejoin="round"/></svg>`;
 function mTags(body) {
   const tg = TAGS.esl_assign !== false, pt = TAGS.promo_tags && canPromo();
   body(`<div class="cubes">
       ${tg ? `<a class="cube" href="#tags:prod">${ICON_TAG}<b>שיוך תג למוצר</b><span>סורקים מוצר ותג – התג מציג את המוצר והמחיר מהקופה</span></a>` : ""}
       ${pt ? `<a class="cube" href="#tags:promo">${ICON_PROMO}<b>שיוך תג למבצע</b><span>המבצעים מהקופה – מחליפים, מוסיפים או מסירים תג</span></a>` : ""}
+      <div class="cube soon" aria-disabled="true">${ICON_DESIGN}<b>עיצוב תגים</b><span class="pill">בקרוב</span></div>
     </div>${tqHtml()}
     <p class="cloud-wait">מהענן: כל שיוך נשלח למחשב בחנות ומתבצע תוך כדקה.${TAGS.sent ? ` מצב התגים עודכן ${when(TAGS.sent)}.` : " עוד לא התקבל מצב התגים מהחנות."}</p>
     ${tg && nfcOk() ? `<p class="cloud-wait"><a href="#tags:nfc">בדיקת NFC – הצמדת הטלפון לתג</a></p>` : ""}`);
