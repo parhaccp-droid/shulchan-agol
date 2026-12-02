@@ -135,3 +135,9 @@
 .pcd-lbl{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
 #pcdFmt{width:100%;min-height:44px;font:inherit}
 @media (max-width:520px){.pcd-acts{width:100%}.pcd-acts .btn{flex:1}}
+/* תצוגה "אם יוקם" במכונת אריזה (1.1.45) */
+.pcd-pvb .pcd-nf{width:100%;min-height:44px;font:inherit}
+.pcd-pvb .pcd-lbl{justify-self:stretch;margin:0}
+.pcd-warn{justify-self:stretch;padding:6px 8px;border-inline-start:3px solid var(--amber);background:var(--card)}
+.pcd-mk{justify-self:stretch;min-height:44px}
+.pcd-pvb img{max-height:min(70vh,640px);width:auto;object-fit:contain}
