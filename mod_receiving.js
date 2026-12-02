@@ -224,6 +224,20 @@ const RCV = (function () {
     return {kg: r(kg), units: r(units), money: r(money), priced, lines: (lines || []).length};
   }
 
+  /* מלבן לחיתוך מתוך מה שהפענוח החזיר: שברים 0–1 (או 0–1000), עם שוליים, בגבולות התמונה. לא תקין → כל הדף */
+  function cropBox(b, pad) {
+    pad = pad == null ? 0.03 : pad;
+    if (!Array.isArray(b) || b.length !== 4 || b.some(x => typeof x !== "number" || !isFinite(x))) return [0, 0, 1, 1];
+    let [x0, y0, x1, y1] = b;
+    const mx = Math.max(x0, y0, x1, y1);
+    if (mx > 1 && mx <= 1000) { x0 /= 1000; y0 /= 1000; x1 /= 1000; y1 /= 1000; } else if (mx > 1000) return [0, 0, 1, 1];
+    if (x1 < x0) [x0, x1] = [x1, x0];
+    if (y1 < y0) [y0, y1] = [y1, y0];
+    if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return [0, 0, 1, 1];
+    const c = v => Math.min(1, Math.max(0, v)), r = v => Math.round(v * 1000) / 1000;
+    return [r(c(x0 - pad)), r(c(y0 - pad)), r(c(x1 + pad)), r(c(y1 + pad))];
+  }
+
   /* כמה דברים פתוחים בבדיקת סוף יום */
   function openCount(c) {
     if (!c) return 0;
@@ -232,7 +246,7 @@ const RCV = (function () {
 
   const CATS = {raw: "חומר גלם", resale: "למכירה כמו שהוא", packaging: "אריזה", cleaning: "ניקוי וחיטוי", consumable: "ציוד מתכלה"};
   return {clean, digits, yymmdd, ddmmyy, julian, dateISO, num, parseGs1, parse729, applyRule, learnRule, matchCarton,
-          normalizeParsed, matchSupplier, totals, openCount, CATS};
+          normalizeParsed, matchSupplier, totals, openCount, cropBox, CATS};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = RCV;
 
@@ -256,7 +270,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (D.sup && !force) return;
     const [me, s, r, i, l] = await Promise.all([
       rpc("receiving_me", {p_store_id: STORE.id}),
-      sb.from("suppliers").select("id,name,categories,tax_id,phone,mail_from,notes,active").order("name"),
+      sb.from("suppliers").select("id,name,categories,recv_forms,tax_id,phone,mail_from,notes,active").order("name"),
       sb.from("raw_materials").select("id,name,category,unit,storage,sold_direct,pos_plu,notes,active").order("name"),
       sb.from("supplier_items").select("id,supplier_id,raw_material_id,code,barcode,doc_name,country,slaughterhouse,kosher,label_rule,label_status,active").order("doc_name"),
       sb.from("label_library").select("id,supplier_name,plant,kind,rule")]);
@@ -272,10 +286,411 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     await load(true);
     if (!D.me.can) { V().innerHTML = `<div class="mob rcv"><h2>קבלת סחורה</h2><p class="mob-note">אין לך הרשאה לקבלת סחורה. הבעלים יכול להוסיף אותה במסך ההרשאות.</p></div>`; return; }
     const box = $(".rcv");
-    const go = {"": home, new: newDoc, form: () => docForm(box, null), carton: () => carton(box, id), nolabel: () => noLabel(box, id), doc: () => docView(box, id),
+    const go = {"": flowStart, more: home, new: newDoc, form: () => docForm(box, null), carton: () => carton(box, id), nolabel: () => noLabel(box, id), doc: () => docView(box, id),
       check: () => dayCheck(box), admin: () => admin(box, id || "sup"), labels: () => labels(box)}[sub || ""];
-    if (!go) return home(box);
+    if (!go) return flowStart(box);
     return go(box);
+  }
+
+  /* =====================================================================================
+     מסך קבלה אחד (0120, אפי 02/12): ספק → הודעות + שאלה → מסמכים → קרטונים → שאלות הטופס → שליחה.
+     הטופס = תבנית הבטיחות של הספק (form_templates, recv_*). הקבלה (receipts) והטופס (form_entries) נשמרים יחד ומקושרים.
+     ===================================================================================== */
+  let F = null;                                     // מצב הקבלה הנוכחית (נשמר עד השליחה)
+  const uuidv4 = () => (crypto.randomUUID ? crypto.randomUUID() : "x" + Date.now().toString(16) + Math.random().toString(16).slice(2));
+  const isoToday = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const photoPath = () => `${STORE.tenant_id}/${STORE.id}/${isoToday().slice(0, 7)}/${uuidv4()}.jpg`;
+  async function recvTemplates() {
+    if (D.tpls) return D.tpls;
+    const {data} = await sb.from("form_templates").select("id,code,short,title,definition,needs_signature").eq("tenant_id", STORE.tenant_id)
+      .eq("status", "active").like("code", "recv\\_%").order("sort_order");
+    return (D.tpls = data || []);
+  }
+  const tplOf = code => (D.tpls || []).find(t => t.code === code);
+  const formsOf = s => (s.recv_forms || []).filter(c => tplOf(c));
+  const step = (n, title) => `<div class="rf-step"><span class="num">${n}/5</span> ${esc(title)}</div>`;
+  const rfBack = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "← " + label; b.onclick = fn; return b; };
+
+  /* ---------- 1. בחירת ספק ---------- */
+  async function flowStart(box) {
+    box = box || $(".rcv");
+    await recvTemplates();
+    const since = new Date(Date.now() - 21 * 864e5).toISOString();
+    const [{data: rec}, chk, pc] = await Promise.all([
+      sb.from("receipts").select("supplier_id,received_at").eq("store_id", STORE.id).gte("received_at", since).order("received_at", {ascending: false}).limit(400),
+      D.me.admin ? rpc("receiving_day_check", {p_store_id: STORE.id}).catch(() => null) : null,
+      D.me.admin ? rpc("receiving_pending_cartons", {p_store_id: STORE.id}).catch(() => 0) : 0]);
+    const score = {}; (rec || []).forEach((r, i) => { score[r.supplier_id] = (score[r.supplier_id] || 0) + 1 + (i < 40 ? 2 : 0); });
+    const open = RCV.openCount(chk), labelsN = ((chk && chk.pending_labels) || 0) + (+pc || 0);
+    box.innerHTML = `<h2>קבלת סחורה</h2>${step(1, "מאיזה ספק?")}
+      <div class="pc-top"><input type="search" id="fq" placeholder="חיפוש ספק" autocomplete="off" aria-label="חיפוש ספק"></div>
+      <div class="mob-list" id="fl"></div>
+      ${D.me.admin ? `<div class="rf-more"><a href="#receiving:check" class="${open ? "rf-warn" : ""}">סוף יום${open ? ` (<span class="num">${open}</span>)` : ""}</a>
+        <a href="#receiving:labels" class="${labelsN ? "rf-warn" : ""}">מדבקות${labelsN ? ` (<span class="num">${labelsN}</span>)` : ""}</a>
+        <a href="#receiving:admin">ספקים</a><a href="#receiving:more">עוד</a></div>` : ""}`;
+    const kinds = s => formsOf(s).map(c => tplOf(c).short.replace(/^קבלת (סחורה )?/, "")).join(" · ") || "לבחור טופס";
+    const draw = () => {
+      const q = $("#fq").value.trim();
+      let rows = D.sup.filter(s => s.active && (!q || s.name.includes(q)));
+      rows.sort((a, b) => (score[b.id] || 0) - (score[a.id] || 0) || a.name.localeCompare(b.name, "he"));
+      if (!q) rows = rows.filter(s => score[s.id]).slice(0, 10);
+      $("#fl").innerHTML = (!q && rows.length ? `<span class="mut rf-sm">מגיעים לאחרונה</span>` : "")
+        + rows.slice(0, 40).map(s => `<button class="mcard" type="button" data-s="${s.id}"><b>${esc(s.name)}</b><span class="mut">${esc(kinds(s))}</span></button>`).join("")
+        || `<div class="empty">${q ? "לא נמצא ספק כזה" : "להקליד שם ספק"}</div>`;
+      $$("#fl [data-s]").forEach(b => b.onclick = () => flowSupplier(box, D.sup.find(s => s.id === b.dataset.s)));
+    };
+    $("#fq").oninput = draw; draw();
+  }
+
+  /* ---------- 2. הודעות על הספק + איזה טופס ---------- */
+  async function flowSupplier(box, sup) {
+    F = {sup, form: null, pages: [], parse: null, doc: null, lines: [], answers: {}, regions: [], client_id: uuidv4()};
+    const {data: notes} = await sb.from("supplier_notes").select("id,note,created_by_name,created_at").eq("supplier_id", sup.id).eq("status", "open").order("created_at");
+    const forms = formsOf(sup);
+    const meat = forms.includes("recv_meat") && forms.length > 1;
+    box.innerHTML = `<h2>${esc(sup.name)}</h2>${step(2, (notes || []).length ? "הודעה על הספק" : "איזה סחורה?")}
+      <div id="fn" class="mob-list">${(notes || []).map(n => `<div class="rf-note" data-n="${n.id}"><b>הודעה מ${esc(n.created_by_name || "המנהל")}</b>
+        <span>${esc(n.note)}</span><span class="mut rf-sm num">${when(n.created_at)}</span><button class="btn amber" type="button">בוצע</button></div>`).join("")}</div>
+      <div id="fk"></div>`;
+    box.prepend(rfBack("ספק אחר", () => flowStart(box)));
+    const pending = new Set((notes || []).map(n => n.id));
+    $$("#fn [data-n]").forEach(el => el.querySelector("button").onclick = async ev => {
+      ev.target.disabled = true;
+      try { await rpc("receiving_note_done", {p_note: el.dataset.n}); pending.delete(el.dataset.n); el.classList.add("done"); ev.target.textContent = "בוצע ✓"; kind(); }
+      catch (e) { ev.target.disabled = false; fail(e); }
+    });
+    const choose = list => {
+      $("#fk").innerHTML = `<p class="rf-q">איזה סחורה הגיעה?</p><div class="mob-list">${list.map(c => `<button class="mcard" type="button" data-c="${c}"><b>${esc(tplOf(c).short)}</b></button>`).join("")}</div>`;
+      $$("#fk [data-c]").forEach(b => b.onclick = async () => {
+        if (!forms.length && D.me.admin) {          // ספק בלי טופס: מנהל הקבלה – נזכר לפעם הבאה
+          await sb.from("suppliers").update({recv_forms: [b.dataset.c]}).eq("id", sup.id); sup.recv_forms = [b.dataset.c];
+        }
+        go(b.dataset.c);
+      });
+    };
+    const go = code => { F.form = tplOf(code); flowDocs(box); };
+    function kind() {
+      if (pending.size) { $("#fk").innerHTML = `<p class="mut">קודם לסמן "בוצע" בכל הודעה.</p>`; return; }
+      if (meat) {
+        $("#fk").innerHTML = `<p class="rf-q">יש בתעודה מוצרי בשר / מוצא מן החי?</p>
+          <div class="rcv-row2"><button class="btn mob-big" type="button" id="fy">כן</button><button class="btn mob-big" type="button" id="fno2">לא</button></div>`;
+        $("#fy").onclick = () => go("recv_meat");
+        $("#fno2").onclick = () => { const rest = forms.filter(c => c !== "recv_meat"); rest.length === 1 ? go(rest[0]) : choose(rest); };
+      } else if (forms.length === 1) { if (!(notes || []).length) return go(forms[0]); $("#fk").innerHTML = `<button class="btn amber mob-big" type="button" id="fgo">המשך</button>`; $("#fgo").onclick = () => go(forms[0]); }
+      else choose(forms.length ? forms : D.tpls.map(t => t.code));
+    }
+    kind();
+  }
+
+  /* ---------- 3. צילום המסמכים (כמה דפים) ---------- */
+  function flowDocs(box) {
+    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(3, "צילום המסמכים")}
+      <p class="mut" style="margin:0">תעודת משלוח / חשבונית, וגם תעודה וטרינרית ותעודת כשרות אם הן בדף נפרד – כל דף בצילום.</p>
+      <div class="rf-thumbs" id="ft"></div>
+      <label class="btn mob-big rf-add">+ צילום דף<input type="file" accept="image/*" capture="environment" id="fpc" hidden></label>
+      <label class="link rcv-pages">לבחור מהגלריה<input type="file" accept="image/*,application/pdf" multiple id="fpg" hidden></label>
+      <button class="btn amber mob-big" type="button" id="fgo3">המשך</button>`;
+    box.prepend(rfBack(F.form.short, () => flowSupplier(box, F.sup)));
+    const draw = () => {
+      $("#ft").innerHTML = F.pages.map((p, i) => `<span class="rf-th"><img src="${p.url}" alt="דף ${i + 1}"><b class="num">${i + 1}</b>${p.path ? "" : `<i class="rf-up">מעלה…</i>`}
+        <button type="button" class="rf-x" data-x="${i}" aria-label="מחיקת דף">×</button></span>`).join("");
+      $$("#ft [data-x]").forEach(b => b.onclick = () => { F.pages.splice(+b.dataset.x, 1); draw(); });
+    };
+    const add = async files => {
+      for (const f of [...files].slice(0, 8 - F.pages.length)) {
+        const isPdf = f.type === "application/pdf";
+        const p = {data: isPdf ? await fileB64(f) : await shrink(f), media: isPdf ? "application/pdf" : "image/jpeg", path: null};
+        p.url = isPdf ? "" : p.data; F.pages.push(p); draw();
+        if (!isPdf) {
+          const path = photoPath(), blob = await (await fetch(p.data)).blob();
+          const {error} = await sb.storage.from("safety").upload(path, blob, {contentType: "image/jpeg", upsert: false});
+          if (error) toast("הדף לא נשמר: " + error.message); else p.path = path;
+          draw();
+        }
+      }
+    };
+    $("#fpc").onchange = $("#fpg").onchange = e => { add(e.target.files); e.target.value = ""; };
+    $("#fgo3").onclick = () => {
+      if (!F.pages.length && !confirm("בלי צילום של התעודה? הטופס יישלח בלי מסמכים.")) return;
+      if (F.pages.some(p => p.media !== "application/pdf" && !p.path)) return toast("מחכים שהדפים יעלו…");
+      // הקריאה רצה ברקע בזמן שהעובד ממשיך
+      F.parse = F.pages.length ? sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, images: F.pages.slice(0, 5).map(p => ({data: p.data, media_type: p.media}))}})
+        .then(async ({data, error}) => {
+          if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);
+          return data;
+        }).catch(() => null) : Promise.resolve(null);
+      flowCartons(box);
+    };
+    draw();
+  }
+
+  /* ---------- 4. קרטונים לפי שורות התעודה ---------- */
+  const supItems = () => D.items.filter(i => i.supplier_id === F.sup.id && i.active);
+  const learned = it => !!(it && it.label_status === "approved" && it.label_rule);
+  function lineItem(l) {
+    const items = supItems(), code = String(l.code || "").trim(), bc = String(l.barcode || "").replace(/\D/g, "");
+    return items.find(i => code && i.code === code) || items.find(i => bc && i.barcode === bc) || items.find(i => l.name && i.doc_name === l.name) || null;
+  }
+  async function flowCartons(box) {
+    box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(4, "מה הגיע – קרטונים")}<div id="fc"><div class="empty">קורא את התעודה…</div></div>`;
+    box.prepend(rfBack("מסמכים", () => flowDocs(box)));
+    if (!F.doc) {
+      const res = await F.parse;
+      if (res && res.ok) {
+        F.doc = RCV.normalizeParsed(res.doc); F.docRaw = res.doc;
+        F.lines = F.doc.lines.map(l => Object.assign({}, l, {cartons: []}));
+        F.lines.forEach(l => { const it = lineItem(l); l.supplier_item_id = it ? it.id : null; });
+        await cropRegions(res.doc.documents || []);
+      } else {
+        F.doc = {doc_type: "delivery", doc_no: "", lines: []};
+        if (F.pages.length) toast((res && res.message) || "התעודה לא נקראה – מוסיפים שורות ידנית");
+      }
+    }
+    drawCartons(box);
+  }
+  function drawCartons(box) {
+    const el = $("#fc"); if (!el) return;
+    const any = F.lines.length;
+    el.innerHTML = `${F.doc.doc_no ? `<p class="mut rf-sm">${F.doc.doc_type === "invoice" ? "חשבונית" : "תעודה"} <span class="num">${esc(F.doc.doc_no)}</span>${F.doc.handwritten ? ` · בכתב יד: ${esc(F.doc.handwritten)}` : ""}</p>` : ""}
+      <div class="mob-list">${F.lines.map((l, i) => { const it = itemOf(l.supplier_item_id), ok = learned(it), n = l.cartons.length;
+        return `<div class="rf-line" data-i="${i}"><span class="pc-h"><b>${esc(l.name || (it && it.doc_name) || l.code || "שורה")}</b>
+          <span class="rf-pill ${ok ? "ok" : "new"}">${ok ? "מוכר" : "מדבקה חדשה"}</span></span>
+          <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}</span>
+          <div class="rf-lb">${ok ? `<button class="btn" type="button" data-scan="${i}">סריקה</button>` : `<button class="btn amber" type="button" data-photo="${i}">צלם מדבקה</button>`}
+            <button class="btn ghost" type="button" data-nolabel="${i}">בלי מדבקה</button></div></div>`; }).join("")
+        || `<p class="mut">לא נקראו שורות מהתעודה. מוסיפים את מה שהגיע:</p>`}</div>
+      <button class="btn ghost" type="button" id="faddl">+ מוצר</button>
+      ${any ? `<button class="btn mob-big" type="button" id="fscan">סריקת קרטונים</button>` : ""}
+      <div id="fcam"></div>
+      <button class="btn amber mob-big" type="button" id="fgo4">המשך לשאלות</button>`;
+    $$("#fc [data-scan]").forEach(b => b.onclick = () => scanCartons(+b.dataset.scan));
+    $("#fc #fscan") && ($("#fscan").onclick = () => scanCartons(null));
+    $$("#fc [data-photo]").forEach(b => b.onclick = () => photoLabel(+b.dataset.photo));
+    $$("#fc [data-nolabel]").forEach(b => b.onclick = () => noLabelCarton(+b.dataset.nolabel));
+    $("#faddl").onclick = () => addLine(box);
+    $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); flowQuestions(box); };
+  }
+  function addLine(box) {
+    const el = $("#fcam");
+    el.innerHTML = `<div class="pcard"><b>איזה מוצר?</b><input id="fai" list="fail" placeholder="שם המוצר"><datalist id="fail">${supItems().map(i => `<option value="${esc(i.doc_name)}">`).join("")}</datalist>
+      <div class="rcv-2"><label>ק"ג<input id="fak" inputmode="decimal" class="num"></label><label>יחידות<input id="fau" inputmode="decimal" class="num"></label></div>
+      <button class="btn amber" type="button" id="faok">הוספה</button></div>`;
+    $("#faok").onclick = () => {
+      const nm = $("#fai").value.trim(); if (!nm) return toast("חסר שם מוצר");
+      const it = supItems().find(i => i.doc_name === nm);
+      F.lines.push({name: nm, code: it ? it.code || "" : "", qty_kg: RCV.num($("#fak").value), units: RCV.num($("#fau").value), supplier_item_id: it ? it.id : null, cartons: []});
+      el.innerHTML = ""; drawCartons(box);
+    };
+  }
+  /* סריקה רציפה: כל קרטון נשייך לשורה לפי המבנה שנלמד; לא מזוהה → בוחרים שורה ומצלמים מדבקה */
+  function scanCartons(only) {
+    const el = $("#fcam");
+    el.innerHTML = `<div id="fcb"></div><div id="fcr"></div>`;
+    later(() => camBox($("#fcb"), code => onScan(code, only), "ברקוד הקרטון בתוך המסגרת"));
+  }
+  const allCartons = () => F.lines.flatMap(l => l.cartons);
+  async function onScan(code, only) {
+    const raw = RCV.clean(code), out = $("#fcr"); if (!out) return;
+    if (allCartons().some(c => c.carton_barcode === raw)) { out.innerHTML = `<p class="tag-err">הקרטון הזה כבר נסרק עכשיו</p>`; return; }
+    try { const s = await rpc("receiving_carton_seen", {p_store_id: STORE.id, p_barcode: raw}); if (s.seen) { out.innerHTML = `<p class="tag-err">הקרטון כבר נקלט (${esc(s.supplier)} · ${when(s.at)})</p>`; return; } }
+    catch (e) { return fail(e); }
+    const m = RCV.matchCarton(raw, supItems().filter(learned), D.libs);
+    let i = m.item ? F.lines.findIndex(l => l.supplier_item_id === m.item.id) : -1;
+    if (i < 0 && only != null && m.item && F.lines[only] && !F.lines[only].supplier_item_id) i = only;
+    if (i >= 0) {
+      const p = m.parsed || {};
+      F.lines[i].cartons.push({carton_barcode: raw, qty_kg: p.kg, lot: p.lot || null, expires_on: p.expires || null, produced_on: p.produced || null});
+      out.innerHTML = `<p class="ok-msg">✓ ${esc(F.lines[i].name || m.item.doc_name)}${p.kg != null ? " · " + esc(kg(p.kg)) : ""}</p>`;
+      if (navigator.vibrate) navigator.vibrate(60);
+      return drawCount();
+    }
+    // לא מזוהה: לאיזו שורה? ואז צילום המדבקה כדי ללמוד אותה
+    out.innerHTML = `<div class="pcard none"><b>קרטון לא מוכר – מאיזה מוצר?</b><span class="num mut">${esc(raw)}</span>
+      <div class="mob-list">${F.lines.map((l, j) => `<button class="mcard" type="button" data-j="${j}"><b>${esc(l.name || l.code)}</b></button>`).join("")}</div></div>`;
+    $$("#fcr [data-j]").forEach(b => b.onclick = () => photoLabel(+b.dataset.j, raw));
+  }
+  function drawCount() { $$(".rf-line").forEach(el => { const l = F.lines[+el.dataset.i], n = l.cartons.length, s = el.querySelector(".mut");
+    if (s) s.innerHTML = `${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}`; }); }
+  /* צילום מדבקה אחת: הברקוד מהצילום (או מהסריקה) + הקריאה של המדבקה → המבנה נלמד ונשלח לאישור מנהל הקבלה */
+  function photoLabel(i, rawFromScan) {
+    const l = F.lines[i], el = $("#fcam");
+    if (typeof camStop === "function") camStop();
+    el.innerHTML = `<div class="pcard"><b>צילום מדבקה – ${esc(l.name || l.code)}</b><span class="mut">מקרוב, שהברקוד והכיתוב יהיו חדים</span>
+      <label class="btn amber mob-big">צילום<input type="file" accept="image/*" capture="environment" id="flp" hidden></label><div id="flr"></div></div>`;
+    $("#flp").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      $("#flr").innerHTML = `<div class="empty">קורא את המדבקה…</div>`;
+      try {
+        const data = await shrink(f), path = photoPath();
+        const up = sb.storage.from("safety").upload(path, await (await fetch(data)).blob(), {contentType: "image/jpeg", upsert: false});
+        let raw = rawFromScan || await barcodeFromImage(data);
+        const {data: res} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, mode: "label", images: [{data, media_type: "image/jpeg"}]}}).catch(() => ({data: null}));
+        const lb = res && res.ok ? res.label : {};
+        if (!raw && lb.barcode_digits && lb.barcode_digits.length) raw = lb.barcode_digits.slice().sort((a, b) => b.length - a.length)[0];
+        const {error: ue} = await up; if (ue) throw ue;
+        const it = itemOf(l.supplier_item_id);
+        const g = raw ? RCV.parseGs1(raw) : null;
+        const rule = g && g.gtin ? {kind: "gs1"} : raw ? RCV.learnRule(raw, [it && it.code, it && it.barcode, l.code, l.barcode], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on)) : null;
+        const c = {carton_barcode: raw ? RCV.clean(raw) : null, qty_kg: lb.net_kg != null ? lb.net_kg : null, lot: lb.lot || null,
+          expires_on: RCV.dateISO(lb.expires_on), produced_on: RCV.dateISO(lb.produced_on), label_photo: path, label_pending: true,
+          label_parse: {raw: raw || null, how: "photo", parsed: {kg: lb.net_kg, lot: lb.lot, expires: lb.expires_on, produced: lb.produced_on}, label: lb, rule}};
+        if (c.carton_barcode && allCartons().some(x => x.carton_barcode === c.carton_barcode)) c.carton_barcode = null;
+        l.cartons.push(c);
+        $("#flr").innerHTML = `<p class="ok-msg">✓ נשמר${lb.net_kg != null ? " · " + esc(kg(lb.net_kg)) : ""}${lb.expires_on ? " · תוקף " + esc(lb.expires_on) : ""}</p>
+          <p class="mut rf-sm">${rule ? "המבנה נלמד – מנהל הקבלה יאשר, ובפעם הבאה רק סורקים." : "לא נמצא ברקוד שאפשר ללמוד ממנו – מנהל הקבלה יבדוק."}</p>`;
+        drawCount();
+      } catch (err) { $("#flr").innerHTML = `<p class="tag-err">${esc(err.message || "הצילום לא נשמר")} – לנסות שוב</p>`; }
+    };
+  }
+  async function barcodeFromImage(dataUrl) {
+    if (!("BarcodeDetector" in window)) return null;
+    try {
+      const img = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const r = await new BarcodeDetector({formats: await BarcodeDetector.getSupportedFormats()}).detect(img);
+      return r.length ? r.map(x => x.rawValue).sort((a, b) => RCV.digits(b).length - RCV.digits(a).length)[0] : null;
+    } catch (e) { return null; }
+  }
+  function noLabelCarton(i) {
+    const l = F.lines[i], el = $("#fcam");
+    if (typeof camStop === "function") camStop();
+    el.innerHTML = `<div class="pcard"><b>קרטון בלי מדבקה – ${esc(l.name || l.code)}</b>
+      <div class="rcv-2"><label>משקל מוערך (ק"ג)<input id="fnk" inputmode="decimal" class="num"></label><label>כמה קרטונים<input id="fnn" inputmode="numeric" class="num" value="1"></label></div>
+      <button class="btn amber" type="button" id="fnok">הוספה</button></div>`;
+    $("#fnok").onclick = () => {
+      const k = RCV.num($("#fnk").value), n = Math.max(1, Math.min(50, parseInt($("#fnn").value, 10) || 1));
+      for (let j = 0; j < n; j++) l.cartons.push({carton_barcode: null, qty_kg: k, estimated: true});
+      el.innerHTML = ""; drawCount();
+    };
+  }
+
+  /* חיתוך מה שזוהה (וטרינרית / משרד הבריאות / כשרות) מתוך הצילום, ושמירת הקטע לטופס */
+  async function cropRegions(docs) {
+    F.regions = [];
+    for (const d of docs) {
+      const pg = F.pages[(+d.page || 1) - 1];
+      const r = {kind: d.kind, value: d.value || null, issuer: d.issuer || null, valid_until: d.valid_until || null, note: d.note || null, page: +d.page || 1, box: d.box || null, crop: null};
+      if (pg && pg.media === "image/jpeg" && Array.isArray(d.box) && d.box.length === 4) {
+        try {
+          const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = pg.data; });
+          const [x0, y0, x1, y1] = RCV.cropBox(d.box);
+          const cv = document.createElement("canvas"), W = img.width, H = img.height;
+          cv.width = Math.max(1, Math.round((x1 - x0) * W)); cv.height = Math.max(1, Math.round((y1 - y0) * H));
+          cv.getContext("2d").drawImage(img, x0 * W, y0 * H, cv.width, cv.height, 0, 0, cv.width, cv.height);
+          const path = photoPath(), blob = await new Promise(ok => cv.toBlob(ok, "image/jpeg", 0.85));
+          const {error} = await sb.storage.from("safety").upload(path, blob, {contentType: "image/jpeg", upsert: false});
+          if (!error) { r.crop = path; r.cropUrl = cv.toDataURL("image/jpeg", 0.7); }
+        } catch (e) { /* בלי חיתוך – הדף המלא בטופס */ }
+      }
+      F.regions.push(r);
+    }
+  }
+
+  /* ---------- 5. שאלות הטופס + שליחה ---------- */
+  const REGION_HE = {vet: "תעודה וטרינרית", moh: "אישור משרד הבריאות", kosher: "כשרות"};
+  function flowQuestions(box) {
+    const def = (F.form.definition || {}).fields || [], A = F.answers;
+    A.supplier = F.sup.name;
+    const docField = def.find(f => f.type === "photos" && /invoice|doc$/.test(f.id) && f.required) || def.find(f => f.type === "photos");
+    if (docField) A[docField.id] = F.pages.filter(p => p.path).map(p => p.path);
+    // מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet)
+    const regionsFor = id => F.regions.filter(r => (id === "kosher" && r.kind === "kosher") || (id === "vet" && (r.kind === "vet" || r.kind === "moh")));
+    def.filter(f => f.type === "yesno").forEach(f => {
+      const rs = regionsFor(f.id); if (!rs.length || A[f.id] != null) return;
+      A[f.id] = "yes";
+      A[f.id + "_note"] = "זוהה: " + rs.map(r => REGION_HE[r.kind] + (r.value ? " " + r.value : "") + (r.issuer ? " (" + r.issuer + ")" : "")).join(" · ");
+      A[f.id + "_photos"] = rs.filter(r => r.crop).map(r => r.crop);
+    });
+    def.filter(f => f.type === "photos" && f !== docField).forEach(f => {
+      const kind = /kosher/.test(f.id) ? "kosher" : /vet/.test(f.id) ? "vet" : null;
+      const crops = F.regions.filter(r => r.crop && (r.kind === kind || (kind === "vet" && r.kind === "moh"))).map(r => r.crop);
+      if (crops.length && !(A[f.id] || []).length) A[f.id] = crops;
+    });
+    const qs = def.filter(f => !["supplier"].includes(f.type) && f !== docField);
+    box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(5, "שאלות ושליחה")}
+      ${F.regions.length ? `<div class="mob-list">${F.regions.map(r => `<div class="rf-reg">${r.cropUrl ? `<img src="${r.cropUrl}" alt="">` : ""}<span><b>${REGION_HE[r.kind]}</b> <span class="ok-msg">זוהתה</span>
+        <span class="mut num">${esc([r.value, r.issuer, r.valid_until && "בתוקף עד " + r.valid_until].filter(Boolean).join(" · "))}</span></span></div>`).join("")}</div>` : ""}
+      <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
+        <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
+        <p id="fqe" class="tag-err" role="alert"></p>
+        <button class="btn amber mob-big" type="submit" id="fqs">שליחה</button></form>`;
+    box.prepend(rfBack("קרטונים", () => { box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(4, "מה הגיע – קרטונים")}<div id="fc"></div>`; box.prepend(rfBack("מסמכים", () => flowDocs(box))); drawCartons(box); }));
+    $("#fqf").addEventListener("click", e => { const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
+      $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
+    $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value; if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; });
+    $("#fqf").addEventListener("change", async e => {
+      const t = e.target; if (t.type !== "file" || !t.files.length) return;
+      const key = t.dataset.ph; t.disabled = true;
+      for (const f of t.files) { try { const path = photoPath(); const {error} = await sb.storage.from("safety").upload(path, await (await fetch(await shrink(f))).blob(), {contentType: "image/jpeg"});
+        if (error) throw error; (A[key] = A[key] || []).push(path); } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
+      t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`;
+    });
+    $("#fqf").onsubmit = e => { e.preventDefault(); flowSubmit(box, qs); };
+  }
+  function fieldHtml(f, A) {
+    const hint = f.hint ? `<span class="mut rf-sm">${esc(f.hint)}</span>` : "";
+    if (f.type === "section") return `<h3>${esc(f.label)}</h3>`;
+    if (f.type === "yesno") return `<div class="rf-yn"><b>${esc(f.label)}</b>${hint}<div class="rcv-row2">
+        <button type="button" class="btn ${A[f.id] === "yes" ? "on" : ""}" data-yn="${f.id}:yes">כן</button><button type="button" class="btn ${A[f.id] === "no" ? "on" : ""}" data-yn="${f.id}:no">לא</button></div>
+        ${A[f.id + "_note"] ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}
+        <label data-no="${f.id}" ${A[f.id] === "no" ? "" : "hidden"}>מה הבעיה?<input data-note="${f.id}" value="${esc(A[f.id + "_note"] && A[f.id] === "no" ? A[f.id + "_note"] : "")}">
+          ${f.photo_on_no ? `<span class="btn ghost">צילום הליקוי<input type="file" accept="image/*" capture="environment" data-ph="${f.id}_photos" hidden></span><span class="rf-phn mut"></span>` : ""}</label></div>`;
+    if (f.type === "number") return `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ""}${hint}<input data-f="${f.id}" inputmode="decimal" class="num" value="${esc(A[f.id] || "")}"></label>`;
+    if (f.type === "photos") return `<label class="rf-phl">${esc(f.label)}${hint}<span class="btn ghost">צילום<input type="file" accept="image/*" capture="environment" multiple data-ph="${f.id}" hidden></span>
+        <span class="rf-phn mut">${(A[f.id] || []).length ? `${A[f.id].length} תמונות${F.regions.some(r => (A[f.id] || []).includes(r.crop)) ? " (נחתך מהמסמך)" : ""}` : ""}</span></label>`;
+    if (f.type === "choice") return `<label>${esc(f.label)}${hint}<select data-f="${f.id}"><option value=""></option>${(f.options || []).map(o => `<option ${A[f.id] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+    return `<label>${esc(f.label)}${hint}<input data-f="${f.id}" value="${esc(A[f.id] || "")}"></label>`;
+  }
+  async function flowSubmit(box, qs) {
+    const A = F.answers, err = t => { $("#fqe").textContent = t; };
+    const missing = qs.filter(f => (f.type === "yesno" || f.type === "number" || f.required) && f.type !== "section"
+      && (A[f.id] == null || A[f.id] === "" || (Array.isArray(A[f.id]) && !A[f.id].length))).map(f => f.label);
+    if (missing.length) return err("חסר למלא: " + missing.join(", "));
+    const btn = $("#fqs"); btn.disabled = true; btn.textContent = "שולח…";
+    try {
+      // 1. הטופס (רשומת הבטיחות). בשליחה חוזרת אחרי תקלה – לא שולחים שוב מה שכבר נשמר
+      if (!F.fe) {
+        const {data: fe0, error: fe1} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: F.form.id,
+          for_date: isoToday(), answers: A, client_id: F.client_id}).select("id,no,has_deviation,status").single();
+        if (fe1 && !/duplicate|unique/i.test(fe1.message || "")) throw fe1;
+        F.fe = fe0 || {id: null};
+      }
+      const fe = F.fe.id ? F.fe : null;
+      // 2. הקבלה (שורות → מלאי), אם יש שורות
+      let rid = F.rid || null;
+      const lines = F.lines.filter(l => l.name || l.code);
+      if (lines.length && !rid) {
+        const d = F.doc || {};
+        const r = await rpc("receiving_save_receipt", {p_store_id: STORE.id, p_doc: {supplier_id: F.sup.id, doc_type: d.doc_type || "delivery",
+          doc_no: d.doc_no || null, doc_date: d.doc_date || null, ref_doc_nos: d.ref_doc_nos || [], source: F.pages.length ? "photo" : "manual",
+          status: "received", notes: $("#fqn").value, total: d.total, lines: lines.map(l => ({supplier_item_id: l.supplier_item_id || null, code: l.code,
+            barcode: l.barcode, name: l.name, qty_kg: l.qty_kg, units: l.units, price_per_kg: l.price_per_kg, unit_price: l.unit_price,
+            line_total: l.line_total, lot: l.lot, expires_on: l.expires_on, produced_on: l.produced_on, notes: l.notes}))}});
+        rid = F.rid = r.id;
+      }
+      if (rid) {
+        if (!F.attached) {
+          await rpc("receiving_attach", {p_receipt: rid, p_form_entry: fe ? fe.id : null, p_photos: F.pages.filter(p => p.path).map(p => p.path),
+            p_regions: F.regions.map(({cropUrl, ...x}) => x)});
+          F.attached = true;
+        }
+        // 3. הקרטונים לשורות (השורה ה-i שנשלחה = line_no i+1)
+        const {data: rows} = await sb.from("receipt_lines").select("id,line_no").eq("receipt_id", rid).order("line_no");
+        for (const [i, l] of lines.entries()) {
+          if (!l.cartons.length || !rows[i] || l.cartonsSaved) continue;
+          await rpc("receiving_add_cartons", {p_line: rows[i].id, p_cartons: l.cartons});
+          l.cartonsSaved = true;
+        }
+      }
+      const pend = lines.reduce((a, l) => a + l.cartons.filter(c => c.label_pending).length, 0);
+      F = null; await load(true);
+      box.innerHTML = `<h2>נשלח</h2><div class="mob-note"><b>הקבלה נקלטה.</b>
+        ${fe ? `<p>הטופס נשמר · מספר <span class="num">${fe.no}</span>${fe.has_deviation ? " · <b>נרשמה חריגה ונשלחה התראה למנהל</b>" : ""}${fe.status === "submitted" ? " · ממתין לחתימת מנהל" : ""}</p>` : ""}
+        ${rid ? `<p><span class="num">${lines.length}</span> שורות, <span class="num">${lines.reduce((a, l) => a + l.cartons.length, 0)}</span> קרטונים${pend ? ` · <span class="num">${pend}</span> מדבקות חדשות לאישור מנהל` : ""}</p>` : ""}</div>
+        ${rid ? `<a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a>` : ""}
+        <a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
+    } catch (e) {
+      btn.disabled = false; btn.textContent = "שליחה"; err((e && e.message) || "השליחה נכשלה – לנסות שוב");
+    }
   }
 
   /* ---------- בית ---------- */
@@ -622,12 +1037,48 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const {data: ls} = await sb.from("receipt_lines").select("id,receipt_id,qty_kg,lot,expires_on,produced_on,carton_barcode,label_parse,notes,created_at,receipts(supplier_id,store_id)")
       .eq("label_pending", true).order("created_at");
     const rows = (ls || []).filter(l => l.receipts && l.receipts.store_id === STORE.id);
-    box.innerHTML = `${back()}<h2>מדבקות לאישור</h2>
-      <div class="mob-list">${rows.map(l => { const lp = l.label_parse || {};
+    // 0120: מדבקות שצולמו בקבלה (קרטון לשורה בתעודה)
+    const {data: cs} = await sb.from("receipt_cartons").select("id,carton_barcode,qty_kg,lot,expires_on,produced_on,label_photo,label_parse,created_at,receipt_line_id,receipt_lines(supplier_item_id,name_on_doc,code,receipts(supplier_id,store_id))")
+      .eq("label_pending", true).order("created_at");
+    const crows = (cs || []).filter(c => c.receipt_lines && c.receipt_lines.receipts && c.receipt_lines.receipts.store_id === STORE.id);
+    box.innerHTML = `${back("", "קבלת סחורה")}<h2>מדבקות לאישור</h2>
+      <div class="mob-list">${crows.map(c => { const lp = c.label_parse || {}, ln = c.receipt_lines;
+        return `<button class="mcard" type="button" data-c="${c.id}"><span class="pc-h"><b>${esc(supName(ln.receipts.supplier_id))}</b><span class="num">${when(c.created_at)}</span></span>
+          <span>${esc((itemOf(ln.supplier_item_id) || {}).doc_name || ln.name_on_doc || "")}</span>${parsedLine(lp.parsed)}
+          <span class="mut rf-sm">${lp.rule ? "המבנה נלמד – לאשר" : "לא נלמד מבנה – לבדוק"}</span></button>`; }).join("")}
+      ${rows.map(l => { const lp = l.label_parse || {};
         return `<button class="mcard" type="button" data-l="${l.id}"><span class="pc-h"><b>${esc(supName(l.receipts.supplier_id))}</b><span class="num">${when(l.created_at)}</span></span>
-          <span class="num mut">${esc(l.carton_barcode || lp.raw || "")}</span>${parsedLine(lp.parsed)}${l.notes ? `<span class="pc-s">${esc(l.notes)}</span>` : ""}</button>`; }).join("")
-        || `<p class="ok-msg">אין מדבקות שממתינות</p>`}</div>`;
+          <span class="num mut">${esc(l.carton_barcode || lp.raw || "")}</span>${parsedLine(lp.parsed)}${l.notes ? `<span class="pc-s">${esc(l.notes)}</span>` : ""}</button>`; }).join("")}
+        ${rows.length || crows.length ? "" : `<p class="ok-msg">אין מדבקות שממתינות</p>`}</div>`;
     $$("[data-l]").forEach(b => b.onclick = () => labelOne(box, rows.find(x => x.id === b.dataset.l)));
+    $$("[data-c]").forEach(b => b.onclick = () => cartonLabelOne(box, crows.find(x => x.id === b.dataset.c)));
+  }
+  /* מדבקה שצולמה בקבלה: התמונה, מה שנקרא, והמבנה שהוצע → אישור אחד */
+  async function cartonLabelOne(box, c) {
+    const lp = c.label_parse || {}, p = lp.parsed || {}, ln = c.receipt_lines, sid = ln.receipts.supplier_id, lb = lp.label || {};
+    let url = "";
+    if (c.label_photo) { const {data} = await sb.storage.from("safety").createSignedUrl(c.label_photo, 900); url = (data && data.signedUrl) || ""; }
+    const items = D.items.filter(i => i.supplier_id === sid);
+    const r = lp.rule;
+    box.innerHTML = `${back("labels", "מדבקות לאישור")}<h2>מדבקה חדשה</h2>
+      ${url ? `<img src="${esc(url)}" alt="צילום המדבקה" class="rf-lbl">` : ""}
+      <dl class="facts"><dt>ספק</dt><dd>${esc(supName(sid))}</dd><dt>שורה בתעודה</dt><dd>${esc(ln.name_on_doc || ln.code || "")}</dd>
+        <dt>ברקוד</dt><dd class="num" style="overflow-wrap:anywhere">${esc(lp.raw || c.carton_barcode || "לא נקרא")}</dd>
+        <dt>נקרא מהמדבקה</dt><dd>${esc([lb.product_name, p.kg != null && kg(p.kg), p.expires && "תוקף " + p.expires, p.produced && "ייצור " + p.produced, p.lot && "מנה " + p.lot, lb.producer].filter(Boolean).join(" · ")) || "—"}</dd></dl>
+      <form id="clf" class="rcv-form">
+        ${ln.supplier_item_id ? "" : `<label>המוצר<select id="cli" required><option value="">לבחור</option>${items.map(i => `<option value="${i.id}">${esc(i.doc_name)}</option>`).join("")}</select></label>`}
+        <div class="what">${r ? (r.kind === "gs1" ? "ברקוד GS1 תקני – נקרא לבד." : esc([`קוד במקום ${r.itemPos + 1}`, r.kgPos != null && `משקל במקום ${r.kgPos + 1}`,
+          r.expPos != null && "תוקף", (r.prodPos != null || r.dayPos != null) && "תאריך ייצור"].filter(Boolean).join(" · "))) : "לא נלמד מבנה (קוד המוצר לא נמצא בברקוד). אישור = המוצר מאושר בלי מבנה."}</div>
+        <div class="tbar"><a class="btn ghost mob-big" href="#receiving:labels">אחר כך</a><button class="btn amber mob-big" type="submit">אישור</button></div></form>`;
+    $("#clf").onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const it = $("#cli") ? $("#cli").value : null;
+        const res = await rpc("receiving_approve_carton_label", {p_carton: c.id, p_rule: r || null, p_supplier_item: it || null});
+        if (r && r.kind !== "gs1") { try { await rpc("receiving_share_label", {p_supplier_item_id: res.supplier_item_id}); } catch (e2) { /* לא חוסם */ } }
+        toast("אושר"); await load(true); labels(box);
+      } catch (e2) { fail(e2); }
+    };
   }
   function labelOne(box, l) {
     const lp = l.label_parse || {}, p = lp.parsed || {}, raw = l.carton_barcode || lp.raw || "", sid = l.receipts.supplier_id;
@@ -721,10 +1172,20 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (error) return fail(error.message.includes("duplicate") ? {message: "השם כבר קיים"} : error);
     closeSheet(); toast("נשמר"); await load(true); done();
   }
-  function editSup(id, done) {
-    const s = id ? D.sup.find(x => x.id === id) : {name: "", categories: [], active: true, mail_from: []};
+  async function editSup(id, done) {
+    const s = id ? D.sup.find(x => x.id === id) : {name: "", categories: [], recv_forms: [], active: true, mail_from: []};
+    const tpls = await recvTemplates();
+    const {data: notes} = id ? await sb.from("supplier_notes").select("id,note,status,created_by_name,created_at,done_by_name,done_at").eq("supplier_id", id)
+      .order("created_at", {ascending: false}).limit(10) : {data: []};
     openSheet(`<h2>${id ? "ספק" : "ספק חדש"}</h2><form id="es" class="rcv-form">
       <label>שם<input id="esn" value="${esc(s.name)}" required></label>
+      <span class="mut">טופס קבלה (יותר מאחד = העובד נשאל מה הגיע)</span>
+      <div class="rcv-cats">${tpls.map(t => `<label class="rcv-chk"><input type="checkbox" name="rf" value="${t.code}" ${(s.recv_forms || []).includes(t.code) ? "checked" : ""}> ${esc(t.short)}</label>`).join("")}</div>
+      ${id ? `<span class="mut">הודעה לעובד בקבלה הבאה (חייב לסמן "בוצע")</span>
+      <div class="rcv-2" style="grid-template-columns:1fr auto"><input id="esnote" placeholder="למשל: להחזיר לו את הקרטון משבוע שעבר"><button class="btn" type="button" id="esnadd">הוספה</button></div>
+      <div class="mob-list" id="esnl">${(notes || []).map(n => `<div class="rf-note ${n.status !== "open" ? "done" : ""}"><span>${esc(n.note)}</span>
+        <span class="mut rf-sm">${esc(n.created_by_name || "")} · <span class="num">${when(n.created_at)}</span>${n.status === "done" ? ` · בוצע: ${esc(n.done_by_name || "")} <span class="num">${when(n.done_at)}</span>` : n.status === "cancelled" ? " · בוטל" : ""}</span>
+        ${n.status === "open" ? `<button class="link" type="button" data-nc="${n.id}">ביטול</button>` : ""}</div>`).join("")}</div>` : ""}
       <span class="mut">מה הוא מביא</span>${catBoxes(s.categories, true)}
       <div class="rcv-2"><label>ח.פ / עוסק<input id="est" value="${esc(s.tax_id || "")}" inputmode="numeric" class="num"></label>
         <label>טלפון<input id="esp" value="${esc(s.phone || "")}" inputmode="tel" class="num" dir="ltr"></label></div>
@@ -732,7 +1193,15 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <label>הערות<textarea id="esx" rows="2">${esc(s.notes || "")}</textarea></label>
       <label class="rcv-chk"><input type="checkbox" id="esa" ${s.active ? "checked" : ""}> פעיל</label>
       <button class="btn amber mob-big" type="submit">שמירה</button></form>`);
+    if (id) {
+      $("#esnadd").onclick = async () => {
+        const t = $("#esnote").value.trim(); if (!t) return;
+        try { await rpc("receiving_note_add", {p_tenant: STORE.tenant_id, p_supplier: id, p_note: t, p_store: null}); toast("ההודעה תקפוץ בקבלה הבאה"); editSup(id, done); } catch (e) { fail(e); }
+      };
+      $$("#esnl [data-nc]").forEach(b => b.onclick = async () => { try { await rpc("receiving_note_cancel", {p_note: b.dataset.nc}); editSup(id, done); } catch (e) { fail(e); } });
+    }
     $("#es").onsubmit = e => { e.preventDefault(); upsert("suppliers", id, {name: $("#esn").value.trim(), categories: $$("#es [name=cat]:checked").map(x => x.value),
+      recv_forms: $$("#es [name=rf]:checked").map(x => x.value),
       tax_id: $("#est").value.trim() || null, phone: $("#esp").value.trim() || null, mail_from: $("#esm").value.split(/[,\s]+/).filter(Boolean), notes: $("#esx").value || null, active: $("#esa").checked}, done); };
   }
   function editRaw(id, done, preset) {
