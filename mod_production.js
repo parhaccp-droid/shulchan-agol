@@ -150,6 +150,232 @@ Object.assign(PC, (function () {
   return {sections, stState, planRow, mmss};
 })());
 
+/* ===================== מסך "סריקה" והוצאת בשר – לוגיקה טהורה (נבדקת ב-node: cloud/tests/production_scan_logic.test.js) =====================
+   מועתק מהאפליקציה (קוד מערכת 01/12): parseLabel / ruleParse / bestCode / findProduct / prodChoose / crateKey / msGroups / moGuess / FIFO. */
+const PX = (function () {
+  const clean = c => String(c == null ? "" : c).replace(/^'/, "").replace(/^\][A-Za-z]\d?/, "");
+  const digits = c => clean(c).replace(/\D/g, "");
+  const pad = n => String(n).padStart(2, "0");
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const mk = (y, m, d) => { const x = new Date(y, m - 1, d, 12); return (x.getMonth() === m - 1 && x.getDate() === d) ? iso(x) : null; };
+  const addDays = (s, n) => { if (!s) return ""; const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + (+n || 0)); return iso(d); };
+  const dmy = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : "";
+  const daysTo = (s, today) => s ? Math.round((new Date(s + "T12:00:00") - new Date((today || iso(new Date())) + "T12:00:00")) / 864e5) : null;
+  /* יום בשנה → תאריך. בלי ספרת שנה: השנה הנוכחית, ואם יוצא יותר מ-20 יום קדימה – שנה קודמת.
+     עם ספרת שנה: העשור הנוכחי, ואם יוצא אחרי השנה הבאה – עשור קודם. */
+  function doyDate(doy, yearDigit, today) {
+    const now = today ? new Date(today + "T12:00:00") : new Date();
+    doy = +doy; if (!(doy >= 1 && doy <= 366)) return null;
+    let y;
+    if (yearDigit == null || yearDigit === "") { y = now.getFullYear(); const d = new Date(y, 0, doy, 12); if (d - now > 20 * 864e5) y--; }
+    else { y = now.getFullYear() - (now.getFullYear() % 10) + (+yearDigit); if (y > now.getFullYear() + 1) y -= 10; }
+    return iso(new Date(y, 0, doy, 12));
+  }
+  function byFmt(s, fmt) {
+    if (!s) return null;
+    const f = String(fmt || "ddmmyy").toLowerCase();
+    let y, m, d;
+    if (f === "yyyymmdd") { y = +s.slice(0, 4); m = +s.slice(4, 6); d = +s.slice(6, 8); }
+    else if (f === "yymmdd") { y = 2000 + +s.slice(0, 2); m = +s.slice(2, 4); d = +s.slice(4, 6); }
+    else if (f === "ddmmyyyy") { d = +s.slice(0, 2); m = +s.slice(2, 4); y = +s.slice(4, 8); }
+    else { d = +s.slice(0, 2); m = +s.slice(2, 4); y = 2000 + +s.slice(4, 6); }
+    if (y < 2015 || y > 2045) return null;
+    return mk(y, m, d);
+  }
+  const fmtLen = (fmt, len) => fmt ? (String(fmt).toLowerCase().length) : (len || 6);
+
+  /* ---------- מוצר לפי קוד (findProduct) ----------
+     C = {products:[{code,name,sup,type,days,opts}], recv:[{c,name,sup}]} */
+  function findProduct(C, p) {
+    if (!p) return null;
+    const list = (C.products || []), item = String(p.item || ""), ean = String(p.ean || "");
+    if (item) { const x = list.find(q => q.code === item); if (x) return x; }
+    if (item.length >= 6) { const x = list.find(q => q.code.length > item.length && q.code.endsWith(item)); if (x) return x; }
+    if (ean) { const x = list.find(q => q.code === ean); if (x) return x; }
+    // מהתעודות: מוצר מזוהה בלי אפשרויות
+    const recv = C.recv || [];
+    const r = (ean && recv.find(q => q.c === ean)) || (item.length === 13 && recv.find(q => q.c === item))
+           || (item.length >= 7 && recv.find(q => q.c.length > item.length && q.c.endsWith(item)))
+           || (item.length >= 7 && recv.find(q => q.c === item));
+    if (r) return {code: r.c, name: r.name, sup: r.sup, days: 0, opts: [], fromRecv: true, type: ""};
+    return null;
+  }
+  const known = (C, item, ean) => !!findProduct(C, {item, ean});
+
+  /* ---------- כלל מדבקה (ruleParse) – חל רק אם קוד המוצר מוכר ---------- */
+  function ruleParse(C, d) {
+    for (const r of (C.rules || [])) {
+      if (!r || r.len !== d.length || r.itemPos == null) continue;
+      const item = d.substr(r.itemPos, r.itemLen);
+      const want = String(r.itemCode || r.code || "").replace(/\D/g, "");
+      if (!known(C, item) && !(want && (want === item || want.endsWith(item.replace(/^0+/, "")) && item.replace(/^0+/, "").length >= 4))) continue;
+      const out = {item, raw: d, rule: true};
+      if (want && !known(C, item) && known(C, want)) out.item = want;
+      if (r.kgPos != null) { const k = +d.substr(r.kgPos, r.kgLen) / (r.kgDiv || Math.pow(10, r.kgDec == null ? 2 : r.kgDec)); if (k > 0 && k < 100) out.kg = Math.round(k * 1000) / 1000; }
+      if (r.lotPos != null) out.lot = d.substr(r.lotPos, r.lotLen);
+      if (r.expPos != null) out.exp = byFmt(d.substr(r.expPos, fmtLen(r.expFmt, r.expLen)), r.expFmt || (r.expLen === 8 ? "ddmmyyyy" : "ddmmyy"));
+      if (r.prodPos != null) out.prod = byFmt(d.substr(r.prodPos, fmtLen(r.prodFmt, r.prodLen)), r.prodFmt || (r.prodLen === 8 ? "ddmmyyyy" : "ddmmyy"));
+      (r.dates || []).forEach(x => {
+        const v = byFmt(d.substr(x.pos, x.len || fmtLen(x.fmt)), x.fmt);
+        if (!v) return;
+        const role = x.role === "slaughter" ? "slaughter" : x.role === "frozen" ? "frozen" : x.role === "prod" ? "prod" : "exp";
+        out[role] = v;
+      });
+      if (r.dayPos != null) out.slaughter = out.slaughter || doyDate(d.substr(r.dayPos, 3), r.yearPos != null ? d[r.yearPos] : null, C.today);
+      if (out.prod && !out.exp && !out.slaughter) out.slaughter = out.prod;
+      out.dated = !!(out.prod || out.exp || out.slaughter);
+      return out;
+    }
+    return null;
+  }
+
+  /* ---------- פענוח ברקוד אחד (parseLabel) ---------- */
+  function parseLabel(C, raw) {
+    const d = digits(raw);
+    if (!d) return null;
+    let m;
+    // ברקת: ddmmyy | פריט 6 | משקל 5 | קרטון 2
+    if ((m = /^(\d{2})(\d{2})(\d{2})(\d{6})(\d{5})(\d{2})$/.exec(d)) && known(C, m[4])) {
+      const sl = mk(2000 + +m[3], +m[2], +m[1]), kg = +m[5] / 100;
+      if (sl && kg > 0) return {item: m[4], kg, lot: m[1] + m[2] + m[3] + m[6], slaughter: sl, dated: true, raw: d, fmt: "bareket19"};
+    }
+    // קורניש חן / עוף עוז: קידומת 2 | CID 4 | יום בשנה 3 | פריט 6 | משקל 4 | ביקורת
+    if ((m = /^(\d{2})(\d{4})(\d{3})(\d{6})(\d{4})(\d)$/.exec(d)) && known(C, m[4])) {
+      const sl = doyDate(m[3], null, C.today);
+      if (sl) return {item: m[4], cid: m[2], lot: m[2], kg: +m[5] / 100, slaughter: sl, dated: true, raw: d, fmt: "cornish20"};
+    }
+    // מילועוף (ריבוע): 1 | אצווה 5 | יום 3 | שנה 1 | פריט 7 | משקל 4 | ביקורת
+    if ((m = /^1(\d{5})(\d{3})(\d)(\d{7})(\d{4})(\d)$/.exec(d)) && known(C, m[4])) {
+      const sl = doyDate(m[2], m[3], C.today);
+      if (sl) return {item: m[4], lot: m[1], kg: +m[5] / 100, slaughter: sl, dated: true, raw: d, fmt: "milo22"};
+    }
+    // GS1 אמיתי (אם מודול הקבלה טעון): GTIN + משקל + תאריכים
+    if (typeof RCV !== "undefined" && RCV.parseGs1) {
+      const g = RCV.parseGs1(raw);
+      if (g && g.gtin) {
+        const gt = g.gtin.replace(/^0+/, "");
+        if (known(C, g.gtin) || known(C, gt) || known(C, gt.slice(-13)))
+          return {item: known(C, g.gtin) ? g.gtin : known(C, gt) ? gt : gt.slice(-13), ean: gt.slice(-13), kg: g.kg, lot: g.lot, exp: g.expires, prod: g.produced, dated: !!(g.expires || g.produced), raw: d, fmt: "gs1"};
+      }
+    }
+    // יבואן ישראלי: 729 + 10 ספרות + משקל 5
+    if ((m = /^(729\d{10})(\d{5})$/.exec(d))) return {item: m[1].slice(6), ean: m[1], kg: +m[2] / 100, dated: false, raw: d, fmt: "ean729"};
+    const r = ruleParse(C, d);
+    if (r) return r;
+    if (d.length >= 6) return {kind: "unknown", item: d, raw: d};
+    return null;
+  }
+
+  /* ---------- כמה ברקודים מאותה מדבקה (bestCode) ---------- */
+  function bestCode(C, codes) {
+    const ps = (codes || []).map(c => parseLabel(C, c)).filter(Boolean);
+    if (!ps.length) return null;
+    const kn = p => p.kind !== "unknown" && !!findProduct(C, p);
+    const best = ps.find(p => p.dated && kn(p)) || ps.find(p => p.kind !== "unknown" && kn(p)) || ps.find(kn)
+              || ps.find(p => p.dated) || ps.find(p => p.kind !== "unknown") || ps[0];
+    const bp = findProduct(C, best);
+    ps.forEach(p => {
+      if (p === best || p.kind === "unknown") return;
+      const pp = findProduct(C, p);
+      if (!(p.item === best.item || (pp && bp && pp.name === bp.name))) return;
+      ["kg", "slaughter", "lot", "exp", "prod", "frozen", "cid"].forEach(k => { if ((best[k] == null || best[k] === "") && p[k] != null && p[k] !== "") best[k] = p[k]; });
+    });
+    best.all = (codes || []).slice();
+    return best;
+  }
+
+  /* ---------- הרשומה של קרטון (prodChoose) ---------- */
+  function record(C, p) {
+    const prod = findProduct(C, p);
+    if (!prod) return null;
+    const days = prod.days != null && prod.days !== "" ? +prod.days : ((C.default_days || {})[prod.type] != null ? +(C.default_days || {})[prod.type] : null);
+    const base = p.slaughter || p.prod || "";
+    return {sup: prod.sup || p.sup || "", code: prod.code || p.item, name: prod.name, kg: p.kg == null ? "" : p.kg,
+      slaughter: p.slaughter || "", made: p.prod || "", frozen: p.frozen || "",
+      expiry: p.exp || (base && days ? addDays(base, days) : ""), lot: p.lot || p.cid || "", raw: p.raw || "", cid: p.cid || "",
+      fromRecv: !!prod.fromRecv, type: prod.type || ""};
+  }
+
+  /* מדבקת מגש של המכונה: 2 | PLU 6 | מחיר באגורות 5 | ביקורת */
+  function tray(codes) {
+    for (const c of codes || []) { const m = /^2(\d{6})(\d{5})\d$/.exec(digits(c)); if (m) return {plu: String(+m[1]), price: +m[2] / 100, raw: digits(c)}; }
+    return null;
+  }
+
+  /* אותו קרטון לא פעמיים: קוד | אצווה בלי אפסים | ק"ג */
+  const crateKey = r => (r && r.code && r.lot && r.kg !== "" && r.kg != null) ? `${r.code}|${String(r.lot).replace(/^0+/, "")}|${(+r.kg).toFixed(2)}` : "";
+
+  /* שני ברקודים של אותו קרטון (תוך 30 שניות): המשקל של המוכר (באגורות) מופיע בספרות של הלא-מוכר */
+  function sameCarton(prev, unkDigits, now) {
+    if (!prev || prev.kind !== "ok" || !prev.at || now - prev.at > 30000) return false;
+    const kg = +prev.rec.kg; if (!(kg > 0)) return false;
+    const c = String(Math.round(kg * 100));
+    return c.length >= 3 && c.length <= 5 && String(unkDigits).includes(c) && !String(prev.rec.raw || "").includes(unkDigits);
+  }
+
+  /* קבוצות לפי מוצר; לא מזוהים עם אותו צילום – קבוצה אחת */
+  function groups(items, nameOf) {
+    const g = {}, order = [];
+    items.forEach((it, i) => {
+      const k = it.rec.code ? "c:" + it.rec.code : it.photoKey ? "p:" + it.photoKey : "x:" + it.id;
+      if (!g[k]) { g[k] = {key: k, code: it.rec.code, name: nameOf(it), sup: it.rec.sup, items: [], kg: 0}; order.push(k); }
+      g[k].items.push(i); g[k].kg += +it.rec.kg || 0;
+    });
+    return order.map(k => g[k]);
+  }
+
+  /* "יש פלסטון ישן יותר בפנים": קליטה של אותו קוד, שהתקבלה לפני יום השחיטה של הנסרק, ועוד יש ממנה */
+  function fifoOlder(fifo, rec, fam) {
+    if (!rec || !rec.code || !rec.slaughter) return [];
+    return (fifo || []).filter(x => (x.fam ? x.fam === fam : x.key === rec.code) && +x.left > 0 && String(x.got).slice(0, 10) < rec.slaughter);
+  }
+  /* משפחת מוצר ('משפחות עופות'): הראשונה שאחת המילים שלה בשם; משפחות "הודו" קודם (כמו private.px_family) */
+  function family(families, name) {
+    const nm = String(name || ""); if (!nm) return null;
+    const fs = (families || []).slice().sort((a, b) => (/הודו/.test(b.name) ? 1 : 0) - (/הודו/.test(a.name) ? 1 : 0));
+    const f = fs.find(x => (x.words || []).some(w => w && nm.includes(w)));
+    return f ? f.name : null;
+  }
+
+  /* הוצאת בשר: איזה בשר זה? – בחירה ידנית → קישור נלמד לפי קוד → לפי שם → התאמת מילים מול חומרי התוכנית */
+  const cleanName = s => String(s || "").replace(/[^֐-׿a-zA-Z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  function guessMat(g, picked, map, needs) {
+    if (picked) return picked;
+    if (g.code && map[g.code]) return map[g.code];
+    const cn = cleanName(g.name);
+    if (cn && map[cn]) return map[cn];
+    if (!g.name || !g.code) return "";
+    let best = "", bs = 0;
+    (needs || []).forEach(n => {
+      const w = cleanName(n.name).split(" ").filter(x => x.length > 1); if (!w.length) return;
+      let s = 0; w.forEach((x, i) => { if (cn.includes(x)) s += i === 0 ? 2 : 1; });
+      if (s === w.length + 1 && s >= 2 && s > bs) { bs = s; best = n.id; }
+    });
+    return best;
+  }
+  const matKey = g => g.code || cleanName(g.name);
+
+  /* "[סכין] לנקות: שוקיים (101), פרגיות (107)" ↔ {icon, name, out:[{name, plu}]} – לעריכה במסך "מוצרי הסריקה" */
+  const ICON_HE = {tray: "מגש", knife: "סכין", skewer: "שיפוד", spice: "תבלין", shop: "חנות"};
+  const ICON_KEY = Object.fromEntries(Object.entries(ICON_HE).map(([k, v]) => [v, k]));
+  function optsParse(text) {
+    return String(text || "").split(/\n/).map(s => s.trim()).filter(Boolean).map(line => {
+      let icon = ""; const m = /^\[([^\]]+)\]\s*/.exec(line); if (m) { icon = ICON_KEY[m[1].trim()] || m[1].trim(); line = line.slice(m[0].length); }
+      const i = line.indexOf(":"), name = (i >= 0 ? line.slice(0, i) : line).trim();
+      const outs = (i >= 0 ? line.slice(i + 1).split(/[,،]/) : [line]).map(s => s.trim()).filter(Boolean)
+        .map(o => { const pm = /\((\d{1,7})\)\s*$/.exec(o); return {name: o, plu: pm ? +pm[1] : null}; });
+      return {icon, name, out: outs};
+    });
+  }
+  const optsText = opts => (opts || []).map(o => `${o.icon ? `[${ICON_HE[o.icon] || o.icon}] ` : ""}${o.name}: ${(o.out || []).map(x => x.name).join(", ")}`).join("\n");
+  /* סוג ייצור ↔ מתכון לפי התחנות (recipes.route) */
+  const routeOk = (route, any, none) => !route ? true : ((!(any || []).length || (any || []).some(x => route.includes(x))) && !(none || []).some(x => route.includes(x)));
+
+  return {clean, digits, doyDate, byFmt, findProduct, parseLabel, ruleParse, bestCode, record, tray, crateKey, sameCarton, groups, fifoOlder, family,
+          guessMat, matKey, cleanName, optsParse, optsText, routeOk, addDays, dmy, daysTo, iso};
+})();
+if (typeof module !== "undefined" && module.exports) module.exports.PX = PX;
+
 /* =============================== המסכים – כמו באפליקציה של פר בקר =============================== */
 if (typeof registerModule === "function") (function () {
   const ST_NAME = {grind: "עמדת טחינה/חיתוך", mix: "עמדת עירבול", pack: "עמדת עיצוב ואריזה"};
@@ -214,7 +440,7 @@ if (typeof registerModule === "function") (function () {
     try { const d = await rpc(fn, args); lsSet("c_" + key, d); draw(d, false); return d; }
     catch (e) { if (!c) throw e; toast("אין חיבור – מוצג מהטלפון"); return c; }
   }
-  async function me() { if (!ME) ME = await rpc("prod_me", {p_store: STORE.id}).catch(() => lsGet("me", null)); if (ME) lsSet("me", ME); return ME || {}; }
+  async function me() { if (!ME) ME = await rpc("prodx_me", {p_store: STORE.id}).catch(() => rpc("prod_me", {p_store: STORE.id})).catch(() => lsGet("me", null)); if (ME) lsSet("me", ME); return ME || {}; }
 
   /* ---------- מסך דלוק + הסתרה אחרי 4 דקות (batchGuard) ---------- */
   let wake = null, idleT = null, timerOn = false;
@@ -248,7 +474,7 @@ if (typeof registerModule === "function") (function () {
     rpc("prod_station_lock", {p_store: STORE.id, p_station: st, p_op: "release"}).catch(() => {});
   }
   function busyScreen(st, r) {
-    $("#v").innerHTML = head(esc(ST_NAME[st]), "#production:td") + `<div class="pl-busy"><b>העמדה תפוסה</b>
+    $("#v").innerHTML = head(esc(ST_NAME[st]), KH()) + `<div class="pl-busy"><b>העמדה תפוסה</b>
       <p>${esc(r.by || "עובד אחר")} עובד/ת עכשיו ב${esc(ST_SHORT[st])}.</p><p class="mut">אם לא תהיה פעולה 3 דקות – העמדה תשתחרר.</p>
       <button class="btn mob-big" id="pl-retry">לנסות שוב</button>
       ${r.can_force ? `<button class="btn ghost mob-big" id="pl-force">לשחרר ולהיכנס (מנהל)</button>` : ""}</div></div>`;
@@ -256,38 +482,830 @@ if (typeof registerModule === "function") (function () {
     const f = $("#pl-force"); if (f) f.onclick = async () => { await rpc("prod_station_lock", {p_store: STORE.id, p_station: st, p_op: "force"}); lockSt = st; station(st); };
   }
 
-  /* =============================== תפריט "ייצור" (pfScreen) =============================== */
+  /* =============================== מסך הייצור בריבועים (אפי 02/12) ===============================
+     למעלה "ניהול ייצור" (תכנון, מתכונים); מתחת סוגי הייצור (production_kinds). כניסה לסוג: הוצאת בשר לפי הסוג, התחנות, דוחות עקיבות.
+     "פירוק ואריזת עופות" נכנס ישר למסך הסריקה; "פירוק רבעי עגל וטלה" ישר לפירוק. */
+  const IC = {
+    plan: `<path d="M10 14h44v40H10zM10 24h44M20 8v10M44 8v10" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 33h8M30 33h8M42 33h4M18 43h8M30 43h8" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/>`,
+    recipes: `<path d="M14 8h30l8 8v40H14z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M22 26h22M22 34h22M22 42h14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="46" cy="46" r="5" fill="var(--amber)"/>`,
+    grind: `<path d="M12 22h28v10H12zM40 24h10l4-6M40 30h10l4 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M18 32v8a8 8 0 0 0 16 0v-8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 48v6M26 48v8M30 48v6" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/>`,
+    season: `<path d="M22 20h20v6l4 6v22H18V32l4-6z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M24 12h16v8H24z" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="28" cy="40" r="2.5" fill="var(--amber)"/><circle cx="36" cy="44" r="2.5" fill="var(--amber)"/><circle cx="32" cy="36" r="2.5" fill="var(--amber)"/>`,
+    slice: `<path d="M10 40c10-14 30-22 44-20-4 14-24 26-44 20z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M22 36l6-8M30 38l6-8M38 38l6-8" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/><path d="M14 54h36" stroke="currentColor" stroke-width="3"/>`,
+    spark: `<path d="M32 8v12M32 44v12M8 32h12M44 32h12M15 15l8 8M41 41l8 8M49 15l-8 8M23 41l-8 8" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="32" r="6" fill="var(--amber)"/>`,
+    poultry: `<path d="M18 44c-6-10 0-26 16-26 10 0 16 8 14 16l6 2-6 4c-2 10-22 14-30 4z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M14 52h36" stroke="currentColor" stroke-width="3"/><path d="M26 30v10M32 28v12M38 30v8" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/>`,
+    quarter: `<path d="M16 10h22l10 14-6 30H22L12 30z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M20 24h24M18 36h26" stroke="var(--amber)" stroke-width="3" stroke-dasharray="4 3"/>`,
+    box: `<path d="M10 22l22-10 22 10v24L32 56 10 46z M10 22l22 10 22-10M32 32v24" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>`,
+    thaw: `<path d="M32 8v48M12 20l40 24M52 20L12 44" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M26 10l6 6 6-6M26 54l6-6 6 6" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="48" cy="50" r="7" fill="var(--amber)"/>`,
+    frozen: `<path d="M32 8v48M12 20l40 24M52 20L12 44M26 10l6 6 6-6M26 54l6-6 6 6M10 26l8 2-2 8M54 38l-8-2 2-8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>`,
+    trace: `<path d="M16 10h32v46H16z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 6h16v8H24z" fill="var(--card)" stroke="currentColor" stroke-width="3"/><path d="M22 28l4 4 8-8M22 42l4 4 8-8" fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/>`,
+    sign: `<path d="M10 48c6-4 10-14 14-14s0 12 6 12 8-10 12-10 4 8 12 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M10 56h44" stroke="var(--amber)" stroke-width="3"/>`,
+    scan: `<path d="M8 18V10h8M48 10h8v8M56 46v8h-8M16 54H8v-8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 20v24M24 20v24M30 20v24M38 20v24M44 20v24" stroke="currentColor" stroke-width="3"/><path d="M12 32h40" stroke="var(--amber)" stroke-width="3"/>`,
+    label: `<path d="M10 14h44v36H10z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 24h8M18 32h20M18 40h14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="46" cy="40" r="6" fill="none" stroke="var(--amber)" stroke-width="3"/><path d="M45 37v4M45 43v0" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/>`,
+    list: `<path d="M12 16h40M12 30h40M12 44h26" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M42 44l4 4 8-10" fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/>`,
+    gear: `<circle cx="32" cy="32" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8M15 15l6 6M43 43l6 6M49 15l-6 6M21 43l-6 6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>`,
+  };
+  const ico = k => `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico">${IC[k] || IC.box}</svg>`;
+  const cube = (href, icon, title, sub, badge, extra) => `<a class="cube pf-cube ${extra || ""}" href="${href}">${badge ? `<i class="pf-badge num">${badge}</i>` : ""}${ico(icon)}<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</a>`;
+  let CUR_KIND = lsGet("kind", "");
+  const KIND = k => ((ME && ME.kinds) || []).find(x => x.key === (k || CUR_KIND)) || null;
+  const KH = () => CUR_KIND && KIND() ? "#production:k=" + CUR_KIND : "#production";
+  const setKind = k => { CUR_KIND = k || ""; lsSet("kind", CUR_KIND); };
+  const has = (m, keys) => keys.some(k => m[k]);
+  const mod = k => typeof MODULES !== "undefined" && MODULES[k];
+
   async function menu() {
     const m = await me();
-    const soon = (t) => `<button class="pl-row soon" data-soon="1"><span>${t} <span class="mut">(בקרוב)</span></span><span class="pl-arr">‹</span></button>`;
-    const link = (t, h) => `<a class="pl-row" href="${h}"><span>${t}</span><span class="pl-arr">‹</span></a>`;
-    const items = [];
-    items.push(soon("הוצאת בשר לייצור"));
-    if (m.spices || m.grind || m.mix || m.pack || m.plan || m.run) items.push(link("טחונים", "#production:td"));
-    items.push(soon("תבלון"), soon("פריסה ואריזה מחדש"), soon("עיבודים"));
-    if ((m.plan || m.boss) && typeof MODULES !== "undefined" && MODULES.safety) items.push(link("דוחות עקיבות לחתימה", "#safety"));
-    if (m.run || m.plan) items.push(soon("פירוק רבעי עגל"));
     const mgr = [];
-    if (m.plan) mgr.push(link("תכנון ייצור", "#production:pm"));
-    if (m.recipes && typeof MODULES !== "undefined" && MODULES.recipes) mgr.push(link("מתכונים", "#recipes"));
-    $("#v").innerHTML = head("ייצור", false) + `<div class="pl-list">${items.join("")}</div>
-      ${mgr.length ? `<h3>ניהול ייצור</h3><div class="pl-list">${mgr.join("")}</div>` : ""}</div>`;
+    if (m.plan) mgr.push(cube("#production:pm", "plan", "תכנון ייצור", "מה מייצרים בכל יום – מוצרים, מנות ואחוזים"));
+    if (m.recipes && mod("recipes")) mgr.push(cube("#recipes", "recipes", "מתכונים", "רכיבים, תחנות, ערכים ותמחור"));
+    if (m.boss && (m.pending || 0) > 0) mgr.push(cube("#production:id", "label", "מדבקות לזיהוי", "קרטונים שהמערכת לא הכירה", m.pending, "warn"));
+    const kinds = (m.kinds || []).filter(k => kindVisible(m, k));
+    const extra = [];
+    if (m.scan || m.thaw) extra.push(cube("#production:my", "list", "מה סרקתי היום", "הסריקות שלי – ומחיקה של טעות"));
+    if (m.scan && (m.seas || 0) > 0) extra.push(cube("#production:seas", "season", "תיבול", "פלסטונים שמחכים לתיבול", m.seas, "warn"));
+    if (m.boss) extra.push(cube("#production:setup", "gear", "מוצרי הסריקה", "מה עושים עם כל מוצר שמגיע מהספק"));
+    $("#v").innerHTML = head("ייצור", false) + `
+      ${mgr.length ? `<h3 class="pf-h">ניהול ייצור</h3><div class="cubes pf-cubes">${mgr.join("")}</div>` : ""}
+      <h3 class="pf-h">סוגי ייצור</h3>
+      ${kinds.length ? `<div class="cubes pf-cubes">${kinds.map(k => cube(kindHref(k), k.icon, k.name, k.descr || "")).join("")}</div>`
+        : `<div class="empty">${(m.kinds || []).length ? "אין לך הרשאה לאף סוג ייצור" : "עוד לא הוגדרו סוגי ייצור"}</div>`}
+      ${extra.length ? `<h3 class="pf-h">עוד</h3><div class="cubes pf-cubes">${extra.join("")}</div>` : ""}</div>`;
+    setKind("");
     qDraw();
-    $$("[data-soon]").forEach(b => b.onclick = () => toast("ניגע בזה בהמשך"));
+  }
+  const kindHref = k => k.entry === "scan" ? `#production:scan=${k.key}` : k.entry === "quarters" ? `#production:qb=${k.key}` : `#production:k=${k.key}`;
+  function kindVisible(m, k) {
+    if (k.entry === "scan") return m.scan;
+    if (k.entry === "quarters") return m.quarters;
+    return (k.meat_out !== "none" && m.thaw) || has(m, ["spices", "grind", "mix", "pack", "plan", "run"]) || m.trace;
   }
 
-  /* תת־תפריט "טחונים" (tdScreen) */
-  async function td() {
-    const m = await me();
-    const link = (t, h) => `<a class="pl-row" href="${h}"><span>${t}</span><span class="pl-arr">‹</span></a>`;
-    const it = [];
-    if (m.spices) it.push(link("תחנת תבלינים", "#production:sp"));
-    if (m.grind) it.push(link("עמדת טחינה/חיתוך", "#production:st=grind"));
-    if (m.mix) it.push(link("עמדת עירבול", "#production:st=mix"));
-    if (m.pack) it.push(link("עמדת עיצוב ואריזה", "#production:st=pack"));
-    if (m.plan) it.push(link("כל השלבים במסך אחד (למנהל)", "#production:plan"));
-    $("#v").innerHTML = head("טחונים") + `<div class="pl-list">${it.join("") || `<div class="empty">אין לך הרשאה לאף עמדה</div>`}</div></div>`;
+  /* כניסה לסוג ייצור: הוצאת בשר (לפי הסוג) → התחנות → דוחות עקיבות לחתימה */
+  async function kindScreen(key) {
+    const m = await me(); const k = KIND(key);
+    if (!k) { location.hash = "#production"; return; }
+    setKind(key);
+    if (k.entry === "scan") { location.hash = `#production:scan=${key}`; return; }
+    if (k.entry === "quarters") { location.hash = `#production:qb=${key}`; return; }
+    const st = k.stations || [], out = [], sts = [], tr = [];
+    if (k.meat_out === "thaw" && m.thaw) out.push(cube(`#production:mo=${key}`, "thaw", "הוצאת בשר להפשרה", "סורקים קרטונים עד הכמות של התוכנית · טופס הפשרה נוצר לבד"));
+    if (k.meat_out === "frozen" && m.thaw) out.push(cube(`#production:mo=${key}`, "frozen", "הוצאת בשר קפוא", "נשאר קפוא – לפריסה ואריזה, בלי טופס הפשרה"));
+    if (st.includes("spices") && m.spices) sts.push(cube("#production:sp", "season", "תחנת תבלינים", "הכנת שקיות תבלינים לכל מנה"));
+    if (st.includes("grind") && m.grind) sts.push(cube("#production:st=grind", "grind", "עמדת טחינה/חיתוך", "טמפרטורה, טחינה, חיתוך"));
+    if (st.includes("mix") && m.mix) sts.push(cube("#production:st=mix", "spark", "עמדת עירבול", "תערובת, ירק, שקית, נוזלים, טיימר"));
+    if (st.includes("pack") && m.pack) sts.push(cube("#production:st=pack", "box", "עמדת עיצוב ואריזה", "מעצבת, מעיים, אריזה"));
+    if (st.includes("all") && m.plan) sts.push(cube("#production:plan", "list", "כל השלבים במסך אחד", "למנהל – כל המנות של היום"));
+    if (mod("safety")) {
+      (k.trace_forms || []).forEach(code => tr.push(cube(`#safety:fill.${code}`, "trace", "דוח עקיבות לחתימה", traceName(code))));
+      if (m.boss || m.plan) tr.push(cube("#safety:sign", "sign", "לחתימת מנהל", "דוחות העקיבות שמולאו"));
+    }
+    $("#v").innerHTML = head(esc(k.name)) + (k.descr ? `<p class="mut pf-sub">${esc(k.descr)}</p>` : "") +
+      (out.length ? `<div class="cubes pf-cubes">${out.join("")}</div>` : "") +
+      `<h3 class="pf-h">תחנות</h3>` + (sts.length ? `<div class="cubes pf-cubes">${sts.join("")}</div>`
+        : `<div class="empty">${st.length ? "אין לך הרשאה לתחנות של הסוג הזה" : "התחנות של " + esc(k.name) + " – בקרוב (כמו באפליקציה)"}</div>`) +
+      (tr.length ? `<h3 class="pf-h">עקיבות</h3><div class="cubes pf-cubes">${tr.join("")}</div>` : "") + `</div>`;
     qDraw();
+  }
+  const traceName = c => ({trace_ground: "עקיבות מוצרים טחונים", trace_seasoned: "עקיבות מוצרים מתובלנים", trace_processed: "עקיבות מוצרים מעובדים",
+                           trace_repack: "עקיבות אריזה מחדש או פריסה"})[c] || c;
+  /* "טחונים" הישן → סוג הייצור הראשון שיש לו תחנות טחינה */
+  async function td() { const m = await me(); const k = (m.kinds || []).find(x => (x.stations || []).includes("grind")); location.hash = k ? `#production:k=${k.key}` : "#production"; }
+
+  /* מתכון ↔ סוג ייצור (recipes.route): עמדה מראה רק את המוצרים של הסוג, ובכל עמדה רק מה שעובר בה */
+  let ROUTES = {}, ROUTES_DAY = "";
+  async function loadRoutes(d) {
+    if (ROUTES_DAY === d) return;
+    try { ROUTES = await rpc("prodx_routes", {p_store: STORE.id, p_date: d}) || {}; ROUTES_DAY = d; lsSet("routes_" + d, ROUTES); }
+    catch (e) { ROUTES = lsGet("routes_" + d, {}); }
+  }
+  const STATION_ROUTE = {grind: "grind", mix: "mix", spices: "spices"};
+  function inKind(it, st) {
+    const route = ROUTES[it.id]; if (!route) return true;               // בלי תחנות במתכון (או בלי 0137) – כמו קודם
+    const k = KIND(); if (k && !PX.routeOk(route, k.route_any, k.route_none)) return false;
+    if (st && STATION_ROUTE[st] && !route.includes(STATION_ROUTE[st])) return false;
+    return true;
+  }
+
+  /* =============================== תמונות (bucket safety) =============================== */
+  function shrinkImg(file, max) {
+    return new Promise((ok, no) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => { const s = Math.min(1, (max || 1280) / Math.max(img.width, img.height)), c = document.createElement("canvas");
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", 0.8)); };
+      img.onerror = () => { URL.revokeObjectURL(url); no(new Error("התמונה לא נפתחה")); };
+      img.src = url;
+    });
+  }
+  async function upPhoto(dataUrl, kind) {
+    const path = `${STORE.tenant_id}/${STORE.id}/${kind || "production"}/${new Date().toISOString().slice(0, 10)}/${uuid()}.jpg`;
+    const {error} = await sb.storage.from("safety").upload(path, await (await fetch(dataUrl)).blob(), {contentType: "image/jpeg", upsert: false});
+    if (error) throw error;
+    return path;
+  }
+  async function photoUrl(path) {
+    if (!path) return "";
+    try { const {data} = await sb.storage.from("safety").createSignedUrl(path, 600); return data ? data.signedUrl : ""; } catch (e) { return ""; }
+  }
+  /* חיפוש בתיבה שנפתחת כלפי מטה (UISearch של שולחן עגול); בלי הרכיב – רשימת כפתורים מתחת לתיבה */
+  function combo(input, resEl, find, onPick) {
+    if (window.UISearch && UISearch.combo) {
+      if (resEl) resEl.remove();
+      return UISearch.combo(input, {source: q => find(String(q || "").trim()), filtered: true, keepText: true, minChars: 1, empty: null,
+        onPick: it => { input.value = ""; onPick(it.data); }});
+    }
+    input.oninput = () => {
+      const q = input.value.trim(); if (!q) { resEl.innerHTML = ""; return; }
+      const hit = find(q);
+      resEl.innerHTML = hit.map((x, i) => `<button type="button" data-i="${i}">${esc(x.label)}${x.sub ? ` <small>· ${esc(x.sub)}</small>` : ""}</button>`).join("");
+      resEl.querySelectorAll("button").forEach(b => b.onclick = () => { input.value = ""; resEl.innerHTML = ""; onPick(hit[+b.dataset.i].data); });
+    };
+  }
+  const pickPhoto = () => new Promise(ok => {
+    const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.capture = "environment";
+    i.onchange = async () => { const f = i.files[0]; if (!f) return ok(null); try { ok(await shrinkImg(f)); } catch (e) { toast(e.message); ok(null); } };
+    i.click();
+  });
+
+  /* =============================== מסך "סריקה" (פירוק ואריזת עופות) + הוצאת בשר לייצור =============================== */
+  // שפות כמו באפליקציה: עברית / ไทย / සිංහල – נשמר בטלפון
+  const T = {
+    he: {scan: "סריקה", hint: "קרב כל מדבקה למסגרת – היא נקלטת לבד.", hintP: "מתחת לכל מוצר בוחרים מה עושים איתו.", typeCode: "הקלדת ברקוד", noLabel: "מוצר בלי מדבקה",
+      savedN: "נשמרו {n} קרטונים. אפשר להמשיך לסרוק.", cartons: "{n} קרטונים", kg: "ק\"ג", sl: "שחיטה", exp: "תוקף", lot: "אצווה", manual: "הוזן ידנית", bc: "ברקוד",
+      edit: "עריכה", photo: "צילום", what1: "מה עושים איתו?", whatN: "מה עושים איתם?", out: "יוצא:", writeWhat: "כתוב מה עושים", save: "שמירה",
+      unk: "מדבקה לא מוכרת", total: "סה\"כ", notRead: "הברקוד לא נקרא – נסה שוב", dupC: "הקרטון הזה כבר נסרק", unkSay: "מדבקה לא מוכרת – צלם את הקרטון בשורה האדומה",
+      cantRead: "לא הצלחתי לקרוא את הקרטון", codeTitle: "הקלדת המספר שמתחת לברקוד", add: "הוספה", short: "מספר קצר מדי", editProd: "עריכת מוצר",
+      unkHelp: "צלם את כל הקרטון. אם אתה יודע מה המוצר – בחר אותו (לא חובה).", search: "הקלד שם מוצר…", weight: "משקל (ק\"ג)", slDate: "תאריך שחיטה (לא חובה)",
+      shoot: "צילום הקרטון", reshoot: "צילום מחדש", addList: "הוספה לרשימה", notList: "(לא ברשימה)", freeBtn: "מוצר שלא ברשימה", eProd: "יש לבחור מוצר",
+      eKg: "יש להזין משקל", eBadKg: "משקל לא תקין", eDate: "תאריך לא תקין", ePhoto: "יש לצלם את הקרטון", eRed: "יש לצלם את הקרטון בשורה האדומה ({n})",
+      eWhat: "יש לבחור מה עושים עם: ", saved: "נשמרו: ", leave: "לצאת בלי לשמור את {n} הסריקות?", del: "מחיקת שורה", expired: "פג תוקף!", expToday: "פג היום",
+      trayProd: "זה מגש ארוז – מגשים נספרים רק בספירת מלאי", more: "+ עוד מוצר מאותו פלסטון", moreOn: "בחר עוד מוצר מאותו פלסטון (לחיצה נוספת מבטלת)",
+      sameCarton: "✓ אותו קרטון – הברקוד השני צורף לשורה", square: "נקלט רק הברקוד הארוך – כוון כך שגם הריבוע ייכנס למסגרת וסרוק שוב",
+      fxTitle: "⚠️ יש פלסטון ישן יותר בפנים – תיקח אותו ראשון", fxSwap: "הבנתי – אקח את הישן", fxNone: "אין פלסטון ישן בפנים", fxGo: "להמשיך עם החדש",
+      fxThis: "סרקת:", fxOld: "בפנים יש ישן יותר:", fxGone: "הוסר מהרשימה – סרוק את הישן"},
+    th: {scan: "สแกน", hint: "นำฉลากเข้าไปในกรอบ – ระบบจะอ่านเอง", hintP: "ใต้สินค้าแต่ละรายการ ให้เลือกว่าจะทำอะไร", typeCode: "พิมพ์บาร์โค้ด", noLabel: "สินค้าไม่มีฉลาก",
+      savedN: "บันทึกแล้ว {n} กล่อง สแกนต่อได้เลย", cartons: "{n} กล่อง", kg: "กก.", sl: "วันเชือด", exp: "หมดอายุ", lot: "ล็อต", manual: "ป้อนเอง", bc: "บาร์โค้ด",
+      edit: "แก้ไข", photo: "ถ่ายรูป", what1: "จะทำอะไรกับสินค้านี้?", whatN: "จะทำอะไรกับสินค้าเหล่านี้?", out: "ได้ออกมา:", writeWhat: "เขียนว่าจะทำอะไร", save: "บันทึก",
+      unk: "ฉลากที่ไม่รู้จัก", total: "รวม", notRead: "อ่านบาร์โค้ดไม่ได้ – ลองอีกครั้ง", dupC: "กล่องนี้สแกนไปแล้ว", unkSay: "ฉลากที่ไม่รู้จัก – ถ่ายรูปกล่องในแถวสีแดง",
+      cantRead: "อ่านข้อมูลกล่องไม่ได้", codeTitle: "พิมพ์ตัวเลขที่อยู่ใต้บาร์โค้ด", add: "เพิ่ม", short: "ตัวเลขสั้นเกินไป", editProd: "แก้ไขสินค้า",
+      unkHelp: "ถ่ายรูปกล่องทั้งใบ ถ้ารู้ว่าเป็นสินค้าอะไร ให้เลือก (ไม่บังคับ)", search: "พิมพ์ชื่อหรือรหัสสินค้า…", weight: "น้ำหนัก (กก.)", slDate: "วันเชือด (ไม่บังคับ)",
+      shoot: "ถ่ายรูปกล่อง", reshoot: "ถ่ายใหม่", addList: "เพิ่มในรายการ", notList: "(ไม่อยู่ในรายการ)", freeBtn: "สินค้าที่ไม่อยู่ในรายการ", eProd: "ต้องเลือกสินค้า",
+      eKg: "ต้องใส่น้ำหนัก", eBadKg: "น้ำหนักไม่ถูกต้อง", eDate: "วันที่ไม่ถูกต้อง", ePhoto: "ต้องถ่ายรูปกล่อง", eRed: "ต้องถ่ายรูปกล่องในแถวสีแดง ({n})",
+      eWhat: "ต้องเลือกว่าจะทำอะไรกับ: ", saved: "บันทึกแล้ว: ", leave: "ออกโดยไม่บันทึก {n} รายการที่สแกน?", del: "ลบแถว"},
+    si: {scan: "ස්කෑන්", hint: "ලේබලය රාමුවට ගෙනෙන්න – එය ස්වයංක්‍රීයව කියවේ.", hintP: "එක් එක් භාණ්ඩයට පහළින් කළ යුතු දේ තෝරන්න.", typeCode: "බාර්කෝඩය ටයිප් කරන්න", noLabel: "ලේබලය නැති භාණ්ඩය",
+      savedN: "පෙට්ටි {n}ක් සුරැකුණා. දිගටම ස්කෑන් කරන්න.", cartons: "පෙට්ටි {n}", kg: "kg", sl: "මස් කැපූ දිනය", exp: "කල් ඉකුත් වීම", lot: "කාණ්ඩය", manual: "අතින් ඇතුළත් කළා", bc: "බාර්කෝඩ්",
+      edit: "සංස්කරණය", photo: "ඡායාරූපය", what1: "මෙය සමඟ කුමක් කරන්නද?", whatN: "මේවා සමඟ කුමක් කරන්නද?", out: "ලැබෙන්නේ:", writeWhat: "කළ යුතු දේ ලියන්න", save: "සුරකින්න",
+      unk: "නොදන්නා ලේබලය", total: "මුළු", notRead: "බාර්කෝඩය කියවුණේ නැහැ – නැවත උත්සාහ කරන්න", dupC: "මෙම පෙට්ටිය දැනටමත් ස්කෑන් කර ඇත", unkSay: "නොදන්නා ලේබලය – රතු පේළියේ පෙට්ටියේ ඡායාරූපයක් ගන්න",
+      cantRead: "පෙට්ටිය කියවීමට නොහැකි විය", codeTitle: "බාර්කෝඩයට යටින් ඇති අංකය ටයිප් කරන්න", add: "එකතු කරන්න", short: "අංකය කෙටි වැඩියි", editProd: "භාණ්ඩය සංස්කරණය",
+      unkHelp: "මුළු පෙට්ටියේම ඡායාරූපයක් ගන්න. භාණ්ඩය දන්නවා නම් එය තෝරන්න (අනිවාර්ය නැත).", search: "භාණ්ඩයේ නම හෝ අංකය ටයිප් කරන්න…", weight: "බර (kg)", slDate: "මස් කැපූ දිනය (අනිවාර්ය නැත)",
+      shoot: "පෙට්ටියේ ඡායාරූපයක් ගන්න", reshoot: "නැවත ගන්න", addList: "ලැයිස්තුවට එකතු කරන්න", notList: "(ලැයිස්තුවේ නැත)", freeBtn: "ලැයිස්තුවේ නැති භාණ්ඩය", eProd: "භාණ්ඩයක් තෝරන්න",
+      eKg: "බර ඇතුළත් කරන්න", eBadKg: "බර වැරදියි", eDate: "දිනය වැරදියි", ePhoto: "පෙට්ටියේ ඡායාරූපයක් ගන්න", eRed: "රතු පේළියේ පෙට්ටියේ ඡායාරූපයක් ගන්න ({n})",
+      eWhat: "කළ යුතු දේ තෝරන්න: ", saved: "සුරැකුණා: ", leave: "ස්කෑන් {n} සුරකින්නේ නැතිව පිටවෙනවාද?", del: "පේළිය මකන්න"},
+  };
+  let LANG = (() => { try { return localStorage.getItem("sa_pblang") || "he"; } catch (e) { return "he"; } })();
+  const t = (k, n) => { let s = (T[LANG] || T.he)[k]; if (s == null) s = T.he[k]; return n == null ? s : String(s).replace("{n}", n); };
+  const tr = s => { if (LANG === "he" || !s || !SC.cfg) return s; const i = LANG === "th" ? 0 : 1, m = SC.cfg.tr || {}, x = m[String(s).trim()];
+    if (x && x[i]) return x[i]; const mm = /^(.*?)\s*\((\d+)\)$/.exec(s); if (mm && m[mm[1].trim()] && m[mm[1].trim()][i]) return m[mm[1].trim()][i] + ` (${mm[2]})`; return s; };
+  const OPT_IC = {tray: `<path d="M3 15h18l-2 4H5z M6 15V9h12v6" />`, knife: `<path d="M3 20L16 7l3 3L6 20zM16 7l4-4" />`,
+    skewer: `<path d="M3 21L21 3M8 12l4 4M11 9l4 4M14 6l4 4" />`, spice: `<path d="M8 3h8v4l2 3v11H6V10l2-3z" />`, shop: `<path d="M3 9l2-5h14l2 5M4 9v11h16V9M9 20v-6h6v6" />`};
+  const optIc = k => OPT_IC[k] ? `<svg class="sc-ic" viewBox="0 0 24 24" aria-hidden="true">${OPT_IC[k]}</svg>` : "";
+
+  // מצב המסך: mode prod (סריקה) / out (הוצאת בשר)
+  const SC = {cfg: null, fifo: [], items: [], seen: {}, opt: {}, multi: {}, note: {}, mat: {}, done: 0, grp: "", mode: "prod", kind: "", out: null, last: null, square: null};
+  let PREV_ROUTE = "";
+  const scName = it => it.rec.name || (it.kind === "unknown" ? t("unk") : it.rec.code || "—");
+  const needs = it => (it.kind === "unknown" || it.kind === "manual") && !it.photo && !it.photoPath;
+  const C = () => Object.assign({}, SC.cfg, {products: (SC.cfg.products || []).concat(SC.cfg.rule_products || []), today: ME.today});
+
+  async function scanCfg() {
+    const c = lsGet("pscan_cfg", null);
+    const fresh = c && Date.now() - (c._at || 0) < 2 * 60000;
+    if (c) SC.cfg = c;
+    if (!fresh) {
+      try { const d = await rpc("pscan_cfg", {p_store: STORE.id}); d._at = Date.now(); SC.cfg = d; lsSet("pscan_cfg", d); }
+      catch (e) { if (!SC.cfg) throw e; }
+    }
+    if (SC.mode === "prod") rpc("pscan_fifo", {p_store: STORE.id}).then(f => { SC.fifo = f || []; lsSet("pscan_fifo", SC.fifo); }).catch(() => { SC.fifo = lsGet("pscan_fifo", []); });
+  }
+  function scReset(mode, kind) {
+    Object.assign(SC, {items: [], seen: {}, opt: {}, multi: {}, note: {}, mat: {}, msg: null, mode, kind, grp: "G" + Date.now().toString(36), last: null, square: null});
+  }
+
+  async function scanScreen(kind) {
+    const m = await me();
+    if (!m.scan) { $("#v").innerHTML = head("סריקה") + `<p class="mut">אין לך הרשאה למסך הסריקה.</p></div>`; return; }
+    setKind(kind || CUR_KIND);
+    if (SC.mode !== "prod" || !SC.grp) scReset("prod", kind);
+    $("#v").innerHTML = head(t("scan")) + `<div class="empty">⏳ טוען את רשימת המוצרים…</div></div>`;
+    try { await scanCfg(); } catch (e) { $("#v").innerHTML = head(t("scan")) + `<p class="tag-err">לא הצלחתי לטעון את המוצרים – ${esc(e.message)}</p><button class="btn mob-big" onclick="location.reload()">נסה שוב</button></div>`; return; }
+    scDraw(true);
+  }
+
+  /* ---------- הוספת קרטון (msAdd + כל העטיפות) ---------- */
+  function scAdd(codes, opts) {
+    opts = opts || {};
+    const say = (msg, bad) => { SC.msg = {text: msg, bad: !!bad}; const el = $("#sc-msg"); if (el) { el.textContent = msg; el.className = "sc-msg " + (bad ? "bad" : "ok"); } else toast(msg); if (bad && navigator.vibrate) navigator.vibrate(200); };
+    codes = (codes || []).map(c => String(c || "").trim()).filter(Boolean);
+    if (!codes.length) { say(t("notRead"), true); return false; }
+    const cf = C(), p = PX.bestCode(cf, codes), now = Date.now();
+    const knownP = p && p.kind !== "unknown" ? PX.findProduct(cf, p) : null;
+    // מגש ארוז של המכונה: מגש שלנו (PLU<n>) לעיבוד חוזר – אחרת לא בסריקה
+    if (!knownP) {
+      const tr0 = PX.tray(codes);
+      if (tr0) {
+        const own = PX.findProduct(cf, {item: "PLU" + tr0.plu});
+        if (!own) { say(t("trayProd"), true); return false; }
+        if (SC.seen[tr0.raw]) {
+          openSheet(`<h3>מגש ${esc(own.name)} באותו משקל כבר נסרק</h3><p>סרקת בטעות את אותו מגש פעמיים, או שזה מגש אחר באותו משקל?</p>
+            <button class="btn mob-big" onclick="closeSheet()">סרקתי בטעות פעמיים – לא להוסיף</button><button class="btn ghost mob-big" id="sc-tr2">זה מגש אחר – להוסיף</button>`);
+          $("#sc-tr2").onclick = () => { closeSheet(); addTray(own, tr0, true); scDraw(); };
+          return false;
+        }
+        addTray(own, tr0); return true;
+      }
+    }
+    if (!p) { say(t("notRead"), true); return false; }
+    const key = p.raw || codes.join("|");
+    if (SC.seen[key]) { say(t("dupC"), true); return false; }
+    if (!knownP) {
+      // אותו קרטון בשני ברקודים (תוך 30 שניות)
+      const prev = SC.items[0];
+      if (PX.sameCarton(prev, PX.digits(p.raw || codes[0]), now)) { prev.rec.raw2 = p.raw; SC.seen[key] = 1; say(t("sameCarton")); return true; }
+      SC.seen[key] = 1;
+      SC.items.unshift({id: uuid(), kind: "unknown", key, at: now, codes: codes.slice(), img: opts.img || "",
+        rec: {sup: p.sup || "", code: "", name: "", kg: p.kg == null ? "" : p.kg, slaughter: p.slaughter || "", expiry: p.exp || "", lot: p.lot || p.cid || "", raw: p.raw || ""}});
+      say(t("unkSay"), true);
+      return true;
+    }
+    // ריבוע מילועוף חסר: רק הברקוד הארוך (729 + משקל) בלי תאריך – במוצרי עוף/הודו
+    if (p.fmt === "ean729" && !p.slaughter && /עוף|הודו/.test(knownP.type || "") && !codes.some(c => PX.digits(c).length === 22)) {
+      if (!SC.square || SC.square.key !== key || now - SC.square.at < 8000) {
+        if (!SC.square || SC.square.key !== key) SC.square = {key, at: now};
+        say(t("square"), true); return false;
+      }
+    }
+    const r = PX.record(cf, p);
+    if (!r) { say(t("cantRead"), true); return false; }
+    // אותו קרטון ב-14 הימים האחרונים / בסריקה הזאת
+    const ck = PX.crateKey(r);
+    if (ck && SC.mode === "prod") {
+      const inSession = SC.items.some(x => x.ck === ck), was = (SC.cfg.seen || {})[ck];
+      if (inSession || was) {
+        if (r.cid) { say(was ? `${t("dupC")} (${was})` : t("dupC"), true); return false; }
+        openSheet(`<h3>קרטון עם אותה אצווה ואותו משקל כבר נסרק${was ? ` (${esc(was)})` : ""}</h3><p>סרקת בטעות את אותו קרטון פעמיים, או שזה קרטון אחר?</p>
+          <button class="btn mob-big" onclick="closeSheet()">סרקתי בטעות פעמיים – לא להוסיף</button><button class="btn ghost mob-big" id="sc-dup2">זה קרטון אחר – להוסיף</button>`);
+        $("#sc-dup2").onclick = () => { closeSheet(); r.dupOk = true; pushOk(r, key, ck, now, p); scDraw(); };
+        return false;
+      }
+    }
+    pushOk(r, key, ck, now, p);
+    return true;
+  }
+  function addTray(own, tr0, again) {
+    const kgPrice = (SC.cfg.tray_kg || {})[tr0.plu], kg = kgPrice ? Math.round(tr0.price / kgPrice * 1000) / 1000 : "";
+    SC.seen[tr0.raw] = 1;
+    SC.items.unshift({id: uuid(), kind: "ok", key: tr0.raw + (again ? ":" + Date.now() : ""), at: Date.now(),
+      rec: {sup: own.sup || "", code: own.code, name: own.name, kg, raw: tr0.raw, lot: "", slaughter: "", expiry: "",
+            note: kgPrice ? `מגש ארוז שלנו – ₪${tr0.price} / ₪${kgPrice} לק"ג` : "מגש ארוז שלנו (אין מחיר לק\"ג בקופה – להקליד משקל)"}});
+  }
+  function pushOk(r, key, ck, now, p) {
+    SC.seen[key] = 1;
+    const it = {id: uuid(), kind: "ok", key, ck, at: now, rec: r};
+    SC.items.unshift(it);
+    const exp = PX.daysTo(r.expiry, ME.today);
+    const msg = `✓ ${tr(r.name)}${r.kg !== "" ? " " + (+r.kg).toFixed(2) + " " + t("kg") : ""} · ${SC.items.length}${exp != null && exp < 0 ? " · " + t("expired") : ""}`;
+    SC.msg = {text: msg, bad: exp != null && exp < 0};
+    // פלסטון ישן יותר בפנים
+    if (SC.mode === "prod") { const old = PX.fifoOlder(SC.fifo, r, PX.family(SC.cfg.families, r.name)); if (old.length) setTimeout(() => fifoAlert(it, old), 50); }
+  }
+  function fifoAlert(it, old) {
+    if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 300]);
+    openSheet(`<div class="sc-fx"><h3>${t("fxTitle")}</h3><p>${t("fxThis")} <b>${esc(tr(it.rec.name))}</b> · ${t("sl")} ${PX.dmy(it.rec.slaughter)}</p>
+      <p><b>${t("fxOld")}</b></p>${old.map(o => `<div class="sc-fxo"><b>${esc(o.name || "")}</b><span>${esc(o.sup || "")} · התקבל ${PX.dmy(String(o.got).slice(0, 10))}${o.expiry ? " · " + t("exp") + " " + PX.dmy(o.expiry) : ""} · לפי המערכת ${o.left}</span></div>`).join("")}
+      <button class="btn amber mob-big" data-fx="swap">${t("fxSwap")}</button><button class="btn ghost mob-big" data-fx="none">${t("fxNone")}</button><button class="btn ghost mob-big" data-fx="go">${t("fxGo")}</button></div>`);
+    const sh = $("#sheet"); if (sh) sh.dataset.lock = "1";
+    $$("[data-fx]").forEach(b => b.onclick = () => {
+      const op = b.dataset.fx; if (sh) delete sh.dataset.lock; closeSheet();
+      if (op === "swap") { SC.items = SC.items.filter(x => x !== it); delete SC.seen[it.key]; toast(t("fxGone")); }
+      if (op === "none") SC.fifo = SC.fifo.filter(x => !old.includes(x));
+      bg("pscan_fifo_log", {p_store: STORE.id, p_op: op, p: {name: it.rec.name, slaughter: it.rec.slaughter, old}}, "פלסטון ישן");
+      scDraw(true);
+    });
+  }
+
+  /* ---------- ציור (msList) ---------- */
+  function scDraw(quiet) {
+    if (!SC.cfg) return;
+    const out = SC.mode === "out", k = KIND(SC.kind);
+    const gs = PX.groups(SC.items, scName), tot = SC.items.reduce((s, it) => s + (+it.rec.kg || 0), 0);
+    const title = out ? (k && k.meat_out === "frozen" ? "הוצאת בשר קפוא" : "הוצאת בשר לייצור") : (k ? k.name : t("scan"));
+    let h = head(esc(title), out ? (k ? `#production:k=${k.key}` : "#production") : "#production");
+    h += `<div class="sc ${LANG !== "he" ? "ltr" : ""}">`;
+    h += `<div class="sc-lang">${[["he", "עברית"], ["th", "ไทย"], ["si", "සිංහල"]].map(l => `<button class="${LANG === l[0] ? "on" : ""}" data-lang="${l[0]}">${l[1]}</button>`).join("")}</div>`;
+    if (out) h += moPanel();
+    h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
+    h += `<div class="sc-tools"><button class="btn ghost" id="sc-code">⌨️ ${t("typeCode")}</button><button class="btn ghost" id="sc-man">✍️ ${t("noLabel")}</button></div>`;
+    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}</div>`;
+    if (SC.done && !SC.items.length) h += `<p class="sc-done">✓ ${out ? `נשמרו ${SC.done} קרטונים ל${dayLabel(SC.out.date)}` : t("savedN", SC.done)}</p>`;
+    h += `<p class="sc-sum num">${t("cartons", SC.items.length)} · ${tot.toFixed(2)} ${t("kg")}</p>`;
+    gs.forEach((g, gi) => {
+      const first = SC.items[g.items[0]], bad = g.items.some(i => needs(SC.items[i]));
+      const prod = g.code ? PX.findProduct(C(), {item: g.code}) : null;
+      const dates = [...new Set(g.items.map(i => SC.items[i].rec.slaughter).filter(Boolean))].map(PX.dmy);
+      const mt = out ? PX.guessMat(g, SC.mat[g.key], SC.out.map || {}, SC.out.needs) : "";
+      h += `<div class="sc-g ${bad ? "bad" : ""} ${out && !mt ? "nomat" : ""}"><h3 class="${first.kind === "unknown" && !g.code ? "red" : ""}">${esc(tr(g.name))}${g.items.length > 1 ? " · " + g.items.length : ""}${g.kg ? ` · <span class="num">${g.kg.toFixed(2)}</span> ${t("kg")}` : ""}</h3>
+        <p class="mut">${esc(tr(g.sup || ""))}${dates.length ? ` · ${t("sl")} ${esc(dates.join(", "))}` : ""}</p>`;
+      g.items.forEach(i => {
+        const it = SC.items[i], r = it.rec, det = [], ed = PX.daysTo(r.expiry, ME.today);
+        if (r.expiry) det.push(`${t("exp")} ${PX.dmy(r.expiry)}`);
+        if (r.lot) det.push(`${t("lot")} ${r.lot}`);
+        if (it.kind === "manual") det.push(t("manual"));
+        if (it.kind === "unknown") det.push(`${t("bc")}: ${(it.codes || []).join(" | ")}`);
+        if (r.note) det.push(r.note);
+        const fix = it.kind === "unknown" || it.kind === "manual" || (out && !(+r.kg > 0));
+        h += `<div class="sc-it">${it.photo ? `<img src="${it.photo}" alt="">` : ""}<div class="d"><b class="num">${r.kg !== "" && r.kg != null ? (+r.kg).toFixed(2) + " " + t("kg") : "—"}</b>
+          ${det.length ? `<small dir="auto">${esc(det.join(" · "))}</small>` : ""}${ed != null && ed <= 0 ? `<small class="sc-exp">${ed < 0 ? t("expired") : t("expToday")}</small>` : ""}</div>
+          ${fix ? `<button class="sc-fix ${it.photo || it.photoPath ? "" : "need"}" data-f="${i}">${it.photo || it.photoPath ? t("edit") : "📷 " + t("photo")}</button>` : ""}
+          <button class="sc-x" data-x="${i}" aria-label="${t("del")}">✕</button></div>`;
+      });
+      if (out) h += matButtons(g, gi, mt);
+      else {
+        const opts = prod ? prod.opts || [] : [];
+        h += `<p class="sc-what">${g.items.length > 1 ? t("whatN") : t("what1")}</p>`;
+        if (opts.length) {
+          const sel = SC.opt[g.key] || [];
+          h += `<div class="sc-opts">${opts.map((o, oi) => { const outs = (o.out || []).map(x => tr(x.name));
+            return `<button class="${sel.includes(oi) ? "on" : ""}" data-g="${gi}" data-o="${oi}">${optIc(o.icon)}<span>${esc(tr(o.name))}${outs.length > 1 || (outs[0] && outs[0] !== o.name) ? `<small>${t("out")} ${esc(outs.join(", "))}</small>` : ""}</span></button>`; }).join("")}</div>`;
+          if (sel.length) h += `<button class="link sc-more" data-more="${gi}">${SC.multi[g.key] ? (sel.length > 1 ? `✓ ${sel.length} מוצרים מאותו פלסטון` : t("moreOn")) : t("more")}</button>`;
+        } else h += `<input class="sc-note" data-n="${gi}" placeholder="${t("writeWhat")}" value="${esc(SC.note[g.key] || "")}">`;
+      }
+      h += `</div>`;
+    });
+    h += `</div>`;
+    if (SC.items.length) h += `<div class="sc-bar"><button class="btn amber mob-big" id="sc-save">${out ? `שמירה – יוצא ל${k && k.meat_out === "frozen" ? "פריסה" : "ייצור"}` : t("save")} (${SC.items.length})</button></div>`;
+    h += `</div>`;
+    const keepCam = $("#sc-cam") && $("#sc-cam").firstChild ? [...$("#sc-cam").childNodes] : null;
+    $("#v").innerHTML = h;
+    if (keepCam && typeof CAM !== "undefined" && CAM) { const c = $("#sc-cam"); keepCam.forEach(n => c.appendChild(n)); }
+    else if (typeof camBox === "function") camBox($("#sc-cam"), code => { scAdd([code]); scDraw(); }, t("hint"));
+    else $("#sc-cam").innerHTML = `<p class="mut">המצלמה לא זמינה כאן – אפשר להקליד ברקוד</p>`;
+    scBind(gs);
+    qDraw();
+    if (!quiet) window.scrollTo(0, 0);
+  }
+  function scBind(gs) {
+    $$("[data-lang]").forEach(b => b.onclick = () => { LANG = b.dataset.lang; try { localStorage.setItem("sa_pblang", LANG); } catch (e) {} scDraw(true); });
+    $("#sc-code").onclick = codeSheet;
+    $("#sc-man").onclick = () => prodSheet(null);
+    $$("[data-x]").forEach(b => b.onclick = () => { const it = SC.items[+b.dataset.x]; SC.items.splice(+b.dataset.x, 1); delete SC.seen[it.key]; scDraw(true); });
+    $$("[data-f]").forEach(b => b.onclick = () => prodSheet(SC.items[+b.dataset.f]));
+    $$("[data-o]").forEach(b => b.onclick = () => {
+      const g = gs[+b.dataset.g], oi = +b.dataset.o, cur = SC.opt[g.key] || [];
+      SC.opt[g.key] = SC.multi[g.key] ? (cur.includes(oi) ? cur.filter(x => x !== oi) : cur.concat(oi)) : [oi];
+      scDraw(true);
+    });
+    $$("[data-more]").forEach(b => b.onclick = () => { const g = gs[+b.dataset.more]; SC.multi[g.key] = !SC.multi[g.key]; if (!SC.multi[g.key]) SC.opt[g.key] = (SC.opt[g.key] || []).slice(0, 1); scDraw(true); });
+    $$("[data-n]").forEach(i => i.oninput = () => { SC.note[gs[+i.dataset.n].key] = i.value; });
+    $$("[data-mat]").forEach(b => b.onclick = () => { const g = gs[+b.dataset.g]; if (b.dataset.mat === "*") return matSheet(g); SC.mat[g.key] = b.dataset.mat; scDraw(true); });
+    const s = $("#sc-save"); if (s) s.onclick = () => SC.mode === "out" ? moSave(gs) : scSave(gs);
+    moBind();
+  }
+  function codeSheet() {
+    openSheet(`<h3>${t("codeTitle")}</h3><input id="sc-mv" inputmode="numeric" autocomplete="off" class="num"><button class="btn mob-big" id="sc-mok">${t("add")}</button>`);
+    $("#sc-mv").focus();
+    $("#sc-mok").onclick = () => { const v = $("#sc-mv").value.trim(); if (v.replace(/\D/g, "").length < 6) { toast(t("short")); return; } closeSheet(); scAdd([v]); scDraw(true); };
+  }
+  /* "מוצר בלי מדבקה" / השלמת מדבקה לא מוכרת: חיפוש מוצר (סלחני), משקל, תאריך שחיטה, צילום חובה */
+  const norm = s => String(s || "").toLowerCase().split(/\s+/).map(w => w.replace(/^[הו](?=..)/, "").replace(/(ים|ות|יים)$/, "")).join(" ");
+  function prodSheet(it) {
+    const isNew = !it, unk = it && it.kind === "unknown";
+    const st = {prod: it && it.rec.code ? PX.findProduct(C(), {item: it.rec.code}) : null, free: it && !it.rec.code ? it.rec.name : "", photo: it ? it.photo || "" : ""};
+    const others = unk ? SC.items.filter(x => x !== it && x.kind === "unknown" && !x.photo && !x.photoPath) : [];
+    openSheet(`<h3>${unk ? t("unk") : isNew ? t("noLabel") : t("editProd")}</h3>${unk ? `<p class="mut">${t("unkHelp")}</p>` : ""}
+      <input type="search" id="sc-q" autocomplete="off" placeholder="${t("search")}"><div class="sc-res" id="sc-res"></div><p id="sc-sel" class="mut"></p>
+      <div class="sc-2"><label>${t("weight")}<input id="sc-kg" inputmode="decimal" class="num"></label><label>${t("slDate")}<input id="sc-sl" inputmode="decimal" placeholder="03.11.26" class="num"></label></div>
+      <button class="btn ghost mob-big" id="sc-ph">📷 ${t("shoot")}</button><div id="sc-phi"></div>
+      ${others.length ? `<label class="sc-chk"><input type="checkbox" id="sc-all" checked> אותו מוצר גם ל-${others.length} הקרטונים האחרים שלא זוהו</label>` : ""}
+      <button class="btn amber mob-big" id="sc-ok">${isNew ? t("addList") : t("save")}</button>`);
+    if (it) { $("#sc-kg").value = it.rec.kg === "" || it.rec.kg == null ? "" : it.rec.kg; $("#sc-sl").value = it.rec.slaughter ? PX.dmy(it.rec.slaughter) : ""; }
+    const sel = () => {
+      $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(tr(st.prod.name))}</b> · ${esc(tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
+      $("#sc-phi").innerHTML = st.photo ? `<img src="${st.photo}" class="sc-thumb" alt="">` : "";
+      $("#sc-ph").textContent = "📷 " + (st.photo ? t("reshoot") : t("shoot"));
+    };
+    const list = C().products.concat((SC.cfg.recv || []).map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true})));
+    // חיפוש סלחני (בלי ה'/ו' בהתחלה ובלי ים/ות בסוף) + "מוצר שלא ברשימה" – בתיבה שנפתחת למטה
+    combo($("#sc-q"), $("#sc-res"), q => {
+      const nq = norm(q).split(" ").filter(Boolean);
+      return list.filter(x => { const s = norm(`${x.name} ${tr(x.name)} ${x.sup} ${x.code}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); }).slice(0, 8)
+        .map(x => ({label: tr(x.name), sub: tr(x.sup || ""), data: x})).concat([{label: `➕ "${q}" – ${t("freeBtn")}`, data: {free: q}}]);
+    }, x => { if (x.free) { st.prod = null; st.free = x.free; } else { st.prod = x; st.free = ""; } sel(); });
+    $("#sc-ph").onclick = async () => { const d = await pickPhoto(); if (d) { st.photo = d; sel(); } };
+    sel();
+    $("#sc-ok").onclick = () => {
+      const kg = $("#sc-kg").value.trim().replace(",", "."), slRaw = $("#sc-sl").value.trim(), sl = slRaw ? PX.byFmt(slRaw.replace(/\D/g, "").padStart(6, "0"), slRaw.replace(/\D/g, "").length === 8 ? "ddmmyyyy" : "ddmmyy") : "";
+      if (!unk && !st.prod && !st.free) return toast(t("eProd"));
+      if (!unk && !kg && SC.mode === "prod") return toast(t("eKg"));
+      if (kg && !(+kg > 0)) return toast(t("eBadKg"));
+      if (slRaw && !sl) return toast(t("eDate"));
+      if (!st.photo && !(it && it.photoPath)) return toast(t("ePhoto"));
+      const x = it || {id: uuid(), kind: "manual", key: "m" + uuid(), at: Date.now(), rec: {sup: "", code: "", name: "", kg: "", slaughter: "", expiry: "", lot: "", raw: ""}};
+      const apply = y => {
+        if (st.photo) { y.photo = st.photo; y.photoKey = st.photo.length + ":" + st.photo.slice(-24); y.photoPath = ""; }
+        if (st.prod) { y.rec.code = st.prod.code; y.rec.name = st.prod.name; y.rec.sup = st.prod.sup || y.rec.sup; y.rec.fromRecv = !!st.prod.fromRecv;
+          const days = st.prod.days != null && st.prod.days !== "" ? +st.prod.days : (SC.cfg.default_days || {})[st.prod.type];
+          if ((y.rec.slaughter || sl) && days && !y.rec.expiry) y.rec.expiry = PX.addDays(y.rec.slaughter || sl, days); }
+        else if (st.free) { y.rec.code = ""; y.rec.name = st.free; }
+        if (y.kind === "unknown") y.picked = st.prod ? st.prod.name : st.free;
+      };
+      x.rec.kg = kg ? +kg : (x.rec.kg || ""); if (sl) x.rec.slaughter = sl;
+      apply(x);
+      if (st.prod && sl && x.kind === "manual") { const days = st.prod.days || (SC.cfg.default_days || {})[st.prod.type]; if (days) x.rec.expiry = PX.addDays(sl, days); }
+      if ($("#sc-all") && $("#sc-all").checked) { others.forEach(apply); toast(`✓ הצילום הוחל על ${others.length + 1} קרטונים${others.some(o => !(+o.rec.kg > 0)) && SC.mode === "prod" ? "" : ""}`); }
+      if (isNew) SC.items.unshift(x);
+      closeSheet(); scDraw(true);
+    };
+  }
+
+  /* ---------- שמירה (msSave → pscan_save) ---------- */
+  async function uploadItemPhotos() {
+    for (const it of SC.items) {
+      if (it.photo && !it.photoPath) { try { it.photoPath = await upPhoto(it.photo, "pscan"); } catch (e) { /* בלי רשת – נשמר בלי צילום, עם הערה */ } }
+      if (it.img && !it.imgPath && /^data:/.test(it.img)) { try { it.imgPath = await upPhoto(it.img, "pscan"); } catch (e) {} }
+    }
+  }
+  async function scSave(gs) {
+    const need = SC.items.filter(needs);
+    if (need.length) return toast(t("eRed", need.length));
+    const C0 = C();
+    const miss = gs.filter(g => { const p = g.code ? PX.findProduct(C0, {item: g.code}) : null; return p && (p.opts || []).length ? !(SC.opt[g.key] || []).length : !String(SC.note[g.key] || "").trim(); });
+    if (miss.length) return toast(t("eWhat") + miss.map(g => tr(g.name)).join(", "));
+    const btn = $("#sc-save"); if (btn) { btn.disabled = true; btn.textContent = "שומר…"; }
+    await uploadItemPhotos();
+    const rows = [];
+    gs.forEach(g => {
+      const p = g.code ? PX.findProduct(C0, {item: g.code}) : null, sel = SC.opt[g.key] || [];
+      const os = p && sel.length ? sel.map(i => p.opts[i]).filter(Boolean) : [];
+      const outs = []; os.forEach(o => (o.out || []).forEach(x => { if (!outs.some(y => y.name === x.name)) outs.push(x); }));
+      g.items.slice().reverse().forEach(i => {
+        const it = SC.items[i], r = it.rec, notes = [];
+        const nt = String(SC.note[g.key] || "").trim(); if (nt) notes.push(nt);
+        if (r.note) notes.push(r.note);
+        if (it.kind === "manual") notes.push("הוזן ידנית – בלי מדבקה");
+        if (it.kind === "unknown") notes.push("מדבקה לא מוכרת" + (it.picked ? " | העובד סימן: " + it.picked : ""));
+        if (g.items.length > 1) notes.push(`קבוצה של ${g.items.length} קרטונים`);
+        if (it.photo && !it.photoPath) notes.push("הצילום לא עלה (אין רשת)");
+        rows.push({client_id: it.id, at: new Date(it.at || Date.now()).toISOString(), supplier: r.sup, code: it.kind === "unknown" ? "" : r.code,
+          name: it.kind === "unknown" ? "" : r.name, kg: r.kg === "" ? null : r.kg, slaughter: r.slaughter, expiry: r.expiry, made: r.made, frozen: r.frozen,
+          lot: r.lot, barcode: r.raw, barcode2: r.raw2 || null, codes: it.kind === "unknown" ? it.codes : null, opt: os.map(o => o.name).join(" + "), outs,
+          note: notes.join(" | "), pending: it.kind === "unknown", photo: it.photoPath || null, label_img: it.imgPath || null,
+          crate_key: it.ck || null, dup_ok: !!r.dupOk, from_recv: !!r.fromRecv, grp: SC.grp});
+      });
+    });
+    const n = rows.length;
+    try {
+      const res = await rpc("pscan_save", {p_store: STORE.id, p_rows: rows, p_kind: SC.kind || null});
+      const dups = (res.results || []).filter(x => x.dup);
+      if (dups.length) openSheet(`<h3>${dups.length === 1 ? "קרטון אחד לא נשמר" : dups.length + " קרטונים לא נשמרו"} – כבר נסרקו</h3>
+        ${dups.map(d => `<p>${esc(d.name || "קרטון")} – נסרק ${esc(d.when || "")}</p>`).join("")}<button class="btn mob-big" onclick="closeSheet()">הבנתי</button>`);
+      if (res.seas_opened) toast("נפתחה משימת תיבול");
+      SC.cfg.seas = res.seas;
+      toast(t("saved") + (n - dups.length));
+    } catch (e) {
+      if (/Failed to fetch|NetworkError|network/i.test(e.message)) { bg("pscan_save", {p_store: STORE.id, p_rows: rows, p_kind: SC.kind || null}, "סריקה"); toast(t("saved") + n + " (ממתין לרשת)"); }
+      else { toast("לא נשמר: " + e.message); if (btn) { btn.disabled = false; btn.textContent = t("save"); } return; }
+    }
+    rows.forEach(r => { if (r.crate_key) SC.cfg.seen[r.crate_key] = "עכשיו"; });
+    lsSet("pscan_cfg", SC.cfg);
+    SC.done = n; const kind = SC.kind; scReset("prod", kind); SC.done = n;
+    scDraw();
+  }
+
+  /* =============================== הוצאת בשר לייצור =============================== */
+  async function moScreen(kind, date) {
+    const m = await me();
+    if (!m.thaw) { $("#v").innerHTML = head("הוצאת בשר לייצור", KH()) + `<p class="mut">אין לך הרשאה למסך הזה.</p></div>`; return; }
+    setKind(kind || CUR_KIND);
+    const k = KIND();
+    if (SC.mode !== "out" || SC.kind !== kind) scReset("out", kind);
+    $("#v").innerHTML = head("הוצאת בשר לייצור", KH()) + `<div class="empty">טוען…</div></div>`;
+    try {
+      await scanCfg();
+      SC.out = await rpc("mout_day", {p_store: STORE.id, p_date: date || (SC.out && SC.out.date) || null, p_kind: kind || null});
+      lsSet("mout_" + kind, SC.out);
+    } catch (e) {
+      SC.out = lsGet("mout_" + kind, null);
+      if (!SC.out) { $("#v").innerHTML = head("הוצאת בשר לייצור", KH()) + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+      toast("אין חיבור – מוצג מהטלפון");
+    }
+    SC.out.mode = k && k.meat_out === "frozen" ? "frozen" : "thaw";
+    scDraw(true);
+  }
+  const matName = id => { const o = SC.out; const x = (o.needs || []).find(n => n.id === id) || (o.mats || []).find(n => n.id === id); return x ? x.name : ""; };
+  function moTaken() { const t0 = {}; PX.groups(SC.items, scName).forEach(g => { const m = PX.guessMat(g, SC.mat[g.key], SC.out.map || {}, SC.out.needs); if (m) t0[m] = (t0[m] || 0) + g.kg; }); return t0; }
+  function moPanel() {
+    const o = SC.out; if (!o) return "";
+    const days = (o.days || []).map(d => `<button class="pl-day ${d === o.date ? "on" : ""}" data-day="${d}">${dayLabel(d)}</button>`).join("");
+    let h = `<div class="pl-days">${days}</div>`;
+    const open = (o.thaw_open || []).filter(x => x.state !== "auto" || x.prod_date !== o.date);
+    if (o.mode === "thaw" && open.length) h += `<div class="mo-card"><b>טפסי הפשרה פתוחים</b>${open.map(x => `<div class="mo-th"><span>הפשרה <b class="num">${esc(x.number || "—")}</b> · ${dayLabel(x.prod_date)}<br><small>${x.state === "ready" ? "כל הקרטונים זוהו – אפשר לאשר" : x.state === "draft" ? "טיוטה – ממתין לזיהוי" : "פתוח"}</small></span>
+      ${x.state === "ready" || x.state === "auto" ? `<button class="btn amber" data-thok="${x.id}">אישור הטופס</button>` : ""}<button class="btn ghost" data-thed="${x.prod_date}">עריכה</button></div>`).join("")}</div>`;
+    const got = Object.assign({}, o.done || {}), tk = moTaken(); Object.keys(tk).forEach(k => got[k] = (got[k] || 0) + tk[k]);
+    h += `<div class="mo-card"><b>מה צריך ל${dayLabel(o.date)}</b>`;
+    if (o.mode === "thaw" && o.thaw) h += `<p class="mo-thaw">טופס הפשרה (נוצר לבד): <b class="num">הפשרה ${esc(o.thaw.number || "—")}</b>${o.thaw.state === "approved" ? " · אושר ✓" : ""}
+      <button class="link" data-thed="${o.date}">עריכה</button><br><small>לרשום על המגש. בטפסי העקיבות בוחרים את המספר הזה.</small>${o.thaw.state !== "approved" ? ` <button class="btn amber" data-thok="${o.thaw.id}">אישור הטופס</button>` : ""}</p>`;
+    if (!(o.needs || []).length) h += `<p class="mut">אין בשר בתוכנית של היום הזה${o.mode === "frozen" ? " – בוחרים את סוג הבשר לכל קרטון" : ""}</p>`;
+    (o.needs || []).forEach(n => {
+      const g0 = Math.round((got[n.id] || 0) * 100) / 100, ok = g0 >= n.kg - 0.05, pct = Math.min(100, n.kg ? g0 / n.kg * 100 : 0);
+      h += `<div class="mo-need"><div class="mo-nh"><b>${esc(n.name)}</b><span class="num">${qn(g0)} / ${qn(n.kg)} ק"ג</span></div><small class="mut">${esc((n.products || []).join(", "))}</small>
+        <div class="mo-bar"><i class="${ok ? "ok" : ""}" style="width:${pct}%"></i></div><small class="${ok ? "ok-msg" : "mut"}">${ok ? "✓ הושלם" + (g0 - n.kg > 0.05 ? ` (+${qn(Math.round((g0 - n.kg) * 100) / 100)})` : "") : `חסר ${qn(Math.round((n.kg - g0) * 100) / 100)}`}</small></div>`;
+    });
+    Object.keys(got).filter(k => !(o.needs || []).some(n => n.id === k) && got[k] > 0).forEach(k => h += `<div class="mo-need"><div class="mo-nh"><b>${esc(matName(k) || k)}</b><span class="num">${qn(Math.round(got[k] * 100) / 100)} ק"ג</span></div><small class="mut">לא בתוכנית של היום</small></div>`);
+    return h + `</div>`;
+  }
+  function matButtons(g, gi, mt) {
+    const o = SC.out, ids = (o.needs || []).map(n => n.id); if (mt && !ids.includes(mt)) ids.push(mt);
+    return `<p class="sc-what">איזה בשר זה?</p><div class="sc-opts mo-mats">${ids.map(id => `<button class="${id === mt ? "on" : ""}" data-g="${gi}" data-mat="${id}"><span>${esc(matName(id))}</span></button>`).join("")}
+      <button data-g="${gi}" data-mat="*"><span>אחר…</span></button></div>`;
+  }
+  function matSheet(g) {
+    openSheet(`<h3>איזה בשר זה?</h3><input type="search" id="mo-q" placeholder="חיפוש" autocomplete="off"><div class="sc-res" id="mo-res"></div>`);
+    const draw = () => { const q = $("#mo-q").value.trim();
+      $("#mo-res").innerHTML = (SC.out.mats || []).filter(x => !q || x.name.includes(q)).map(x => `<button data-m="${x.id}">${esc(x.name)}</button>`).join("") || `<p class="mut">אין</p>`;
+      $$("#mo-res [data-m]").forEach(b => b.onclick = () => { SC.mat[g.key] = b.dataset.m; closeSheet(); scDraw(true); }); };
+    $("#mo-q").oninput = draw; draw();
+  }
+  function moBind() {
+    $$("[data-day]").forEach(b => b.onclick = () => { if (SC.items.length && !confirm(t("leave", SC.items.length))) return; scReset("out", SC.kind); moScreen(SC.kind, b.dataset.day); });
+    $$("[data-thok]").forEach(b => b.onclick = async () => {
+      try { await rpc("mout_thaw_ok", {p_store: STORE.id, p_id: b.dataset.thok}); toast("✓ טופס ההפשרה אושר"); moScreen(SC.kind, SC.out.date); } catch (e) { toast(e.message); } });
+    $$("[data-thed]").forEach(b => b.onclick = () => moEdit(b.dataset.thed));
+  }
+  async function moSave(gs) {
+    const o = SC.out, need = SC.items.filter(needs);
+    if (need.length) return toast(`צריך לצלם ${need.length} קרטונים שלא זוהו (כפתור "צילום")`);
+    const noKg = SC.items.filter(it => it.kind !== "unknown" && !(+it.rec.kg > 0));
+    if (noKg.length) return toast(`חסר משקל ב-${noKg.length} קרטונים – לחץ "עריכה" והקלד את המשקל מהמדבקה`);
+    const miss = gs.filter(g => !PX.guessMat(g, SC.mat[g.key], o.map || {}, o.needs));
+    if (miss.length) return toast("בחר איזה בשר: " + miss.map(g => g.name).join(", "));
+    const btn = $("#sc-save"); if (btn) { btn.disabled = true; btn.textContent = "שומר…"; }
+    await uploadItemPhotos();
+    const rows = [];
+    gs.forEach(g => {
+      const mid = PX.guessMat(g, SC.mat[g.key], o.map || {}, o.needs), mname = matName(mid);
+      g.items.slice().reverse().forEach(i => {
+        const it = SC.items[i], r = it.rec, pend = it.kind === "unknown" && !(+r.kg > 0);
+        const info = [r.slaughter ? "שחיטה " + PX.dmy(r.slaughter) : "", r.expiry ? "תוקף " + PX.dmy(r.expiry) : "", r.lot ? "אצווה " + r.lot : ""].filter(Boolean).join(" · ");
+        const note = it.kind === "manual" ? "הוזן ידנית – בלי מדבקה" : it.kind === "unknown" ? (pend ? "מדבקה לא מוכרת – המשקל יחושב מהברקוד אחרי הזיהוי" : "מדבקה לא מוכרת – משקל הוקלד ידנית") + (it.picked ? " | העובד סימן: " + it.picked : "") : "";
+        rows.push({client_id: it.id, ingredient_id: mid, material: mname, supplier: r.sup, carton_name: it.kind === "unknown" ? (it.picked || "") : r.name,
+          kg: +r.kg > 0 ? +r.kg : null, barcode: r.raw || (it.codes || []).join(" | "), codes: it.kind === "unknown" ? it.codes : null, info, expiry: r.expiry || null,
+          photo: it.photoPath || null, note, pending: pend, key: it.kind === "ok" ? PX.matKey(g) : "", grp: SC.grp});
+      });
+    });
+    try {
+      const res = await rpc("mout_save", {p_store: STORE.id, p_date: o.date, p_mode: o.mode, p_kind: SC.kind || null, p_rows: rows});
+      toast(`✓ נשמרו ${res.saved} קרטונים`);
+    } catch (e) {
+      if (/Failed to fetch|NetworkError|network/i.test(e.message)) { bg("mout_save", {p_store: STORE.id, p_date: o.date, p_mode: o.mode, p_kind: SC.kind || null, p_rows: rows}, "הוצאת בשר"); toast(`נשמרו ${rows.length} (ממתין לרשת)`); }
+      else { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = "שמירה"; } return; }
+    }
+    const n = rows.length, kind = SC.kind, d = o.date; scReset("out", kind); SC.done = n;
+    moScreen(kind, d);
+  }
+  /* "קרטונים שיצאו ל<יום>" – מחיקה, משקל, צילום חדש (עד שהטופס אושר) */
+  async function moEdit(date) {
+    let r; try { r = await rpc("mout_rows_day", {p_store: STORE.id, p_date: date}); } catch (e) { return toast(e.message); }
+    const draw = () => {
+      openSheet(`<h3>קרטונים שיצאו ל${dayLabel(date)}</h3><p class="mut">${r.locked ? "הטופס כבר אושר – אי אפשר לשנות" : "טעית בסריקה או בצילום? מוחקים את הקרטון או מצלמים מחדש. קרטון שממתין לזיהוי – הצילום החדש יגיע למנהל."}</p>
+        ${r.rows.length ? r.rows.map((x, i) => `<div class="mo-row"><span><b>${x.status === "pending" ? "⚠ ממתין לזיהוי" : esc(x.name || "")}</b> · ${esc(x.material)}<br>
+          <small class="num">${x.kg != null ? qn(x.kg) + " ק\"ג · " : "בלי משקל · "}${new Date(x.at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}</small></span>
+          ${r.locked ? "" : `<span class="mo-acts"><button class="link" data-ph="${i}">צילום חדש</button><button class="link" data-kg="${i}">משקל</button><button class="link bad" data-del="${i}">מחיקה</button></span>`}</div>`).join("")
+          : `<p class="mut">אין קרטונים ליום הזה</p>`}<button class="btn mob-big" onclick="closeSheet()">סגירה</button>`);
+      const go = async (fn, done) => { try { await fn(); toast(done); r = await rpc("mout_rows_day", {p_store: STORE.id, p_date: date}); draw(); } catch (e) { toast(e.message); } };
+      $$("[data-del]").forEach(b => b.onclick = () => { if (b.dataset.sure) return go(() => rpc("mout_edit", {p_store: STORE.id, p_id: r.rows[+b.dataset.del].id, p_op: "delete"}), "✓ הקרטון נמחק"); b.dataset.sure = 1; b.textContent = "בטוח? לחץ שוב"; });
+      $$("[data-kg]").forEach(b => b.onclick = () => { const x = r.rows[+b.dataset.kg], v = prompt(`משקל בק"ג – ${x.name || x.material}`, x.kg || ""); if (v == null) return;
+        go(() => rpc("mout_edit", {p_store: STORE.id, p_id: x.id, p_op: "kg", p_kg: +String(v).replace(",", ".")}), "✓ המשקל עודכן"); });
+      $$("[data-ph]").forEach(b => b.onclick = async () => { const d = await pickPhoto(); if (!d) return; const x = r.rows[+b.dataset.ph];
+        go(async () => rpc("mout_edit", {p_store: STORE.id, p_id: x.id, p_op: "photo", p_photo: await upPhoto(d, "mout")}), "✓ הצילום הוחלף"); });
+    };
+    draw();
+  }
+
+  /* =============================== מה סרקתי היום / לתבל חלק? =============================== */
+  async function myScreen(all) {
+    const m = await me();
+    $("#v").innerHTML = head("מה סרקתי היום") + `<div class="empty">טוען…</div></div>`;
+    let r; try { r = await rpc("pscan_my", {p_store: STORE.id, p_all: !!all, p_days: all ? 3 : 0}); } catch (e) { $("#v").innerHTML = head("מה סרקתי היום") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    if (!SC.cfg) { try { await scanCfg(); } catch (e) {} }
+    const twice = r.rows.filter(x => x.twice).length;
+    $("#v").innerHTML = head(all ? "סריקות – כולם (4 ימים)" : "מה סרקתי היום") +
+      (r.boss ? `<div class="seg pf-seg"><a class="${all ? "" : "on"}" href="#production:my">שלי היום</a><a class="${all ? "on" : ""}" href="#production:my=all">כולם</a></div>` : "") +
+      `<p class="pl-sum">${r.rows.length} סריקות${twice ? ` · <b class="bad-t">${twice} עם ברקוד שנסרק פעמיים</b>` : ""}</p>` +
+      (r.rows.length ? r.rows.map((x, i) => {
+        const p = x.src === "s" && SC.cfg && x.code ? PX.findProduct(C(), {item: x.code}) : null;
+        const chosen = (x.outs || []).map(o => o.plu);
+        const seasOpts = p ? (p.opts || []).filter(o => o.icon === "spice" && (o.out || []).some(y => y.plu && !chosen.includes(y.plu))) : [];
+        return `<div class="my-r ${x.twice ? "twice" : ""}"><span><b>${esc(x.name || "")}</b>${x.kg != null ? ` · <span class="num">${qn(x.kg)}</span> ק"ג` : ""}<br>
+          <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.opt ? " · " + esc(x.opt) : ""}${x.status === "pending" ? " · ⚠ ממתין לזיהוי" : ""}${x.twice ? " · נסרק פעמיים" : ""}</small></span>
+          <span class="mo-acts">${seasOpts.length && x.status !== "deleted" ? `<button class="link" data-part="${i}">לתבל חלק?</button>` : ""}${(x.mine || r.boss) && x.src === "s" && ["open", "pending"].includes(x.status) ? `<button class="link bad" data-del="${i}">מחיקה</button>` : ""}
+          ${(x.mine || r.boss) && x.src === "o" ? `<button class="link bad" data-odel="${i}">מחיקה</button>` : ""}</span></div>`; }).join("")
+        : `<div class="empty">עוד לא נסרק היום</div>`) + `</div>`;
+    $$("[data-del]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
+      try { await rpc("pscan_delete", {p_store: STORE.id, p_id: r.rows[+b.dataset.del].id}); toast("✓ נמחק"); myScreen(all); } catch (e) { toast(e.message); } });
+    $$("[data-odel]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
+      try { await rpc("mout_edit", {p_store: STORE.id, p_id: r.rows[+b.dataset.odel].id, p_op: "delete"}); toast("✓ נמחק"); myScreen(all); } catch (e) { toast(e.message); } });
+    $$("[data-part]").forEach(b => b.onclick = () => {
+      const x = r.rows[+b.dataset.part], p = PX.findProduct(C(), {item: x.code});
+      const outs = []; (p.opts || []).filter(o => o.icon === "spice").forEach(o => (o.out || []).forEach(y => { if (y.plu && !outs.some(z => z.plu === y.plu)) outs.push(y); }));
+      const left = x.kg != null ? Math.round((x.kg - (x.seasoned_kg || 0)) * 100) / 100 : null;
+      openSheet(`<h3>לתבל חלק מ${esc(x.name)}</h3>${left != null ? `<p class="mut">נשאר מהפלסטון ${qn(left)} ק"ג לתיבול</p>` : ""}
+        <div class="sc-opts">${outs.map((y, j) => `<button data-po="${j}"><span>${esc(y.name)}</span></button>`).join("")}</div>
+        <label>כמה ק"ג לתבל<input id="pt-kg" inputmode="decimal" class="num"></label><button class="btn amber mob-big" id="pt-ok">לתיבול</button>`);
+      let pick = outs.length === 1 ? 0 : -1; if (pick === 0) $("[data-po='0']").classList.add("on");
+      $$("[data-po]").forEach(c => c.onclick = () => { pick = +c.dataset.po; $$("[data-po]").forEach(z => z.classList.toggle("on", z === c)); });
+      $("#pt-ok").onclick = async () => { const kg = +String($("#pt-kg").value).replace(",", "."); if (pick < 0) return toast("לבחור מוצר"); if (!(kg > 0)) return toast("משקל לא תקין");
+        try { await rpc("pscan_seas_part", {p_store: STORE.id, p_scan: x.id, p_plu: outs[pick].plu, p_kg: kg}); closeSheet(); toast("נפתחה משימת תיבול"); myScreen(all); } catch (e) { toast(e.message); } };
+    });
+  }
+
+  /* =============================== תיבול =============================== */
+  async function seasScreen() {
+    $("#v").innerHTML = head("תיבול") + `<div class="empty">טוען…</div></div>`;
+    let L; try { L = await rpc("pscan_seas_list", {p_store: STORE.id}); } catch (e) { $("#v").innerHTML = head("תיבול") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    $("#v").innerHTML = head("תיבול") + (L.length ? L.map((x, i) => `<div class="pl-item"><h3>${esc(x.product)} <small class="num mut">(${x.plu})</small></h3>
+        <p class="mut">${x.pallets.map(p => `${esc(p.name || "")} ${p.sup ? "· " + esc(p.sup) : ""} · <span class="num">${qn(p.kg || 0)}</span> ק"ג · ${esc(p.by || "")}`).join("<br>")}</p>
+        <p><b class="num">${qn(x.kg || 0)}</b> ק"ג ברוטו${x.recipe ? "" : ` · <span class="tag-err">אין מתכון תבלינים</span>`}</p>
+        <div class="pc-b"><button class="btn amber mob-big" data-go="${i}" ${x.recipe ? "" : "disabled"}>לתבל</button>${x.can_cancel ? `<button class="btn ghost mob-big" data-cx="${i}">ביטול</button>` : ""}</div></div>`).join("")
+      : `<div class="empty">אין משימות תיבול פתוחות</div>`) + `</div>`;
+    $$("[data-cx]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
+      try { await rpc("pscan_seas_cancel", {p_store: STORE.id, p_id: L[+b.dataset.cx].id}); seasScreen(); } catch (e) { toast(e.message); } });
+    $$("[data-go]").forEach(b => b.onclick = () => seasSheet(L[+b.dataset.go]));
+  }
+  function seasSheet(x) {
+    const R = x.recipe, chk = {};
+    const draw = () => {
+      const kg = +String(($("#se-kg") || {}).value || "").replace(",", ".") || 0;
+      const fq = q => q * kg >= 1 ? `${qn(Math.round(q * kg * 1000) / 1000)} ק"ג` : `${Math.round(q * kg * 1000)} גרם`;
+      $("#se-list").innerHTML = kg > 0 ? R.spices.map((s, i) => `<button class="bt-row ${chk[i] ? "on" : ""}" data-s="${i}"><span class="bt-box">${chk[i] ? "✓" : ""}</span><span class="bt-n"><b>${esc(s.name)}</b></span><span class="bt-q num">${fq(s.per_kg)}</span></button>`).join("") +
+        (R.liquids || []).map(s => `<p class="mut">${esc(s.name)} – ${fq(s.per_kg)}</p>`).join("") : `<p class="mut">הקלד קודם את המשקל נטו</p>`;
+      $$("#se-list [data-s]").forEach(b => b.onclick = () => { chk[b.dataset.s] = !chk[b.dataset.s]; draw(); });
+    };
+    openSheet(`<h3>${esc(x.product)}</h3><label>שקול את הבשר נטו (אחרי פירוק/ניקוי) והקלד:<input id="se-kg" inputmode="decimal" class="num"></label><div id="se-list"></div>
+      <button class="btn amber mob-big" id="se-ok">סיימתי לתבל</button>`);
+    $("#se-kg").oninput = draw; draw();
+    $("#se-ok").onclick = async () => {
+      const kg = +String($("#se-kg").value).replace(",", ".");
+      if (!(kg > 0 && kg < 1000)) return toast("משקל לא תקין");
+      if (R.spices.some((s, i) => !chk[i])) return toast("לסמן את כל התבלינים");
+      try { await rpc("pscan_seas_done", {p_store: STORE.id, p_id: x.id, p_kg: kg, p_spices: R.spices.map(s => ({id: s.id, name: s.name, raw_material_id: s.raw_material_id, q: Math.round(s.per_kg * kg * 1000) / 1000}))});
+        closeSheet(); toast("✓ התיבול נרשם והתבלינים ירדו מהמלאי"); seasScreen(); } catch (e) { toast(e.message); }
+    };
+  }
+
+  /* =============================== מדבקות לזיהוי (מנהל) =============================== */
+  async function idScreen() {
+    const m = await me();
+    if (!m.boss) { location.hash = "#production"; return; }
+    $("#v").innerHTML = head("מדבקות לזיהוי") + `<div class="empty">טוען…</div></div>`;
+    let L; try { L = await rpc("pscan_pending", {p_store: STORE.id}); await scanCfg(); } catch (e) { $("#v").innerHTML = head("מדבקות לזיהוי") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    $("#v").innerHTML = head("מדבקות לזיהוי") + (L.length ? L.map((x, i) => `<div class="pl-item"><h3>${x.src === "o" ? "הוצאת בשר · " + esc(x.material || "") : "סריקה"} · ${esc(x.worker || "")}</h3>
+        <p class="mut">${new Date(x.at).toLocaleString("he-IL")} · ${esc(x.sup || "")}${x.note ? " · " + esc(x.note) : ""}</p><p class="num sc-codes">${esc((x.codes || []).filter(Boolean).join(" | "))}</p>
+        <div class="id-ph" data-ph="${i}"></div><div class="pc-b"><button class="btn amber" data-id="${i}">זיהוי</button><button class="btn ghost" data-ign="${i}">מחיקה – לא להתייחס</button></div></div>`).join("")
+      : `<div class="empty">אין מדבקות שממתינות לזיהוי ✓</div>`) + `</div>`;
+    L.forEach(async (x, i) => { const el = $(`[data-ph="${i}"]`); for (const p of [x.photo, x.label_img].filter(Boolean)) { const u = await photoUrl(p); if (u && el) el.insertAdjacentHTML("beforeend", `<img src="${u}" alt="" class="sc-thumb">`); } });
+    $$("[data-ign]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח? לחץ שוב"; return; }
+      const x = L[+b.dataset.ign]; try { await rpc("pscan_dismiss", {p_store: STORE.id, p_src: x.src, p_id: x.id}); idScreen(); } catch (e) { toast(e.message); } });
+    $$("[data-id]").forEach(b => b.onclick = () => idSheet(L[+b.dataset.id]));
+  }
+  function idSheet(x) {
+    const raw = (x.codes || []).map(PX.digits).sort((a, b) => b.length - a.length)[0] || "";
+    const st = {prod: null};
+    openSheet(`<h3>זיהוי מדבקה</h3><p class="num sc-codes">${esc(raw)}</p>
+      <input type="search" id="id-q" placeholder="מוצר מהרשימה (שם/קוד)" autocomplete="off"><div class="sc-res" id="id-res"></div><p id="id-sel" class="mut"></p>
+      <details><summary>מוצר חדש</summary><div class="sc-2"><label>קוד בברקוד<input id="id-code" class="num"></label><label>שם<input id="id-name"></label></div>
+        <div class="sc-2"><label>ספק<input id="id-sup" value="${esc(x.sup || "")}"></label><label>סוג<select id="id-type"><option></option><option>עוף</option><option>הודו</option><option>בקר</option><option>טלה</option></select></label></div></details>
+      <div class="sc-2"><label>משקל (ק"ג)<input id="id-kg" inputmode="decimal" class="num" value="${x.kg || ""}"></label><label>תאריך שחיטה / ייצור<input id="id-sl" placeholder="30.11.26" class="num"></label></div>
+      <label class="sc-chk"><input type="checkbox" id="id-learn" checked> ללמוד את מבנה המדבקה – בפעם הבאה היא תיקלט לבד</label>
+      <button class="btn amber mob-big" id="id-ok">שמירה</button>`);
+    const list = C().products;
+    combo($("#id-q"), $("#id-res"), q => list.filter(p => (p.name + " " + p.sup + " " + p.code).includes(q)).slice(0, 8).map(p => ({label: p.name, sub: `${p.sup || ""} · ${p.code}`, data: p})),
+      p => { st.prod = p; $("#id-sel").innerHTML = `✓ <b>${esc(p.name)}</b> · ${esc(p.code)}`; });
+    $("#id-ok").onclick = async () => {
+      const code = st.prod ? st.prod.code : $("#id-code").value.trim(), kg = +String($("#id-kg").value).replace(",", ".") || null;
+      const slr = $("#id-sl").value.replace(/\D/g, ""), sl = slr ? PX.byFmt(slr, slr.length === 8 ? "ddmmyyyy" : "ddmmyy") : null;
+      if (!code) return toast("לבחור מוצר או להקליד קוד");
+      if (x.src === "o" && !kg) return toast("חסר משקל");
+      let rule = null;
+      if ($("#id-learn").checked && raw && typeof RCV !== "undefined" && RCV.learnRule) {
+        rule = RCV.learnRule(raw, [code], kg, sl, null, null);
+        if (rule) { rule.itemCode = code; if (rule.prodPos != null && !rule.dates) { rule.dates = [{pos: rule.prodPos, len: rule.prodLen, fmt: rule.prodLen === 8 ? "ddmmyyyy" : "ddmmyy", role: "slaughter"}]; delete rule.prodPos; delete rule.prodLen; } }
+      }
+      try {
+        await rpc("pscan_identify", {p_store: STORE.id, p_src: x.src, p_id: x.id, p: {code, name: st.prod ? st.prod.name : $("#id-name").value.trim(), sup: st.prod ? st.prod.sup : $("#id-sup").value.trim(),
+          ptype: st.prod ? st.prod.type : $("#id-type").value, kg, slaughter: sl, rule}});
+        localStorage.removeItem(`sa_pl_pscan_cfg_${STORE.id}`); SC.cfg = null; ME = null;
+        closeSheet(); toast(rule ? "✓ זוהה – המבנה נלמד" : "✓ זוהה"); idScreen();
+      } catch (e) { toast(e.message); }
+    };
+  }
+
+  /* =============================== מוצרי הסריקה (מנהל): מה עושים עם כל מוצר =============================== */
+  async function setupScreen() {
+    const m = await me();
+    if (!m.boss) { location.hash = "#production"; return; }
+    SC.cfg = null; localStorage.removeItem(`sa_pl_pscan_cfg_${STORE.id}`);
+    try { await scanCfg(); } catch (e) { $("#v").innerHTML = head("מוצרי הסריקה") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    const P = SC.cfg.products || [];
+    $("#v").innerHTML = head("מוצרי הסריקה") + `<p class="mut">הקוד = הקוד של המוצר בברקוד של הספק. לכל מוצר – מה אפשר לעשות איתו ומה יוצא (PLU בסוגריים).</p>
+      <input type="search" id="su-q" placeholder="חיפוש" autocomplete="off"><button class="btn ghost" id="su-new">+ מוצר חדש</button><div id="su-l" class="mob-list"></div></div>`;
+    const draw = () => { const q = $("#su-q").value.trim();
+      $("#su-l").innerHTML = P.filter(p => !q || (p.name + p.sup + p.code).includes(q)).map(p => `<button class="mcard" data-c="${esc(p.code)}"><b>${esc(p.name)}</b><span class="mut">${esc(p.sup || "")} · <span class="num">${esc(p.code)}</span> · ${(p.opts || []).length} אפשרויות${p.days ? ` · ${p.days} ימים` : ""}</span></button>`).join("");
+      $$("#su-l [data-c]").forEach(b => b.onclick = () => editProd(P.find(p => p.code === b.dataset.c))); };
+    $("#su-q").oninput = draw; draw();
+    $("#su-new").onclick = () => editProd(null);
+  }
+  function editProd(p) {
+    openSheet(`<h3>${p ? esc(p.name) : "מוצר חדש"}</h3>
+      <div class="sc-2"><label>ספק<input id="ep-sup" value="${esc(p ? p.sup || "" : "")}"></label><label>קוד בברקוד<input id="ep-code" class="num" value="${esc(p ? p.code : "")}" ${p ? "readonly" : ""}></label></div>
+      <label>שם<input id="ep-name" value="${esc(p ? p.name : "")}"></label>
+      <div class="sc-2"><label>סוג<input id="ep-type" value="${esc(p ? p.type || "" : "")}" placeholder="עוף / הודו"></label><label>ימי תוקף משחיטה<input id="ep-days" inputmode="numeric" class="num" value="${p && p.days != null ? p.days : ""}"></label></div>
+      <label>אפשרויות עיבוד – שורה לכל אפשרות: <span class="num">[סכין] שם: תוצר (PLU), תוצר (PLU)</span><textarea id="ep-opts" rows="8" dir="rtl">${esc(PX.optsText(p ? p.opts : []))}</textarea></label>
+      <p class="mut">אייקונים: [מגש] [סכין] [שיפוד] [תבלין] [חנות]. תוצר עם PLU של מוצר מתובל (שיש לו מתכון עם תבלינים) פותח משימת תיבול.</p>
+      <label class="sc-chk"><input type="checkbox" id="ep-act" checked> פעיל</label><button class="btn amber mob-big" id="ep-ok">שמירה</button>`);
+    $("#ep-ok").onclick = async () => {
+      try { await rpc("pscan_product_save", {p_store: STORE.id, p: {code: $("#ep-code").value.trim(), name: $("#ep-name").value.trim(), sup: $("#ep-sup").value.trim(), type: $("#ep-type").value.trim(),
+          days: $("#ep-days").value.trim(), options: PX.optsParse($("#ep-opts").value), active: $("#ep-act").checked}});
+        closeSheet(); toast("✓ נשמר"); setupScreen(); } catch (e) { toast(e.message); }
+    };
+  }
+
+  /* =============================== פירוק רבעים (עגל וטלה) =============================== */
+  async function qbScreen(kind) {
+    const m = await me();
+    if (!m.quarters) { $("#v").innerHTML = head("פירוק רבעים") + `<p class="mut">אין לך הרשאה למסך הזה.</p></div>`; return; }
+    setKind(kind || CUR_KIND); const k = KIND(), title = k ? k.name : "פירוק רבעים";
+    $("#v").innerHTML = head(esc(title)) + `<div class="empty">טוען…</div></div>`;
+    let r; try { r = await rpc("qb_list", {p_store: STORE.id, p_kind: kind || null}); } catch (e) { $("#v").innerHTML = head(esc(title)) + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    let h = head(esc(title));
+    if (r.open) {
+      const o = r.open;
+      h += `<div class="pcard"><b>פירוק פתוח</b><span>${esc(o.part)} · <span class="num">${qn(o.kg)}</span> ק"ג</span><span class="mut">${esc(o.supplier || "")} · התחיל ${new Date(o.started_at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(o.worker || "")}</span>
+        <span>כל מדבקה שמדפיסים עכשיו במכונת האריזה (ואקום או מגש) נספרת כנתח של הפירוק.</span><span class="num">${o.sum.labels} מדבקות · ${qn(o.sum.sum_kg)} ק"ג</span>
+        <div class="pc-b"><button class="btn amber" id="qb-fin">סיום פירוק</button><button class="btn ghost" id="qb-cx">ביטול</button></div></div>`;
+    } else h += `<p class="mut">בוחרים את הרבע מהחשבונית ולוחצים "התחלת פירוק". אחר כך מדפיסים במכונת האריזה מדבקה לכל נתח (ואקום או מגש), ובסוף לוחצים "סיום פירוק" ומוסיפים שומן, עצמות ופחת.</p>`;
+    h += `<h3 class="pf-h">רבעים שהתקבלו (${r.lines.length})</h3>` + (r.lines.length ? r.lines.map((l, i) => `<div class="mcard"><b>${esc(l.name)}</b><span class="mut">${esc(l.sup)} · ${new Date(l.got).toLocaleDateString("he-IL")}${l.doc ? " · " + esc(l.doc) : ""}</span>
+        <span class="num">${qn(l.kg)} ק"ג · נשאר לפרק ${qn(l.left)} ק"ג${l.price ? ` · ₪${qn(l.price)} לק"ג` : ""}</span>${r.open ? "" : `<button class="btn amber" data-st="${i}">התחלת פירוק</button>`}</div>`).join("")
+      : `<div class="empty">אין רבעים מ-3 השבועות האחרונים</div>`);
+    h += `<h3 class="pf-h">פירוקים שהסתיימו</h3>` + (r.done.length ? r.done.map(q => `<button class="mcard" data-v="${q.id}"><b>${esc(q.part)}</b><span class="mut">${esc(q.supplier || "")} · ${new Date(q.ended_at).toLocaleDateString("he-IL")} · ${esc(q.worker || "")}</span>
+        <span class="num">${q.summary ? q.summary.yield_pct + "% נתחים" : ""}</span></button>`).join("") : `<div class="empty">עוד אין פירוקים שהסתיימו</div>`);
+    if (r.boss) h += `<button class="btn ghost mob-big" id="qb-avg">ממוצעי ניצולת ועלות</button>`;
+    $("#v").innerHTML = h + `</div>`;
+    $$("[data-st]").forEach(b => b.onclick = async () => { const l = r.lines[+b.dataset.st], v = prompt(`כמה ק"ג נפרקים עכשיו? (${l.name})`, l.left); if (v == null) return;
+      const kg = +String(v).replace(",", "."); if (!(kg > 0)) return toast("משקל לא תקין");
+      try { await rpc("qb_start", {p_store: STORE.id, p_kind: kind || null, p_line: l.line_id, p_kg: kg}); toast("✓ הפירוק התחיל – מדפיסים מדבקה לכל נתח"); qbScreen(kind); } catch (e) { toast(e.message); } });
+    const cx = $("#qb-cx"); if (cx) cx.onclick = async () => { if (!confirm("לבטל את הפירוק הפתוח? (המדבקות לא נמחקות)")) return; try { await rpc("qb_cancel", {p_store: STORE.id, p_id: r.open.id}); toast("בוטל"); qbScreen(kind); } catch (e) { toast(e.message); } };
+    const fin = $("#qb-fin"); if (fin) fin.onclick = () => qbFinish(r.open.id, kind);
+    $$("[data-v]").forEach(b => b.onclick = () => qbShow(b.dataset.v, kind));
+    const av = $("#qb-avg"); if (av) av.onclick = async () => { try { const a = await rpc("qb_avg", {p_store: STORE.id});
+      openSheet(`<h3>ניצולת רבעים – ממוצעים</h3>${a.length ? `<div class="pm-wrap"><table class="pm-t"><tr><th>חלק · ספק</th><th>פירוקים</th><th>ק"ג</th><th>עלות לק"ג</th><th>נתחים</th><th>שומן</th><th>עצמות</th><th>לטחינה</th><th>פחת</th></tr>
+        ${a.map(x => `<tr><td>${esc(x.key)}</td><td class="num">${x.n}</td><td class="num">${qn(x.kg)}</td><td class="num">${qn(x.cost_kg)}</td><td class="num">${x.yield}%</td><td class="num">${x.fat}%</td><td class="num">${x.bone}%</td><td class="num">${x.grind}%</td><td class="num">${x.waste}%</td></tr>`).join("")}</table></div>` : `<p class="mut">עוד אין פירוקים שהסתיימו</p>`}<button class="btn mob-big" onclick="closeSheet()">סגירה</button>`); } catch (e) { toast(e.message); } };
+  }
+  async function qbFinish(id, kind) {
+    $("#v").innerHTML = head("סיום פירוק", `#production:qb=${kind || ""}`) + `<div class="empty">קורא את המדבקות מהמכונה…</div></div>`;
+    let q; try { q = await rpc("qb_get", {p_store: STORE.id, p_id: id}); } catch (e) { return toast(e.message); }
+    const ex = new Set(q.excl || []);
+    const draw = () => {
+      const parts = q.sum.parts || [], v = id => +String(($("#" + id) || {}).value || "").replace(",", ".") || 0;
+      const kg = parts.filter(p => !ex.has(+p.plu)).reduce((s, p) => s + +p.kg, 0), other = v("qf-fat") + v("qf-bone") + v("qf-grind") + v("qf-waste"), diff = Math.round((q.kg - kg - other) * 100) / 100;
+      $("#qf-calc").innerHTML = `נתחים: <b class="num">${qn(Math.round(kg * 1000) / 1000)}</b> ק"ג (${q.kg ? Math.round(kg / q.kg * 1000) / 10 : 0}%)<br>` +
+        (Math.abs(diff) < 0.5 ? `<span class="ok-msg">✓ הסכום תואם למשקל הרבע</span>` : diff > 0 ? `<span class="tag-err">חסרים ${qn(diff)} ק"ג מול משקל הרבע</span>` : `<span class="tag-err">יותר ב-${qn(-diff)} ק"ג ממשקל הרבע</span>`);
+    };
+    $("#v").innerHTML = head("סיום פירוק", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)} · <span class="num">${qn(q.kg)}</span> ק"ג</b><span class="mut">${esc(q.supplier || "")} · מאז ${new Date(q.started_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"})} · ${q.sum.labels} מדבקות במכונה</span></div>
+      <h3 class="pf-h">נתחים שנארזו (להוריד סימון ממה שלא מהרבע הזה)</h3>${(q.sum.parts || []).length ? (q.sum.parts || []).map(p => `<label class="sc-chk qb-p"><input type="checkbox" data-plu="${p.plu}" ${ex.has(+p.plu) ? "" : "checked"}> ${esc(p.name)} (${p.n}) · <span class="num">${qn(p.kg)}</span> ק"ג</label>`).join("") : `<p class="mut">עוד לא הודפסו מדבקות</p>`}
+      <h3 class="pf-h">מה שלא נארז</h3><div class="sc-2"><label>שומן (ק"ג)<input id="qf-fat" inputmode="decimal" class="num"></label><label>עצמות (ק"ג)<input id="qf-bone" inputmode="decimal" class="num"></label></div>
+      <div class="sc-2"><label>לטחינה (ק"ג)<input id="qf-grind" inputmode="decimal" class="num"></label><label>פחת אחר (ק"ג)<input id="qf-waste" inputmode="decimal" class="num"></label></div>
+      <label>הערה<input id="qf-note"></label><p id="qf-calc" class="pl-sum"></p>
+      <div class="pc-b"><button class="btn ghost mob-big" id="qf-ref">רענון</button><button class="btn amber mob-big" id="qf-ok">סיום ושמירה</button></div></div>`;
+    $$("[data-plu]").forEach(c => c.onchange = () => { c.checked ? ex.delete(+c.dataset.plu) : ex.add(+c.dataset.plu); draw(); });
+    ["qf-fat", "qf-bone", "qf-grind", "qf-waste"].forEach(i => $("#" + i).oninput = draw);
+    $("#qf-ref").onclick = () => qbFinish(id, kind);
+    $("#qf-ok").onclick = async () => { if (!confirm("לסיים את הפירוק ולשמור?")) return;
+      const v = i => String($("#" + i).value || "").replace(",", ".");
+      try { await rpc("qb_close", {p_store: STORE.id, p_id: id, p: {fat: v("qf-fat"), bone: v("qf-bone"), grind: v("qf-grind"), waste: v("qf-waste"), excl: [...ex], note: $("#qf-note").value}});
+        toast("✓ הפירוק נשמר"); qbShow(id, kind); } catch (e) { toast(e.message); } };
+    draw();
+  }
+  async function qbShow(id, kind) {
+    let q; try { q = await rpc("qb_get", {p_store: STORE.id, p_id: id}); } catch (e) { return toast(e.message); }
+    const s = q.sum, f = x => x == null ? "—" : qn(x);
+    $("#v").innerHTML = head("פירוק רבע", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)}</b><span class="mut">${esc(q.supplier || "")} · ${new Date(q.started_at).toLocaleString("he-IL")}${q.ended_at ? " – " + new Date(q.ended_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : ""} · ${esc(q.worker || "")}</span>
+      <span class="num">${qn(q.kg)} ק"ג × ₪${f(q.cost_kg)} = ₪${f(s.cost)}</span><span>נתחים: <b class="num">${qn(s.sum_kg)}</b> ק"ג (${s.yield_pct}%)</span>
+      ${Math.abs(s.missing) >= 0.5 ? `<span class="tag-err">${s.missing > 0 ? `לא מוסבר: ${qn(s.missing)} ק"ג` : `יותר ממשקל הרבע ב-${qn(-s.missing)} ק"ג`}</span>` : ""}</div>
+      <div class="pm-wrap"><table class="pm-t"><tr><th>נתח</th><th>ק"ג</th><th>%</th><th>עלות לק"ג</th><th>מחיר</th><th>רווח</th></tr>
+      ${(s.parts || []).filter(p => !p.excl).map(p => `<tr><td>${esc(p.name)}</td><td class="num">${qn(p.kg)}</td><td class="num">${p.pct}%</td><td class="num">₪${f(p.cost_kg)}</td><td class="num">₪${f(p.price)}</td><td class="num">${p.margin == null ? "—" : p.margin + "%"}</td></tr>`).join("")}
+      <tr class="qb-o"><td>שומן</td><td class="num">${f(q.fat_kg)}</td><td colspan="4"></td></tr><tr class="qb-o"><td>עצמות</td><td class="num">${f(q.bone_kg)}</td><td colspan="4"></td></tr>
+      <tr class="qb-o"><td>לטחינה</td><td class="num">${f(q.grind_kg)}</td><td></td><td class="num">₪${f(s.grind_cost_kg)}</td><td colspan="2"></td></tr><tr class="qb-o"><td>פחת אחר</td><td class="num">${f(q.waste_kg)}</td><td colspan="4"></td></tr></table></div>
+      <p class="mut">עלות לק"ג: עלות הרבע מתחלקת בין הנתחים לפי מחיר המכירה שלהם (שומן ועצמות בלי ערך). רווח = מחיר בלי מע"מ מול העלות.</p></div>`;
   }
 
   /* פס ימים (.pl-day) */
@@ -300,9 +1318,9 @@ if (typeof registerModule === "function") (function () {
   async function planScreen(date) {
     await me();
     const d = date || ME.today;
-    $("#v").innerHTML = head("ייצור לפי תוכנית", "#production:td") + `<div class="empty">טוען את התוכנית…</div></div>`;
+    $("#v").innerHTML = head("ייצור לפי תוכנית", KH()) + `<div class="empty">טוען את התוכנית…</div></div>`;
     await cached("day_" + d, "prod_day", {p_store: STORE.id, p_date: d}, (r) => {
-      $("#v").innerHTML = head("ייצור לפי תוכנית", "#production:td") + daysBar(r.days, d, x => `#production:plan=${x}`) +
+      $("#v").innerHTML = head("ייצור לפי תוכנית", KH()) + daysBar(r.days, d, x => `#production:plan=${x}`) +
         (r.items.length ? r.items.map(it => `<div class="pl-item"><h3>${it.order}. ${esc(it.product)}</h3>
           <p class="mut">גרסה <span class="num">${esc(it.info.version)}</span> · <span class="num">${it.batches}</span> מנות × <span class="num">${qn(it.info.batch_kg)}</span> ק"ג${it.notes || it.info.spec ? `<br>הערה: ${it.info.spec ? `לקוח: ${esc(specText(it.info.spec))}${it.notes ? " · " : ""}` : ""}${esc(it.notes || "")}` : ""}</p>
           <div class="pl-bts">${it.list.map(l => `<a class="pl-bt ${l.status === "הסתיימה" ? "fin" : l.status === "בייצור" ? "run" : ""}" href="#production:b=${it.id},${l.n}">מנה ${l.n}${l.status === "בייצור" ? " · בייצור" : l.status === "הסתיימה" ? " ✓" : ""}</a>`).join("")}</div></div>`).join("")
@@ -317,15 +1335,17 @@ if (typeof registerModule === "function") (function () {
   /* =============================== עמדה (stScreen) =============================== */
   async function station(st, date) {
     const m = await me();
-    if (!m[st]) { $("#v").innerHTML = head(esc(ST_NAME[st]), "#production:td") + `<p class="mut">אין לך הרשאה לעמדה הזו.</p></div>`; return; }
+    if (!m[st]) { $("#v").innerHTML = head(esc(ST_NAME[st]), KH()) + `<p class="mut">אין לך הרשאה לעמדה הזו.</p></div>`; return; }
     const lk = await lock(st);
     if (!lk.ok) return busyScreen(st, lk);
     const d = date || ME.today;
-    $("#v").innerHTML = head(esc(ST_NAME[st]), "#production:td") + `<div class="empty">טוען…</div></div>`;
+    $("#v").innerHTML = head(esc(ST_NAME[st]), KH()) + `<div class="empty">טוען…</div></div>`;
+    await loadRoutes(d);
     await cached("day_" + d, "prod_day", {p_store: STORE.id, p_date: d}, (r) => {
-      const items = r.items.filter(it => st !== "mix" || it.info.has_spices);     // בעירבול – רק מוצרים עם תבלינים
+      // בעירבול – רק מוצרים עם תבלינים; ובכל עמדה – רק המוצרים של סוג הייצור שהמתכון שלהם עובר בעמדה (recipes.route)
+      const items = r.items.filter(it => (st !== "mix" || ROUTES[it.id] || it.info.has_spices) && inKind(it, st));
       const pend = lsGet("pend", {});
-      $("#v").innerHTML = head(esc(ST_NAME[st]), "#production:td") + `<span id="stmark" data-st="${st}"></span>` + daysBar(r.days, d, x => `#production:st=${st},${x}`) +
+      $("#v").innerHTML = head(esc(ST_NAME[st]), KH()) + `<span id="stmark" data-st="${st}"></span>` + daysBar(r.days, d, x => `#production:st=${st},${x}`) +
         (items.length ? items.map(it => {
           const trays = it.info.tray_net_kg && st !== "pack" && !/תערובת|טחון|נקניק|מרגז|צ'וריסוס/.test(it.product) && (it.info.pack || []).some(x => /סקין/.test(x))
             ? Math.ceil(it.info.batch_kg / it.info.tray_net_kg) : 0;
@@ -334,7 +1354,11 @@ if (typeof registerModule === "function") (function () {
             ${trays ? `<p class="pl-skin">🧺 להכין מראש: <b class="num">${trays}</b> מגשי סקין (<span class="num">${Math.ceil(trays / 4)}</span> פלסטונים) – לכל מנה</p>` : ""}
             <div class="pl-bts">${it.list.map(l => {
               const p = pend[`${it.id},${l.n}`] || {};
-              const s = PC.stState(st, Object.assign({}, l, p), it.info.has_spices);
+              // עמדה שלא במסלול המתכון (recipes.route) – כאילו כבר עברה; בלי מסלול – כמו קודם
+              const rt = ROUTES[it.id], l2 = Object.assign({}, l, p);
+              if (rt && !rt.includes("grind")) l2.grind = true;
+              if (rt && !rt.includes("mix")) { l2.mix = true; l2.nomix = true; }
+              const s = PC.stState(st, l2, rt ? rt.includes("spices") : it.info.has_spices);
               return `<button class="pl-bt st ${s[0]}" data-go="${it.id},${l.n}" data-s="${s[0]}" data-why="${esc(s[1])}">מנה ${l.n}<small>${esc(s[1])}${p[st] ? " (נשלח)" : ""}</small></button>`;
             }).join("")}</div></div>`;
         }).join("") : `<div class="empty">אין ייצור מתוכנן ל${dayLong(d)}</div>`) + `</div>`;
@@ -362,7 +1386,7 @@ if (typeof registerModule === "function") (function () {
   async function batchScreen(arg) {
     await me();
     const [planId, nStr, st] = arg.split(","); const n = +nStr;
-    if (st && !ME[st]) { toast("אין לך הרשאה לעמדה הזו"); location.hash = "#production:td"; return; }
+    if (st && !ME[st]) { toast("אין לך הרשאה לעמדה הזו"); location.hash = KH(); return; }
     if (st) { const lk = await lock(st); if (!lk.ok) return busyScreen(st, lk); }
     const day = Object.values(JSON.parse(JSON.stringify(localStorageDays()))).flat().find(it => it.id === planId);
     let it = day;
@@ -547,13 +1571,13 @@ if (typeof registerModule === "function") (function () {
   window.addEventListener("hashchange", spFlush);
   async function spices(date) {
     const m = await me();
-    if (!m.spices) { $("#v").innerHTML = head("תחנת תבלינים", "#production:td") + `<p class="mut">אין לך הרשאה לתחנת התבלינים.</p></div>`; return; }
+    if (!m.spices) { $("#v").innerHTML = head("תחנת תבלינים", KH()) + `<p class="mut">אין לך הרשאה לתחנת התבלינים.</p></div>`; return; }
     const d = date || ME.today;
-    $("#v").innerHTML = head("תחנת תבלינים", "#production:td") + `<div class="empty">טוען…</div></div>`;
+    $("#v").innerHTML = head("תחנת תבלינים", KH()) + `<div class="empty">טוען…</div></div>`;
     await cached("sp_" + d, "prod_spice_day", {p_store: STORE.id, p_date: d}, r => {
       const bagsLocal = lsGet("bags", {});
       const left = r.items.reduce((a, it) => a + it.list.filter(l => (bagsLocal[`${it.id},${l.n}`] || l.status) !== "מוכנה").length, 0);
-      $("#v").innerHTML = head("תחנת תבלינים", "#production:td") + `<p class="pl-sum">${left ? `נשארו <b class="num">${left}</b> שקיות להכין` : "כל השקיות מוכנות ✓"}</p>` +
+      $("#v").innerHTML = head("תחנת תבלינים", KH()) + `<p class="pl-sum">${left ? `נשארו <b class="num">${left}</b> שקיות להכין` : "כל השקיות מוכנות ✓"}</p>` +
         daysBar(r.days, d, x => `#production:sp=${x}`) +
         (r.items.length ? r.items.map(it => `<div class="pl-item"><h3>${it.order}. ${esc(it.product)}</h3>
           <p class="mut"><span class="num">${it.batches}</span> מנות × <span class="num">${qn(it.info.batch_kg)}</span> ק"ג · שקית: <span class="num">${qn(it.info.spice_kg)}</span> ק"ג${it.notes ? `<br>הערה: ${esc(it.notes)}` : ""}</p>
@@ -749,12 +1773,26 @@ if (typeof registerModule === "function") (function () {
   }
 
   registerModule({key: "production", title: "ייצור",
-    desc: "תוכנית ייצור, תחנת תבלינים, עמדות טחינה/עירבול/אריזה ומסך מנה – כמו באפליקציה של פר בקר.",
+    desc: "סוגי ייצור בריבועים: הוצאת בשר, תחנות, סריקת פלסטונים (עופות), פירוק רבעים, תכנון ומתכונים – כמו באפליקציה של פר בקר.",
     view: async arg => {
       qFlush();
       arg = arg || "";
       const [k, v] = arg.split("=");
+      if (typeof camStop === "function") camStop();
+      // יציאה ממסך סריקה עם קרטונים שלא נשמרו
+      const scanRoute = /^(scan|mo)$/.test(k);
+      if (!scanRoute && PREV_ROUTE && SC.items.length && !confirm(t("leave", SC.items.length))) { location.hash = "#production:" + PREV_ROUTE; return; }
+      if (!scanRoute && PREV_ROUTE) scReset("", "");
+      PREV_ROUTE = scanRoute ? arg : "";
       if (!arg) return menu();
+      if (k === "k") return kindScreen(v);
+      if (k === "scan") return scanScreen(v);
+      if (k === "mo") { const [kk, d] = (v || "").split(","); return moScreen(kk, d); }
+      if (k === "qb") return qbScreen(v);
+      if (k === "my") return myScreen(v === "all");
+      if (k === "seas") return seasScreen();
+      if (k === "id") return idScreen();
+      if (k === "setup") return setupScreen();
       if (k === "td") return td();
       if (k === "plan") return planScreen(v);
       if (k === "st") { const [s, d] = (v || "").split(","); return station(s, d); }
