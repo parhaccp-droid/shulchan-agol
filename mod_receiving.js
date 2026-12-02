@@ -203,7 +203,7 @@ const RCV = (function () {
     const lines = (Array.isArray(doc.lines) ? doc.lines : []).map(l => ({
       code: s(l.code), barcode: s(l.barcode).replace(/\D/g, ""), name: s(l.name),
       qty_kg: num(l.qty_kg), units: num(l.units), price_per_kg: num(l.price_per_kg), unit_price: num(l.unit_price), line_total: num(l.line_total),
-      lot: s(l.lot), expires_on: dateISO(l.expires_on) || "", produced_on: dateISO(l.produced_on) || "", notes: s(l.notes),
+      lot: s(l.lot), expires_on: dateISO(l.expires_on) || "", produced_on: dateISO(l.produced_on) || "", notes: s(l.notes), returned: num(l.returned),
     })).filter(l => l.name || l.code || l.barcode);
     // מחיר לק"ג חסר אבל יש סה"כ ומשקל – מחשבים (מסומן בהערה כדי שיבדקו)
     lines.forEach(l => {
@@ -719,7 +719,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <span class="mut num">${esc([r.value, r.issuer, r.valid_until && "בתוקף עד " + r.valid_until].filter(Boolean).join(" · "))}</span></span></div>`).join("") : "";
     const render = () => {
       box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(4, "בדיקת הסחורה")}<p class="rf-q">בזמן שאני קורא את התעודה – בדוק את הסחורה וענה על השאלות</p>
-        <div id="fjs">${progressHtml()}</div>
+        <div id="fjs">${progressHtml()}</div>${handHtml()}
         <div class="mob-list" id="freg">${regsHtml()}</div>
         <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
           <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(A._notes != null ? A._notes : F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
@@ -798,20 +798,42 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     flowSubmit(box, qs);
   }
   /* שלב 5 – המוצרים מהתעודה. מוצר שלא מכירים את המדבקה שלו: המלצה "צלם קרטון אחד". מוצר מוכר – בלי בקשה */
+  /* "כתוב בכתב יד: …" – מה שהקריאה מצאה בכתב יד על התעודה */
+  const handHtml = () => F.doc && F.doc.handwritten ? `<div class="rf-note rf-hw"><b>כתוב בכתב יד:</b><span>${esc(F.doc.handwritten)}</span></div>` : "";
+  const dmyS = iso => iso ? iso.split("-").reverse().join("/") : "";
+  const retUnit = l => l.qty_kg != null ? "kg" : "units";
+  const retText = r => r.full ? "הוחזר במלואו" : `הוחזר ${qn(r.qty)} ${r.unit === "units" ? "יח'" : "ק\"ג"}`;
   function flowLabels(box, qs) {
+    // הצעה מהקריאה: "הוחזר" בכתב יד ליד שורה
+    F.lines.forEach(l => { if (l.ret === undefined && l.returned) l.ret = {full: false, qty: l.returned, unit: retUnit(l), suggested: true}; });
+    let open = null;
     const draw = () => {
       const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id))).length;
-      box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}
+      box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}${handHtml()}
         ${unk ? `<p class="mut" style="margin:0">ליד מוצר שעוד לא מכירים את המדבקה שלו – צלם קרטון אחד. בפעם הבאה לא נבקש.</p>` : ""}
-        <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i);
-          return `<div class="rf-line"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
-            <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}</span>
-            ${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : ""}</div>`; }).join("")}</div>
+        <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
+          return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
+            <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${l.produced_on ? ` · ייצור ${dmyS(l.produced_on)}` : ""}${l.expires_on ? ` · תוקף ${dmyS(l.expires_on)}` : ""}</span>
+            ${l.notes ? `<span class="rf-sm">✍ ${esc(l.notes)}</span>` : ""}
+            ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
+            ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
+              <div id="frp" hidden><label>כמה הוחזר (${retUnit(l) === "kg" ? "ק\"ג" : "יחידות"})<span class="rf-num"><input id="frq" inputmode="decimal" class="num" dir="ltr" value="${r && !r.full ? esc(r.qty) : ""}"><button class="btn amber" type="button" data-okp="${i}">אישור</button></span></label></div></div>` : ""}
+            <div class="rf-lb">${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
       box.prepend(rfBack("שאלות", () => flowQuestions(box)));
       $$("[data-ph]").forEach(b => b.onclick = () => { const i = +b.dataset.ph, l = lines[i];
         photoLabel(null, itemOf(l.supplier_item_id), l.code, l.name, i, () => draw()); });
+      $$("[data-ret]").forEach(b => b.onclick = () => { open = +b.dataset.ret; draw(); });
+      $$("[data-unret]").forEach(b => b.onclick = () => { lines[+b.dataset.unret].ret = null; draw(); });
+      $$("[data-full]").forEach(b => b.onclick = () => { const l = lines[+b.dataset.full]; l.ret = {full: true, qty: l.qty_kg != null ? l.qty_kg : l.units, unit: retUnit(l)}; open = null; draw(); });
+      $$("[data-part]").forEach(b => b.onclick = () => { $("#frp").hidden = false; $("#frq").focus(); });
+      $$("[data-okp]").forEach(b => b.onclick = () => {
+        const l = lines[+b.dataset.okp], q = RCV.num($("#frq").value), max = l.qty_kg != null ? l.qty_kg : l.units;
+        if (!q || q <= 0) return toast("כמות לא תקינה");
+        if (max != null && q >= max) l.ret = {full: true, qty: max, unit: retUnit(l)}; else l.ret = {full: false, qty: q, unit: retUnit(l)};
+        open = null; draw();
+      });
       $("#flgo").onclick = () => flowSubmit(box, qs);
     };
     draw();
@@ -824,6 +846,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       await pollJob().catch(() => false);
       const answers = Object.assign({}, A); delete answers._notes;
       if (A._notes || (F.doc && F.doc.handwritten)) answers.notes = A._notes != null ? A._notes : "בכתב יד: " + F.doc.handwritten;
+      const returns = F.lines.map((l, i) => l.ret ? {i, full: !!l.ret.full, qty: l.ret.qty, unit: l.ret.unit, name: l.name || l.code} : null).filter(Boolean);
+      if (returns.length) {                    // ההחזרה נרשמת גם בטופס (ובמייל)
+        answers.returns = returns.map(r => ({name: r.name, text: retText(r)}));
+        answers.notes = [answers.notes, "הוחזר לספק: " + returns.map(r => `${r.name} – ${retText(r)}`).join(" · ")].filter(Boolean).join("\n");
+      }
       // 1. הטופס (רשומת הבטיחות). בשליחה חוזרת אחרי תקלה – לא שולחים שוב מה שכבר נשמר
       if (!F.fe) {
         const {data: fe0, error: fe1} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: F.form.id,
@@ -840,7 +867,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         supplier_item_id: c.supplier_item_id || null, code: c.code || null, name: c.name || null}));
       if (F.job && fe && !F.attached) {
         att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id, p_supplier: F.sup.id,
-          p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null, p_cartons: cartons});
+          p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null, p_cartons: cartons,
+          p_returns: returns.map(({name, ...x}) => x)});
         F.attached = true;
       } else if (!F.job && fe && cartons.length && !F.attached) {
         await rpc("receiving_job_without_parse", {p_store: STORE.id, p_form_entry: fe.id, p_supplier: F.sup.id, p_cartons: cartons});
