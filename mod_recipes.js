@@ -184,279 +184,479 @@ const RC = (function () {
 
 if (typeof module !== "undefined" && module.exports) module.exports = RC;
 
-/* =============================== המסכים =============================== */
-if (typeof registerModule === "function") (function () {
-  const ST = {status: {draft: "טיוטה", approved: "מאושר", retired: "גרסה קודמת"}};
-  const isOwner = () => ROLE === "owner";
-  const fmtKg = v => v == null ? "—" : `${qn(RC.round(v, 3))} ק"ג`;
-  const money2 = v => v == null ? "—" : "₪" + (+v).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  let ING = null;
 
+/* =============================== המסכים =============================== */
+/* מסך המתכונים – העתק של מסך "מתכונים" באפליקציה של פר בקר (rcScreen + כל העטיפות), באותו סדר ובאותן הודעות:
+   חיפוש + "פתיחה" + "+ מתכון חדש" → פס כותרת (גרסה, וריאציות, גרסאות קודמות) → פרטים → רכיבי המתכון → אריזה למגש →
+   ערכת אריזה → סיכום → ערכים תזונתיים ל-100 גרם → הוראות ייצור → שמירה / שכפול / ביטול / מחיקה.
+   השרת: recipe_meta / recipe_load / recipe_save / recipe_delete / recipe_history / ingredient_new / pack_new / kit_new /
+   recipe_variant_save / recipe_variant_delete (0136). עלויות – לבעלים בלבד (השרת לא שולח אותן לאחרים). */
+if (typeof registerModule === "function") (function () {
+  const KIND = {meat: "בשר", spice: "תבלינים", vegetable: "ירק", liquid: "נוזל", casing: "מעיים", packaging: "חומרי אריזה", other: "אחר"};
+  const S = {m: null, ing: {}, pk: {}, kits: {}, cur: null, dirty: false, grind: {}, own: false};
+  const LEAVE = "יש שינויים במתכון שלא נשמרו. לצאת בלי לשמור?";
+  const rpc = async (fn, args) => { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+  const pmN = v => { const x = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isNaN(x) ? null : x; };
+  const fN = (v, d) => v == null || v === "" || isNaN(v) ? "" : (+v).toLocaleString("he-IL", {maximumFractionDigits: d == null ? 3 : d});
+  const money = v => "₪" + (+v || 0).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const ingLbl = x => x ? x.name + (x.code ? " #" + x.code : "") : "";
+  const noW = x => !!x && x.in_weight === false;                                  // מעיים / חומרי אריזה / אחר – לא במשקל
+  const isGrind = x => Object.prototype.hasOwnProperty.call(S.grind, x.id) ? S.grind[x.id] : !!x.ground_with_meat;
+  const canShape = x => x && !["meat", "packaging", "other", "casing"].includes(x.kind);
+  const isBulk = c => String(c.name || "").includes("תפז");
+  const leaveOk = () => !S.dirty || confirm(LEAVE);
+  let ING = null;                                                                  // למסך הרכיבים הישן (#recipes:ing)
+  const isOwner = () => ROLE === "owner";
+  const canEdit = () => ROLE === "owner" || ROLE === "manager";
   async function ingredients(force) {
     if (ING && !force) return ING;
     const {data, error} = await sb.from("ingredients").select("*").eq("tenant_id", STORE.tenant_id).order("name");
     if (error) throw error;
     return (ING = data || []);
   }
-  async function recipeFull(id) {
-    const [{data: r, error}, {data: lines}, {data: stations}] = await Promise.all([
-      sb.from("recipes").select("*").eq("id", id).single(),
-      sb.from("recipe_lines").select("*").eq("recipe_id", id).order("pos"),
-      sb.from("recipe_stations").select("*").eq("recipe_id", id).order("pos"),
-      null]);
-    if (error) throw error;
-    const {data: variants} = await sb.from("recipe_variants").select("*").eq("family_id", r.family_id).order("plu");
-    return {r, lines: lines || [], stations: stations || [], variants: variants || []};
-  }
-  const rpc = async (fn, args) => { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
 
-  /* ---------- רשימת המתכונים ---------- */
-  async function list() {
-    const v = $("#v");
-    v.innerHTML = `<div class="rc"><h2>מתכונים</h2><div class="empty">טוען…</div></div>`;
-    const [{data, error}, products] = await Promise.all([
-      sb.from("recipes").select("id,family_id,name,plu,version,status,updated_at,approved_at").eq("tenant_id", STORE.tenant_id).order("name"),
-      loadProducts().catch(() => [])]);
-    if (error) throw error;
-    const fam = new Map();
-    for (const r of data || []) {
-      const f = fam.get(r.family_id) || {versions: []};
-      f.versions.push(r);
-      fam.set(r.family_id, f);
-    }
-    const rows = [...fam.values()].map(f => {
-      f.versions.sort((a, b) => b.version - a.version);
-      f.cur = f.versions.find(x => x.status === "approved") || f.versions[0];
-      f.draft = f.versions.find(x => x.status === "draft");
-      return f;
-    });
-    const pn = plu => { const p = products.find(x => String(x.plu) === String(plu)); return p ? pname(p) : ""; };
-    v.innerHTML = `<div class="rc"><h2>מתכונים</h2>
-      <input type="search" id="rq" placeholder="חיפוש מתכון או קוד מוצר" aria-label="חיפוש">
-      <div class="rc-bar"><a class="btn amber" href="#recipes:new">מתכון חדש</a><a class="btn" href="#recipes:ing">רכיבים</a><a class="btn" href="#recipes:stations">תחנות</a></div>
-      <div class="list" id="rl"></div></div>`;
-    const draw = () => {
-      const q = $("#rq").value.trim();
-      const show = rows.filter(f => !q || f.cur.name.includes(q) || String(f.cur.plu).startsWith(q));
-      $("#rl").innerHTML = show.map(f => `<a class="row rc-row" href="#recipes:${f.cur.id}">
-          <span><b class="rc-name">${esc(f.cur.name)}</b><br><span class="mut num">${esc(f.cur.plu)}</span> <span class="mut">${esc(pn(f.cur.plu))}</span></span>
-          <span class="rc-st"><span class="pill st-${f.cur.status}">${ST.status[f.cur.status]} · גרסה ${f.cur.version}</span>${f.draft && f.draft.id !== f.cur.id ? `<span class="pill st-draft">טיוטה ${f.draft.version}</span>` : ""}</span></a>`).join("")
-        || `<div class="empty">${rows.length ? "לא נמצא" : "עוד אין מתכונים. מתחילים ב\"מתכון חדש\"."}</div>`;
-    };
-    $("#rq").oninput = draw; draw();
+  /* ---------- נתונים ---------- */
+  async function loadMeta() {
+    const m = await rpc("recipe_meta", {p_tenant: STORE.tenant_id});
+    m.products.sort((a, b) => a.name.localeCompare(b.name, "he"));
+    S.m = m; S.own = !!m.owner; S.ing = {}; S.pk = {}; S.kits = {};
+    m.ingredients.forEach(x => { S.ing[x.id] = x; });
+    m.packs.forEach(x => { S.pk[x.id] = x; });
+    m.kits.forEach(k => { S.kits[k.name] = k; });
+  }
+  function fromLoad(r) {
+    return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, ver: r.version,
+      unit_g: r.unit_g == null ? "" : +r.unit_g, units: r.units == null ? "" : +r.units, notes: r.notes || "", ins: r.instructions || "",
+      kit: r.kit_name || "", variants: r.variants || [],
+      lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, cut: !!l.cut, shape: !!l.shape})),
+      pack: (r.pack || []).map(p => ({id: p.item_id, q: +p.qty}))};
+  }
+  async function openFam(fid, name) {
+    const b = $("#rcbody");
+    if (b) b.innerHTML = `<div class="empty">פותח את ${esc(name || "")}…</div>`;
+    try { S.cur = fromLoad(await rpc("recipe_load", {p_family: fid})); S.dirty = false; S.grind = {}; }
+    catch (e) { toast(e.message); }
+    render();
+  }
+  function findIng(v) {
+    v = String(v || "").trim();
+    const all = S.m.ingredients, m = v.match(/#\s*(\S+)\s*$/);
+    if (m) { const x = all.find(i => String(i.code) === m[1]); if (x) return x; }
+    return all.find(i => i.name === v) || all.find(i => i.code != null && String(i.code) === v) || null;
+  }
+  const findPk = v => S.m.packs.find(p => p.name === String(v || "").trim()) || null;
+
+  /* עלות אריזה למגש (rcPackTray): כמות ≤ 1.5 → כמות × מחיר; יותר – לא נכלל. מוצר תפזורת – 0 */
+  function packTray(c, l) {
+    const p = S.pk[l.id]; if (!p || isBulk(c)) return 0;
+    const q = pmN(l.q) || 0;
+    return q > 1.5 ? 0 : q * (+p.cost || 0);
   }
 
-  /* ---------- מתכון חדש ---------- */
-  async function create() {
-    const products = await loadProducts().catch(() => []);
-    $("#v").innerHTML = `<div class="rc"><p><a class="link" href="#recipes">← מתכונים</a></p><h2>מתכון חדש</h2>
-      <form id="nf" class="rc-form">
-        <label>שם המתכון<input name="name" required></label>
-        <label>קוד המוצר (מהקופה)<input name="plu" inputmode="numeric" required list="plus"></label>
-        <datalist id="plus">${products.slice(0, 3000).map(p => `<option value="${p.plu}">${esc(pname(p))}</option>`).join("")}</datalist>
-        <label>גודל בסיס (ק"ג חומרים שנכנסים)<input name="base_kg" inputmode="decimal" value="10" required></label>
-        <label>תפוקה בתהליך (% מהמשקל שנכנס שיוצא)<input name="yield_pct" inputmode="decimal" value="100"></label>
-        <p class="mut">מתכון חדש נפתח כטיוטה. כתיבה לדף המוצר – רק אחרי אישור ו"מה ישתנה".</p>
-        <button class="btn primary mob-big">יצירה</button><p class="tag-err" id="ne"></p></form></div>`;
-    $("#nf").onsubmit = async e => {
-      e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      try {
-        const id = await rpc("recipe_create", {p_tenant: STORE.tenant_id, p_name: f.name.trim(), p_plu: +f.plu,
-          p_base_kg: +f.base_kg, p_yield_pct: +f.yield_pct || 100});
-        location.hash = "#recipes:" + id;
-      } catch (err) { $("#ne").textContent = err.message; }
-    };
-  }
+  /* ---------- המסך ---------- */
+  function render() {
+    const v = $("#rc2"); if (!v) return;
+    const c = S.cur, own = S.own;
+    let h = `<div class="rc2-card rc2-search">
+        <input id="rcsearch" list="rcprods" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" autocomplete="off">
+        <button class="btn" id="rcopen">פתיחה</button><button class="btn ghost" id="rcnew">+ מתכון חדש</button></div>
+      <datalist id="rcprods">${S.m.products.map(p => `<option value="${esc(p.name)}"></option>`).join("")}</datalist><div id="rcbody">`;
+    if (!c) { v.innerHTML = h + `<div class="empty">בחר מוצר או צור מתכון חדש</div></div>`; bindTop(); return; }
 
-  /* ---------- מתכון ---------- */
-  async function show(id) {
-    const v = $("#v");
-    v.innerHTML = `<div class="rc"><div class="empty">טוען…</div></div>`;
-    const [{r, lines, stations, variants}, ings, products, versions] = await Promise.all([
-      recipeFull(id), ingredients(), loadProducts().catch(() => []), null]);
-    const {data: fam} = await sb.from("recipes").select("id,version,status,approved_at,change_note").eq("family_id", r.family_id).order("version", {ascending: false});
-    const editable = r.status === "draft";
-    const byId = Object.fromEntries(ings.map(i => [i.id, i]));
-    const t = RC.totals(r, lines);
-    const nut = RC.nutrition(r, lines, ings);
-    const lab = RC.labelInfo(r, lines, ings);
-    const pn = plu => { const p = products.find(x => String(x.plu) === String(plu)); return p ? pname(p) : ""; };
+    // חישובים – כמו rcRender
+    let w = 0, cost = 0, drafts = 0;
+    c.lines.forEach(l => { const x = S.ing[l.id]; if (!x) return; const q = pmN(l.q) || 0; cost += q * (+x.cost || 0); if (!noW(x)) w += q; if (x.status === "setup") drafts++; });
+    let pk = 0, pkFlag = false;
+    c.pack.forEach(l => { pk += packTray(c, l); const p = S.pk[l.id]; if (p && !isBulk(c) && (pmN(l.q) || 0) > 1.5) pkFlag = true; if (p && p.in_setup) drafts++; });
+    const perKg = w ? cost / w : 0, uw = pmN(c.unit_g), un = pmN(c.units), net = uw && un ? uw * un / 1000 : 0, tray = perKg * net + pk;
+    const kit = c.kit && S.kits[c.kit], kitW = kit && kit.weight_g != null ? +kit.weight_g : null, kitT = kit && kit.tare_g != null ? +kit.tare_g : 0;
 
-    v.innerHTML = `<div class="rc"><p><a class="link" href="#recipes">← מתכונים</a></p>
-      <div class="rc-head"><h2>${esc(r.name)}</h2><span class="pill st-${r.status}">${ST.status[r.status]} · גרסה ${r.version}</span></div>
-      <p class="mut"><span class="num">${esc(r.plu)}</span> ${esc(pn(r.plu))} · בסיס ${fmtKg(r.base_kg)} · תפוקה בתהליך <span class="num">${qn(r.yield_pct)}%</span>
-        ${editable ? `<button class="link" id="rhead">עריכה</button>` : ""}</p>
+    h += `<div class="rc2-sec"><span class="rc2-title">${c.isNew ? (c.from ? "שכפול מ" + esc(c.from) : "מתכון חדש") : esc(c.name)}</span>
+        <span class="rc2-chip num">גרסה ${esc(c.isNew ? 1 : c.ver)}</span>
+        ${c.isNew ? "" : `<span class="rc2-sp"></span><button class="rc2-b" id="vrbtn">וריאציות</button><button class="rc2-b" id="rhbtn">גרסאות קודמות</button>`}</div>`;
+    if (S.dirty) h += `<div class="rc2-dirty">יש שינויים שלא נשמרו</div>`;
 
-      <h3>רכיבים</h3>
-      <div class="rc-lines">${lines.map((l, i) => {
-        const ing = byId[l.ingredient_id] || {};
-        return `<div class="rc-line" data-id="${l.id}">
-          <span class="rc-ln"><b>${esc(ing.name || l.raw_material_name || "—")}</b>
-            ${l.ground_with_meat ? `<span class="tag">נטחן עם הבשר</span>` : ""}${l.station_key ? `<span class="tag">${esc(stationName(stations, l.station_key))}</span>` : ""}
-            ${(ing.allergens || []).map(a => `<span class="tag warn">${esc(a)}</span>`).join("")}</span>
-          <span class="num rc-q">${fmtKg(t.kgs[i])}</span><span class="num mut rc-p">${t.pcts[i]}%</span>
-          ${editable ? `<button class="btn rc-x" data-del="${l.id}" aria-label="הסרה">הסרה</button>` : ""}</div>`;
-      }).join("") || `<div class="empty">אין רכיבים עדיין</div>`}</div>
-      <p class="mut num">נכנס ${fmtKg(t.inKg)} · יוצא ${fmtKg(t.outKg)}</p>
-      ${editable ? `<button class="btn mob-big" id="addl">הוספת רכיב</button>` : ""}
+    // פרטים
+    h += `<div class="rc2-card rc2-f">
+        <label class="full">שם המוצר<input id="rcname" value="${esc(c.name)}"${c.isNew ? "" : " readonly"}></label>
+        <label>משקל יחידה (גרם)<input class="num" inputmode="decimal" data-rf="unit_g" value="${esc(c.unit_g)}"></label>
+        <label>יחידות במגש<input class="num" inputmode="decimal" data-rf="units" value="${esc(c.units)}"></label>
+        <label class="full">הערות (פנימי – לא מוצג לעובדים)<textarea data-rf="notes" rows="3">${esc(c.notes)}</textarea></label></div>`;
 
-      <h3>תחנות (לפי הסדר)</h3>
-      <ol class="rc-st-list">${stations.map(s => `<li><b>${esc(s.name)}</b>${s.instructions ? ` – <span class="mut">${esc(s.instructions)}</span>` : ""}${paramsText(s.params)}
-        ${editable ? `<button class="link" data-sdel="${s.id}">הסרה</button>` : ""}</li>`).join("") || `<li class="mut">אין תחנות – העובדים יראו רק את רשימת הרכיבים</li>`}</ol>
-      ${editable ? `<button class="btn" id="adds">הוספת תחנה</button>` : ""}
-
-      <h3>למדבקה (מחושב מהרכיבים)</h3>
-      <div class="rc-label">
-        <p><b>רכיבים:</b> ${esc(lab.ingredients_text) || "—"}</p>
-        <p><b>אלרגנים:</b> ${lab.allergens.map(esc).join(", ") || "אין"}${lab.may_contain.length ? ` · <b>עלול להכיל:</b> ${lab.may_contain.map(esc).join(", ")}` : ""}</p>
-        <table class="rc-nut"><caption>ערכים תזונתיים ל־100 גרם (כמו שיודפס)</caption>${RC.NUT.map(([k, n, u]) => { const d = RC.labelDisplay(nut.per100, nut.exact)[k];
-          return `<tr><th>${n}</th><td class="num">${d == null ? "—" : typeof d === "string" ? esc(d) : qn(d)}</td><td>${typeof d === "string" ? "" : u}</td></tr>`; }).join("")}</table>
-        ${nut.missing.length ? `<p class="mob-note">חסרים ערכים תזונתיים ל: ${nut.missing.map(esc).join(", ")}. עד שמשלימים ברכיבים – הערכים לא נשלחים למדבקה.</p>` : ""}
-      </div>
-
-      <h3>וריאציות (אותו מתכון, קוד אחר)</h3>
-      <div class="list">${variants.map(x => `<div class="row"><span><span class="num">${esc(x.plu)}</span> ${esc(x.name || pn(x.plu))}<br><span class="mut">${esc(x.notes || "")}</span></span>
-        ${canEdit() ? `<button class="link" data-vdel="${x.id}">הסרה</button>` : ""}</div>`).join("") || `<p class="mut">אין. וריאציה = אותם רכיבים וכמויות, אריזה או מדבקה אחרת. שינוי ברכיבים = מוצר חדש עם מתכון משלו.</p>`}</div>
-      ${canEdit() ? `<button class="btn" id="addv">הוספת וריאציה</button>` : ""}
-
-      ${isOwner() ? `<h3>תמחור במתכון</h3><div id="cost" class="rc-cost"><div class="empty">טוען מחירים…</div></div>` : ""}
-
-      <h3>גרסאות</h3>
-      <div class="list">${(fam || []).map(x => `<a class="row" href="#recipes:${x.id}"><span>גרסה <span class="num">${x.version}</span> · ${ST.status[x.status]}<br><span class="mut">${esc(x.change_note || "")}</span></span><span class="num mut">${when(x.approved_at)}</span></a>`).join("")}</div>
-
-      <div class="rc-actions">
-        ${editable && isOwner() ? `<button class="btn amber mob-big" id="appr">אישור הגרסה</button>` : ""}
-        ${editable && !isOwner() ? `<p class="mut">הטיוטה ממתינה לאישור הבעלים.</p>` : ""}
-        ${r.status === "approved" && canEdit() ? `<button class="btn mob-big" id="newv">גרסה חדשה (טיוטה)</button>` : ""}
-        ${r.status === "approved" && isOwner() ? `<button class="btn amber mob-big" id="apply">מה ישתנה בדף המוצר</button>` : ""}
-        ${r.status === "retired" && isOwner() ? `<button class="btn mob-big" id="restore">חזרה לגרסה הזו</button>` : ""}
-      </div><p class="tag-err" id="re"></p></div>`;
-
-    const err = e => { $("#re").textContent = e.message || e; };
-    const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = () => fn().catch(err); };
-    on("#addl", () => addLine(r, ings, stations));
-    on("#adds", () => addStation(r, stations));
-    on("#addv", () => addVariant(r, products));
-    on("#rhead", () => editHead(r));
-    on("#newv", async () => { const nid = await rpc("recipe_new_version", {p_recipe: r.id}); location.hash = "#recipes:" + nid; });
-    on("#appr", () => approve(r));
-    on("#apply", () => applyPreview(r));
-    on("#restore", async () => {
-      if (!confirm("להחזיר את גרסה " + r.version + " כגרסה המאושרת? הגרסה המאושרת היום תישמר כגרסה קודמת.")) return;
-      await rpc("recipe_restore_version", {p_recipe: r.id}); toast("הגרסה הוחזרה. עכשיו – \"מה ישתנה בדף המוצר\""); show(r.id);
-    });
-    $$("[data-del]").forEach(b => b.onclick = async () => { const {error} = await sb.from("recipe_lines").delete().eq("id", b.dataset.del); if (error) return err(error); show(r.id); });
-    $$("[data-sdel]").forEach(b => b.onclick = async () => { const {error} = await sb.from("recipe_stations").delete().eq("id", b.dataset.sdel); if (error) return err(error); show(r.id); });
-    $$("[data-vdel]").forEach(b => b.onclick = async () => { const {error} = await sb.from("recipe_variants").delete().eq("id", b.dataset.vdel); if (error) return err(error); show(r.id); });
-    if (isOwner()) costing(r, lines, byId).catch(e => { $("#cost").innerHTML = `<p class="mut">${esc(e.message)}</p>`; });
-  }
-  const canEdit = () => ROLE === "owner" || ROLE === "manager";   // מנהל: רק אם הבעלים פתח לו "מתכונים" – נאכף ב-RLS
-  const stationName = (stations, key) => (stations.find(s => s.station_key === key) || {}).name || key;
-  function paramsText(p) {
-    if (!p || !Object.keys(p).length) return "";
-    return ` <span class="mut num">${Object.entries(p).map(([k, x]) => `${esc(k)}: ${esc(x)}`).join(" · ")}</span>`;
-  }
-
-  async function editHead(r) {
-    openSheet(`<h3>פרטי המתכון</h3><form id="hf" class="rc-form">
-      <label>שם<input name="name" value="${esc(r.name)}" required></label>
-      <label>גודל בסיס (ק"ג)<input name="base_kg" inputmode="decimal" value="${esc(r.base_kg)}"></label>
-      <label>תפוקה בתהליך (%)<input name="yield_pct" inputmode="decimal" value="${esc(r.yield_pct)}"></label>
-      <label>זמן ערבול (דקות)<input name="mix_minutes" inputmode="decimal" value="${esc(r.mix_minutes ?? "")}"></label>
-      <label>מה השתנה בגרסה הזו<input name="change_note" value="${esc(r.change_note || "")}"></label>
-      <button class="btn primary mob-big">שמירה</button><p class="tag-err" id="he"></p></form>`);
-    $("#hf").onsubmit = async e => {
-      e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      const {error} = await sb.from("recipes").update({name: f.name, base_kg: +f.base_kg, yield_pct: +f.yield_pct || 100,
-        mix_minutes: f.mix_minutes === "" ? null : +f.mix_minutes, change_note: f.change_note}).eq("id", r.id);
-      if (error) { $("#he").textContent = error.message; return; }
-      closeSheet(); show(r.id);
-    };
-  }
-
-  async function addLine(r, ings, stations) {
-    openSheet(`<h3>הוספת רכיב</h3><form id="lf2" class="rc-form">
-      <label>רכיב<input name="ing" list="ingl" required placeholder="שם הרכיב"></label>
-      <datalist id="ingl">${ings.map(i => `<option value="${esc(i.name)}"></option>`).join("")}</datalist>
-      <div class="seg rc-seg"><label><input type="radio" name="mode" value="kg" checked> ק"ג</label><label><input type="radio" name="mode" value="pct"> אחוז</label></div>
-      <label>כמות<input name="qty" inputmode="decimal" required></label>
-      <label>באיזו תחנה נכנס<select name="station"><option value="">—</option>${stations.map(s => `<option value="${esc(s.station_key)}">${esc(s.name)}</option>`).join("")}</select></label>
-      <label class="rc-chk"><input type="checkbox" name="gwm"> נטחן עם הבשר</label>
-      <p class="mut">רכיב שלא קיים – נוצר עכשיו, וצריך להשלים לו ערכים ואלרגנים במסך "רכיבים".</p>
-      <button class="btn primary mob-big">הוספה</button><p class="tag-err" id="le2"></p></form>`);
-    $("#lf2").onsubmit = async e => {
-      e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      try {
-        let ing = ings.find(i => i.name === f.ing.trim());
-        if (!ing) {
-          const {data, error} = await sb.from("ingredients").insert({tenant_id: STORE.tenant_id, name: f.ing.trim()}).select().single();
-          if (error) throw error;
-          ing = data; ING = null;
+    // רכיבי המתכון
+    h += `<div class="rc2-sec"><span>רכיבי המתכון</span></div><div class="rc2-wrap"><table class="rc2-t">
+      <thead><tr><th>רכיב</th><th>כמות (ק"ג)</th><th>סיווג / נטחן עם הבשר</th>${own ? `<th>עלות לק"ג</th><th>עלות בשורה</th>` : ""}<th></th></tr></thead><tbody>
+      ${c.lines.map((l, i) => {
+        const x = S.ing[l.id], q = pmN(l.q);
+        const pct = x && q > 0 && w ? (noW(x) ? "לא במשקל" : fN(q / w * 100, 1) + "% מהמנה") : "";
+        let cls = "";
+        if (x) {
+          cls = (x.status === "setup" ? `<span class="rc2-draft">בהקמה</span><br>` : "") + esc(KIND[x.kind] || x.kind);
+          if (x.kind !== "meat") cls += `<label class="rc2-cb"><input type="checkbox" data-gr="${esc(x.id)}"${isGrind(x) ? " checked" : ""}>נטחן</label>`;
+          if (x.kind === "meat") cls += `<label class="rc2-cb"><input type="checkbox" data-cut="${i}"${l.cut ? " checked" : ""}>נחתך בשווארמה</label>`;
+          if (canShape(x)) cls += `<label class="rc2-cb"><input type="checkbox" data-shp="${i}"${l.shape ? " checked" : ""}>נכנס בעיצוב (לא מתערבל)</label>`;
         }
-        const row = {tenant_id: STORE.tenant_id, recipe_id: r.id, ingredient_id: ing.id, station_key: f.station || null,
-          ground_with_meat: !!f.gwm, pos: Date.now() % 1e9};
-        if (f.mode === "pct") row.pct = +String(f.qty).replace(",", "."); else row.qty_kg = +String(f.qty).replace(",", ".");
-        const {error} = await sb.from("recipe_lines").insert(row);
-        if (error) throw error;
-        closeSheet(); show(r.id);
-      } catch (err) { $("#le2").textContent = err.message; }
+        return `<tr><td><input class="rc2-p" list="rcings" data-li="${i}" value="${esc(ingLbl(x))}" placeholder="הקלד לחיפוש…"></td>
+          <td><input class="rc2-n num" inputmode="decimal" data-lq="${i}" value="${esc(l.q == null ? "" : l.q)}">${pct ? `<div class="rc2-pct">${pct}</div>` : ""}</td>
+          <td class="rc2-cls">${cls}</td>
+          ${own ? `<td class="num">${x && x.cost != null ? fN(x.cost, 2) : ""}</td><td class="num rc2-calc">${x && x.cost != null && q ? fN(q * x.cost, 2) : ""}</td>` : ""}
+          <td><button class="rc2-x" data-ld="${i}" aria-label="מחיקת שורה">✕</button></td></tr>`;
+      }).join("")}</tbody></table></div>
+      <div class="rc2-bar"><button class="btn ghost" id="rcaddl">+ רכיב</button><button class="btn ghost" id="rcnewing">+ רכיב חדש (הקמה)</button></div>`;
+
+    // אריזה למגש
+    h += `<div class="rc2-sec"><span>אריזה למגש</span></div><div class="rc2-wrap"><table class="rc2-t">
+      <thead><tr><th>פריט</th><th>כמות למגש</th>${own ? `<th>עלות למגש</th>` : ""}<th></th></tr></thead><tbody>
+      ${c.pack.map((l, i) => {
+        const x = S.pk[l.id], big = x && !isBulk(c) && (pmN(l.q) || 0) > 1.5;
+        return `<tr><td><input class="rc2-p" list="rcpacks" data-pi="${i}" value="${esc(x ? x.name : "")}" placeholder="הקלד לחיפוש…">${x && x.in_setup ? `<div><span class="rc2-draft">בהקמה</span></div>` : ""}</td>
+          <td><input class="rc2-n num" inputmode="decimal" data-pq="${i}" value="${esc(l.q == null ? "" : l.q)}"></td>
+          ${own ? `<td class="num rc2-calc">${x ? fN(packTray(c, l), 2) : ""}${big ? `<div class="rc2-bad">כמות גדולה – לא נכלל</div>` : ""}</td>` : ""}
+          <td><button class="rc2-x" data-pd="${i}" aria-label="מחיקת שורה">✕</button></td></tr>`;
+      }).join("")}</tbody></table></div>
+      ${isBulk(c) ? `<p class="rc2-note">מוצר תפזורת – לא נארז במגש, ולכן עלות האריזה לא נספרת (גם בגיליון).</p>` : ""}
+      <div class="rc2-bar"><button class="btn ghost" id="rcaddp">+ פריט אריזה</button>
+        <select id="rckit" aria-label="הוספת ערכת אריזה"><option value="">הוספת ערכת אריזה…</option>${Object.keys(S.kits).map(k => `<option>${esc(k)}</option>`).join("")}</select></div>
+      <div class="rc2-bar"><button class="btn ghost" id="rcnewpk">+ פריט אריזה חדש (הקמה)</button><button class="btn ghost" id="rcnewkit">+ ערכת אריזה חדשה</button></div>
+      <div class="rc2-card rc2-kit"><b>ערכת האריזה של המוצר:</b>
+        <select id="rcnkitsel"><option value="">ללא</option>${Object.keys(S.kits).map(k => `<option${k === c.kit ? " selected" : ""}>${esc(k)}</option>`).join("")}</select>
+        <span class="mut rc2-kitinfo">${kit && kitW != null ? `משקל הערכה <span class="num">${fN(kitW, 0)}</span> גרם · מנוכה בשקילה <span class="num">${fN(kitT, 0)}</span> גרם · נכנס למשקל המגש <span class="num">${fN(kitW - kitT, 0)}</span> גרם`
+          : (c.kit ? "לערכה הזו עוד אין משקל – יושלם בסגירת פריטים" : "בחר ערכה כדי לחשב משקל סופי למגש")}</span></div>`;
+
+    // סיכום (עלויות – לבעלים בלבד)
+    h += `<div class="rc2-card rc2-sum">
+        <div>משקל מתכון<b class="num">${fN(w)} ק"ג</b></div>
+        ${own ? `<div>עלות מתכון<b class="num">${money(cost)}</b></div><div>עלות חומרי גלם לק"ג<b class="num">${money(perKg)}</b></div>` : ""}
+        <div>נטו למגש<b class="num">${net ? fN(net) + ' ק"ג' : "–"}</b></div>
+        ${own ? `<div>אריזה למגש<b class="num">${money(pk)}</b></div><div>עלות למגש<b class="num">${net ? money(tray) : "–"}</b></div>` : ""}
+        ${net && kit && kitW != null ? `<div>משקל סופי למגש<b class="num">${fN(net + (kitW - kitT) / 1000)} ק"ג</b></div>` : ""}</div>
+      ${own && pkFlag ? `<div class="rc2-dirty">יש פריט אריזה עם כמות גדולה ממגש אחד – כדאי למלא בגיליון אריזות "כמה מגשים מכסה יחידת רכישה"</div>` : ""}
+      ${own && drafts ? `<div class="rc2-dirty">יש ${drafts} פריטים בהקמה – העלות לא סופית עד סגירת הפריטים</div>` : ""}`;
+
+    // ערכים תזונתיים ל-100 גרם
+    h += nutBox(c);
+
+    // הוראות ייצור
+    h += `<div class="rc2-card rc2-instr"><label>הוראות ייצור (מוצג לעובד במסך המנה)
+        <textarea id="rcins" placeholder="למשל: טוחנים הכל כולל בצל – טחינה 5 מ״מ, לערבל 5 דקות עד שהתערובת דביקה">${esc(c.ins)}</textarea></label></div>`;
+
+    // כפתורים
+    h += `<div class="rc2-bar"><button class="btn amber" id="rcsave">שמירה</button>${c.isNew ? "" : `<button class="btn ghost" id="rcdup">שכפול כבסיס למתכון חדש</button>`}</div>
+      ${!c.isNew && own ? `<div class="rc2-bar"><button class="btn ghost" id="rcapply">עדכון הערכים בדף המוצר</button></div>` : ""}
+      <div class="rc2-bar">${c.isNew ? `<button class="btn ghost" id="rccancel">ביטול</button>` : `<button class="btn ghost rc2-del" id="rcdel">מחיקת המתכון</button>`}</div>
+      <datalist id="rcings">${S.m.ingredients.map(x => `<option value="${esc(ingLbl(x))}"></option>`).join("")}</datalist>
+      <datalist id="rcpacks">${S.m.packs.map(x => `<option value="${esc(x.name)}"></option>`).join("")}</datalist></div>`;
+    v.innerHTML = h;
+    bindTop();
+    bindRecipe(c);
+  }
+
+  /* ערכים תזונתיים ל-100 גרם – החישוב של RC (כמו 'סימון תזונתי'), השורות והכיתוב של האפליקציה */
+  function nutBox(c) {
+    const lines = c.lines.filter(l => S.ing[l.id] && pmN(l.q) > 0).map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q)}));
+    const w = lines.reduce((a, l) => a + (noW(S.ing[l.ingredient_id]) ? 0 : l.qty_kg), 0);
+    if (!w) return "";
+    const n = RC.nutrition({base_kg: 10, yield_pct: 100}, lines, S.m.ingredients);
+    const d = RC.labelDisplay(n.per100, n.exact);
+    const alg = {};
+    lines.forEach(l => { const x = S.ing[l.ingredient_id]; if (noW(x)) return;
+      (x.allergens || []).forEach(a => { a = String(a).trim(); if (a && !/^(אין|ללא|-)$/.test(a)) alg[a] = 1; }); });
+    const rows = [["אנרגיה (קלוריות)", d.energy_kcal], ["שומנים (גרם)", d.fat_g], ["מתוכם רוויות (גרם)", d.sat_fat_g, 1],
+      ["מתוכם טראנס (גרם)", d.trans_fat_g, 1], ['כולסטרול (מ"ג)', d.cholesterol_mg], ['נתרן (מ"ג)', d.sodium_mg],
+      ["פחמימות (גרם)", d.carbs_g], ["מתוכן סוכרים (גרם)", d.sugars_g, 1], ["כפיות סוכר", d.sugar_tsp == null ? "" : d.sugar_tsp, 1],
+      ["חלבונים (גרם)", d.protein_g]];
+    return `<div class="rc2-card rc2-nut"><div class="rc2-sec rc2-sec-in"><span>ערכים תזונתיים ל-100 גרם</span></div><table>
+      ${rows.map(r => `<tr${r[2] ? ` class="sub"` : ""}><td>${r[0]}</td><td class="${typeof r[1] === "number" ? "num" : ""}">${esc(typeof r[1] === "number" ? fN(r[1], 2) : r[1] == null ? "" : r[1])}</td></tr>`).join("")}</table>
+      <div class="rc2-alg"><b>אלרגנים:</b> ${Object.keys(alg).length ? esc(Object.keys(alg).join(", ")) : "לא צוינו"}</div>
+      ${n.missing.length ? `<div class="rc2-warn">חלקי – אין ערכים תזונתיים ל: ${esc(n.missing.join(", "))}</div>` : ""}</div>`;
+  }
+
+  /* ---------- אירועים ---------- */
+  function touch() { S.dirty = true; render(); }
+  function bindTop() {
+    const open = () => {
+      const nm = $("#rcsearch").value.trim(), p = S.m.products.find(x => x.name === nm);
+      if (!p) { toast("בחר מוצר מהרשימה"); return; }
+      if (leaveOk()) { S.dirty = false; openFam(p.family_id, p.name); }
+    };
+    $("#rcopen").onclick = open;
+    $("#rcsearch").onchange = () => { if (S.m.products.some(x => x.name === $("#rcsearch").value.trim())) open(); };
+    $("#rcnew").onclick = () => {
+      if (!leaveOk()) return;
+      S.cur = {isNew: true, name: "", ver: 1, unit_g: "", units: "", notes: "", ins: "", kit: "", lines: [{id: "", q: ""}], pack: [], variants: []};
+      S.dirty = true; S.grind = {}; render(); $("#rcname").focus();
+    };
+  }
+  function bindRecipe(c) {
+    const all = (sel, fn) => $$(sel).forEach(fn);
+    if (c.isNew) $("#rcname").onchange = e => { c.name = e.target.value.trim(); touch(); };
+    all("[data-rf]", el => { el.onchange = () => { c[el.dataset.rf] = el.value; touch(); }; });
+    $("#rcins").onchange = e => { c.ins = e.target.value; touch(); };
+    all("[data-li]", el => { el.onchange = () => {
+      const l = c.lines[+el.dataset.li], x = findIng(el.value);
+      if (!x) { toast("רכיב לא נמצא – בחר מהרשימה"); el.value = ingLbl(S.ing[l.id]); return; }
+      l.id = x.id; touch(); }; });
+    all("[data-lq]", el => { el.onchange = () => { c.lines[+el.dataset.lq].q = pmN(el.value); touch(); }; });
+    all("[data-ld]", el => { el.onclick = () => { c.lines.splice(+el.dataset.ld, 1); touch(); }; });
+    all("[data-gr]", el => { el.onchange = () => { S.grind[el.dataset.gr] = el.checked; touch(); }; });
+    all("[data-cut]", el => { el.onchange = () => { c.lines[+el.dataset.cut].cut = el.checked; touch(); }; });
+    all("[data-shp]", el => { el.onchange = () => { c.lines[+el.dataset.shp].shape = el.checked; touch(); }; });
+    all("[data-pi]", el => { el.onchange = () => {
+      const l = c.pack[+el.dataset.pi], x = findPk(el.value);
+      if (!x) { toast("פריט לא נמצא – בחר מהרשימה"); el.value = S.pk[l.id] ? S.pk[l.id].name : ""; return; }
+      l.id = x.id; touch(); }; });
+    all("[data-pq]", el => { el.onchange = () => { c.pack[+el.dataset.pq].q = pmN(el.value); touch(); }; });
+    all("[data-pd]", el => { el.onclick = () => { c.pack.splice(+el.dataset.pd, 1); touch(); }; });
+    $("#rcaddl").onclick = () => { c.lines.push({id: "", q: ""}); touch(); const a = $$("[data-li]"); a[a.length - 1].focus(); };
+    $("#rcaddp").onclick = () => { c.pack.push({id: "", q: 1}); touch(); const a = $$("[data-pi]"); a[a.length - 1].focus(); };
+    $("#rckit").onchange = e => {
+      const k = e.target.value; if (!k || !S.kits[k]) return;
+      (S.kits[k].items || []).forEach(x => c.pack.push({id: x.item_id, q: +x.qty}));
+      c.kit = k; touch(); toast("נוספה הערכה " + k);
+    };
+    $("#rcnkitsel").onchange = e => { c.kit = e.target.value; touch(); };
+    $("#rcnewing").onclick = () => ingForm();
+    $("#rcnewpk").onclick = packForm;
+    $("#rcnewkit").onclick = kitForm;
+    $("#rcsave").onclick = e => save(e.target);
+    const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+    on("#rcdup", () => {
+      const nm = prompt("שם למתכון החדש:", c.name + " (עותק)"); if (!nm || !nm.trim()) return;
+      if (S.m.products.some(p => p.name === nm.trim())) { toast("כבר קיים מוצר בשם הזה"); return; }
+      S.cur = {isNew: true, from: c.name, name: nm.trim(), ver: 1, unit_g: c.unit_g, units: c.units, notes: c.notes, ins: c.ins, kit: c.kit,
+        lines: JSON.parse(JSON.stringify(c.lines)), pack: JSON.parse(JSON.stringify(c.pack)), variants: []};
+      S.dirty = true; render();
+    });
+    on("#rccancel", () => { S.cur = null; S.dirty = false; render(); });
+    on("#rcdel", async () => {
+      if (!confirm("למחוק את המתכון של " + c.name + "?\nהמוצר יוסר מרשימת המוצרים, מהמתכונים ומהאריזות. עותק מלא נשמר ב\"היסטוריית מתכונים\" ואפשר לשחזר.")) return;
+      try {
+        await rpc("recipe_delete", {p_family: c.family_id});
+        S.cur = null; S.dirty = false; await loadMeta(); toast("המתכון נמחק"); render();
+      } catch (e) { toast(e.message); }
+    });
+    on("#rcapply", () => {
+      if (S.dirty) { toast("קודם לשמור את המתכון"); return; }
+      applyPreview({id: c.recipe_id, name: c.name, version: c.ver}).catch(e => toast(e.message));
+    });
+    on("#vrbtn", vrOpen);
+    on("#rhbtn", rhOpen);
+  }
+
+  /* ---------- שמירה (recipesave) ---------- */
+  async function save(b) {
+    const c = S.cur;
+    if (c.isNew) c.name = $("#rcname").value.trim();
+    if (!c.name) { toast("חסר שם מוצר"); return; }
+    const lines = c.lines.filter(l => l.id), pack = c.pack.filter(l => l.id);
+    if (lines.some(l => !(pmN(l.q) > 0))) { toast("יש רכיב בלי כמות"); return; }
+    if (pack.some(l => !(pmN(l.q) > 0))) { toast("יש פריט אריזה בלי כמות"); return; }
+    b.disabled = true; b.textContent = "שומר…";
+    try {
+      const r = await rpc("recipe_save", {p: {mode: c.isNew ? "new" : "save", tenant_id: STORE.tenant_id, family_id: c.family_id || null,
+        from: c.from || "", name: c.name, unit_g: pmN(c.unit_g), units: pmN(c.units), notes: c.notes, instructions: c.ins, kit_name: c.kit || "",
+        lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), cut: !!l.cut, shape: !!l.shape})),
+        pack: pack.map(l => ({item_id: l.id, qty: pmN(l.q)})), grind: S.grind}});
+      S.dirty = false; S.grind = {};
+      await loadMeta();
+      S.cur = fromLoad(await rpc("recipe_load", {p_family: r.family_id}));
+      render();
+      toast("המתכון נשמר – גרסה " + r.version);
+    } catch (e) { b.disabled = false; b.textContent = "שמירה"; toast(e.message); }
+  }
+
+  /* ---------- הקמה: רכיב / פריט אריזה / ערכת אריזה (בלי תמונות בשלב הזה) ---------- */
+  function busy(b, on, txt) { b.disabled = on; b.textContent = on ? "שומר…" : txt; }
+  function ingForm() {
+    openSheet(`<h3>רכיב חדש (הקמה)</h3><div class="rc2-form">
+      <label>שם הרכיב<input id="rcnname" placeholder="למשל: שמן זית כתית"></label>
+      <label>סיווג<select id="rcncat"><option value="">בחר…</option>${Object.entries(KIND).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("")}</select></label>
+      <label>הערה (לא חובה)<textarea id="rcnnote" placeholder="למשל: מגיע לחנות מספק X, בקבוק 1 ליטר"></textarea></label>
+      <div class="rc2-bar"><button class="btn amber" id="rcnok">הוספה למתכון</button><button class="btn ghost" id="rcnx">ביטול</button></div></div>`);
+    $("#rcnx").onclick = closeSheet; $("#rcnname").focus();
+    $("#rcnok").onclick = async e => {
+      const b = e.target, name = $("#rcnname").value.trim(), kind = $("#rcncat").value;
+      if (!name) { toast("חסר שם רכיב"); return; }
+      if (!kind) { toast("בחר סיווג"); return; }
+      busy(b, true);
+      try {
+        const x = await rpc("ingredient_new", {p_tenant: STORE.tenant_id, p_name: name, p_kind: kind, p_note: $("#rcnnote").value.trim()});
+        S.m.ingredients.push(x); S.ing[x.id] = x;
+        const c = S.cur, empty = c.lines.find(l => !l.id);
+        if (empty) empty.id = x.id; else c.lines.push({id: x.id, q: ""});
+        closeSheet(); touch(); toast(`נוסף "${x.name}" – בהקמה. מלא כמות ושמור את המתכון`);
+        const a = $$("[data-lq]"); if (a.length) a[a.length - 1].focus();
+      } catch (er) { busy(b, false, "הוספה למתכון"); toast(er.message); }
+    };
+  }
+  function packForm() {
+    openSheet(`<h3>פריט אריזה חדש (הקמה)</h3><div class="rc2-form">
+      <label>שם הפריט<input id="rcnname" placeholder="למשל: מגש שחור 20 סופג"></label>
+      <label>הערה (לא חובה)<textarea id="rcnnote" placeholder="ספק, כמה יחידות בקרטון, מחיר אם ידוע…"></textarea></label>
+      <label>כמות למגש<input id="rcnq" class="num" inputmode="decimal" value="1"></label>
+      <div class="rc2-bar"><button class="btn amber" id="rcnok">הוספה לאריזה של המתכון</button><button class="btn ghost" id="rcnx">ביטול</button></div></div>`);
+    $("#rcnx").onclick = closeSheet; $("#rcnname").focus();
+    $("#rcnok").onclick = async e => {
+      const b = e.target, name = $("#rcnname").value.trim(), q = pmN($("#rcnq").value) || 1;
+      if (!name) { toast("חסר שם פריט"); return; }
+      busy(b, true);
+      try {
+        const x = await rpc("pack_new", {p_tenant: STORE.tenant_id, p_name: name, p_note: $("#rcnnote").value.trim()});
+        S.m.packs.push(x); S.pk[x.id] = x;
+        S.cur.pack.push({id: x.id, q});
+        closeSheet(); touch(); toast(`נוסף "${x.name}" – בהקמה. שמור את המתכון`);
+      } catch (er) { busy(b, false, "הוספה לאריזה של המתכון"); toast(er.message); }
+    };
+  }
+  function kitForm() {
+    const c = S.cur;
+    let rows = c.pack.filter(l => l.id).map(l => ({id: l.id, q: l.q}));
+    if (!rows.length) rows = [{id: "", q: 1}];
+    openSheet(`<h3>ערכת אריזה חדשה</h3><div class="rc2-form">
+      <label>שם הערכה<input id="rcnname" placeholder="למשל: סקין 35 עם חבק ומדבקה"></label>
+      <div><b class="rc2-lbl">פריטים בערכה (כמות למגש)</b><div id="rcnitems"></div></div>
+      <div class="rc2-bar"><button class="btn ghost" id="rcnadd">+ פריט</button></div>
+      <div class="rc2-f2"><label>משקל כל הערכה (גרם)<input id="rcnw" class="num" inputmode="decimal"></label>
+        <label>מתוכו מנוכה בשקילה (גרם)<input id="rcnt" class="num" inputmode="decimal"></label></div>
+      <p class="mut rc2-hint">מה שלא מנוכה בשקילה במכירה נכנס למשקל הסופי של המגש. אם כל האריזה מנוכה – אותו מספר בשני השדות.</p>
+      <div class="rc2-bar"><button class="btn amber" id="rcnok">שמירת הערכה והחלה על המתכון</button><button class="btn ghost" id="rcnx">ביטול</button></div></div>`);
+    const draw = () => {
+      $("#rcnitems").innerHTML = rows.map((r, i) => `<div class="rc2-krow"><input list="rcpacks" data-ki="${i}" value="${esc(S.pk[r.id] ? S.pk[r.id].name : "")}" placeholder="פריט אריזה…">
+        <input class="num" inputmode="decimal" data-kq="${i}" value="${esc(r.q)}" aria-label="כמות"><button class="rc2-x" data-kd="${i}" aria-label="הסרה">✕</button></div>`).join("");
+      $$("[data-ki]").forEach(el => { el.onchange = () => { const x = findPk(el.value); if (!x) { toast("בחר פריט מהרשימה"); return; } rows[+el.dataset.ki].id = x.id; }; });
+      $$("[data-kq]").forEach(el => { el.onchange = () => { rows[+el.dataset.kq].q = pmN(el.value); }; });
+      $$("[data-kd]").forEach(el => { el.onclick = () => { rows.splice(+el.dataset.kd, 1); draw(); }; });
+    };
+    draw();
+    $("#rcnadd").onclick = () => { rows.push({id: "", q: 1}); draw(); const a = $$("[data-ki]"); a[a.length - 1].focus(); };
+    $("#rcnx").onclick = closeSheet; $("#rcnname").focus();
+    $("#rcnok").onclick = async e => {
+      const b = e.target, name = $("#rcnname").value.trim(), w = pmN($("#rcnw").value), t = pmN($("#rcnt").value) || 0;
+      const items = rows.filter(r => r.id);
+      if (!name) { toast("חסר שם ערכה"); return; }
+      if (S.kits[name]) { toast("כבר קיימת ערכה בשם הזה"); return; }
+      if (!items.length) { toast("אין פריטים בערכה"); return; }
+      if (items.some(r => !(pmN(r.q) > 0))) { toast("יש פריט בלי כמות"); return; }
+      if (!(w > 0)) { toast("חסר משקל הערכה"); return; }
+      if (t > w) { toast("המנוכה גדול מהמשקל"); return; }
+      busy(b, true);
+      try {
+        const k = await rpc("kit_new", {p_tenant: STORE.tenant_id, p_name: name, p_items: items.map(r => ({item_id: r.id, qty: pmN(r.q)})), p_weight: w, p_tare: t});
+        S.kits[k.name] = k; S.m.kits.push(k);
+        c.pack = (k.items || []).map(x => ({id: x.item_id, q: +x.qty})); c.kit = k.name;
+        closeSheet(); touch(); toast(`הערכה "${k.name}" נשמרה והוחלה על המתכון. שמור את המתכון`);
+      } catch (er) { busy(b, false, "שמירת הערכה והחלה על המתכון"); toast(er.message); }
     };
   }
 
-  async function addStation(r, stations) {
-    const {data: cat} = await sb.from("stations").select("*").eq("tenant_id", STORE.tenant_id).order("default_pos");
-    openSheet(`<h3>הוספת תחנה</h3><form id="sf" class="rc-form">
-      <label>תחנה<select name="key" required>${(cat || []).map(s => `<option value="${esc(s.key)}">${esc(s.name)}</option>`).join("")}</select></label>
-      ${(cat || []).length ? "" : `<p class="mob-note">עוד אין תחנות מוגדרות. מגדירים במסך "תחנות".</p>`}
-      <label>הוראות לעובד<input name="instructions"></label>
-      <label>פרמטרים (למשל: מהירות=3, לחץ=2)<input name="params"></label>
-      <button class="btn primary mob-big">הוספה</button><p class="tag-err" id="se"></p></form>`);
-    $("#sf").onsubmit = async e => {
-      e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      const s = (cat || []).find(x => x.key === f.key);
-      const params = {};
-      String(f.params || "").split(/[,،]/).map(x => x.split("=")).forEach(([k, x]) => { if (k && x != null && k.trim()) params[k.trim()] = x.trim(); });
-      const {error} = await sb.from("recipe_stations").insert({tenant_id: STORE.tenant_id, recipe_id: r.id, station_key: f.key,
-        name: s ? s.name : f.key, instructions: f.instructions || null, params, pos: stations.length + 1});
-      if (error) { $("#se").textContent = error.message; return; }
-      closeSheet(); show(r.id);
+  /* ---------- וריאציות = מפרטי לקוח ---------- */
+  const shapeHe = s => s === "bulk" ? "תפזורת" : "ארוז";
+  function vrOpen() {
+    const c = S.cur; if (!c || c.isNew) return;
+    openSheet(`<h3>וריאציות – ${esc(c.name)}</h3><div id="vrbody"><div class="empty">טוען…</div></div>`);
+    rpc("recipe_load", {p_family: c.family_id}).then(r => { c.variants = r.variants || []; vrList(); })
+      .catch(e => { const b = $("#vrbody"); if (b) b.innerHTML = `<p class="rc2-bad">${esc(e.message)}</p>`; });
+  }
+  function vrLine(s) {
+    return shapeHe(s.shape) + (s.portion_g ? ` · ${fN(s.portion_g)} גרם למנה` : "") + (s.shape !== "bulk" && s.units_per_pack ? ` · ${s.units_per_pack} במגש` : "")
+      + (s.packaging ? ` · ${esc(s.packaging)}` : "") + (s.own_former ? " · מעצבת: משלו" : "");
+  }
+  function vrList() {
+    const b = $("#vrbody"), L = S.cur.variants || []; if (!b) return;
+    b.innerHTML = `<p class="mut rc2-hint">ברירת המחדל (בלי וריאציה) = המוצר כמו במתכון. וריאציה נבחרת בתכנון הייצור.</p>
+      ${L.length ? L.map((s, i) => `<div class="rc2-vr"><div class="n"><b>${esc(s.name || "")}</b><small>${vrLine(s)}${s.notes ? " · " + esc(s.notes) : ""}</small></div>
+        <button class="rc2-b" data-ve="${i}">עריכה</button><button class="rc2-b rc2-del" data-vd="${i}">מחיקה</button></div>`).join("")
+        : `<p>אין עדיין וריאציות למוצר הזה.</p>`}
+      <div class="rc2-bar"><button class="btn amber" id="vradd">+ וריאציה חדשה</button><button class="btn ghost" id="vrclose">סגירה</button></div>`;
+    $$("[data-ve]").forEach(x => { x.onclick = () => vrForm(L[+x.dataset.ve]); });
+    $$("[data-vd]").forEach(x => { x.onclick = () => vrDel(L[+x.dataset.vd]); });
+    $("#vradd").onclick = () => vrForm(null);
+    $("#vrclose").onclick = closeSheet;
+  }
+  function vrForm(s) {
+    const b = $("#vrbody"), e = s || {name: "", shape: "bulk", portion_g: "", units_per_pack: "", packaging: "", own_former: false, notes: ""};
+    b.innerHTML = `<div class="rc2-f2">
+      <label class="full">שם הווריאציה / לקוח<input id="vrn" value="${esc(e.name || "")}" placeholder="למשל: אופוריה חיפה"></label>
+      <label>צורה<select id="vrfm"><option value="packed"${e.shape !== "bulk" ? " selected" : ""}>ארוז</option><option value="bulk"${e.shape === "bulk" ? " selected" : ""}>תפזורת</option></select></label>
+      <label>גרם למנה<input id="vrg" class="num" inputmode="decimal" value="${esc(e.portion_g == null ? "" : e.portion_g)}"></label>
+      <label class="vr-pk">מנות באריזה<input id="vru" class="num" inputmode="numeric" value="${esc(e.units_per_pack == null ? "" : e.units_per_pack)}"></label>
+      <label class="vr-pk">אריזה<input id="vrp" value="${esc(e.packaging || "")}" placeholder="למשל: מגש צלעות"></label>
+      <label class="full rc2-cb"><input type="checkbox" id="vrfp"${e.own_former ? " checked" : ""}> פרמטרי מעצבת משלו (אחרת – כמו המוצר)</label>
+      <label class="full">הערות<textarea id="vrnote" rows="2">${esc(e.notes || "")}</textarea></label></div>
+      <div class="rc2-bar"><button class="btn amber" id="vrsave">שמירה</button><button class="btn ghost" id="vrback">חזרה</button></div>`;
+    const pk = () => { const bulk = $("#vrfm").value === "bulk"; $$(".vr-pk").forEach(x => { x.hidden = bulk; }); };
+    $("#vrfm").onchange = pk; pk();
+    $("#vrback").onclick = vrList;
+    $("#vrsave").onclick = async () => {
+      const name = $("#vrn").value.trim();
+      if (!name) { toast("חסר שם"); return; }
+      const btn = $("#vrsave"); btn.disabled = true; btn.textContent = "שומר…";
+      try {
+        await rpc("recipe_variant_save", {p: {id: s ? s.id : null, family_id: S.cur.family_id, name, shape: $("#vrfm").value,
+          portion_g: pmN($("#vrg").value), units_per_pack: pmN($("#vru").value), packaging: $("#vrp").value, own_former: $("#vrfp").checked,
+          notes: $("#vrnote").value}});
+        toast("✓ נשמר"); vrOpen();
+      } catch (er) { btn.disabled = false; btn.textContent = "שמירה"; toast(er.message); }
     };
   }
-
-  async function addVariant(r, products) {
-    openSheet(`<h3>וריאציה</h3><form id="vf" class="rc-form">
-      <p class="mut">אותו מתכון בדיוק – רק אריזה, מגש, משקל מנה או מדבקה אחרים. קוד מוצר משלה.</p>
-      <label>קוד המוצר<input name="plu" inputmode="numeric" required list="vplus"></label>
-      <datalist id="vplus">${products.slice(0, 3000).map(p => `<option value="${p.plu}">${esc(pname(p))}</option>`).join("")}</datalist>
-      <label>שם / לקוח (לא חובה)<input name="name"></label>
-      <div class="seg rc-seg"><label><input type="radio" name="shape" value="packed" checked> ארוז</label><label><input type="radio" name="shape" value="bulk"> תפזורת</label></div>
-      <label>גרם למנה<input name="portion_g" inputmode="decimal"></label><label>מנות באריזה<input name="units_per_pack" inputmode="numeric"></label>
-      <label>אריזה / מגש<input name="packaging"></label><label>הערות<input name="notes"></label>
-      <button class="btn primary mob-big">שמירה</button><p class="tag-err" id="ve"></p></form>`);
-    $("#vf").onsubmit = async e => {
-      e.preventDefault();
-      const f = Object.fromEntries(new FormData(e.target));
-      const bulk = f.shape === "bulk";
-      const {error} = await sb.from("recipe_variants").insert({tenant_id: STORE.tenant_id, family_id: r.family_id,
-        plu: +f.plu, name: f.name || null, notes: f.notes || null, shape: f.shape,
-        portion_g: f.portion_g ? +f.portion_g : null, units_per_pack: bulk ? 0 : (f.units_per_pack ? +f.units_per_pack : null),
-        packaging: bulk ? "תפזורת – בלי מגש" : (f.packaging || null)});
-      if (error) { $("#ve").textContent = error.message; return; }
-      closeSheet(); show(r.id);
-    };
+  async function vrDel(s) {
+    if (!confirm(`למחוק את הווריאציה "${s.name}"?`)) return;
+    try { await rpc("recipe_variant_delete", {p_id: s.id}); toast("✓ נמחק"); vrOpen(); } catch (e) { toast(e.message); }
   }
 
-  async function approve(r) {
-    const note = prompt("מה השתנה בגרסה הזו? (נשמר בהיסטוריה)", r.change_note || "");
-    if (note === null) return;
-    await rpc("recipe_approve", {p_recipe: r.id, p_note: note});
-    toast("הגרסה אושרה. הגרסה הקודמת נשמרה.");
-    show(r.id);
+  /* ---------- גרסאות קודמות ---------- */
+  const sig = lines => JSON.stringify((lines || []).map(l => [String(l.id), Math.round(Number(l.q) * 1e6)]).sort());
+  async function rhOpen() {
+    const c = S.cur; if (!c || c.isNew) return;
+    if (S.dirty && !confirm("יש שינויים שלא נשמרו. לפתוח גרסאות קודמות בכל זאת?")) return;
+    openSheet(`<h3>גרסאות קודמות – ${esc(c.name)}</h3><div id="rhbody"><div class="empty">טוען…</div></div>`);
+    try { rhList(await rpc("recipe_history", {p_family: c.family_id}) || []); }
+    catch (e) { const b = $("#rhbody"); if (b) b.innerHTML = `<p class="rc2-bad">${esc(e.message)}</p>`; }
   }
+  function rhList(L) {
+    const b = $("#rhbody"), c = S.cur; if (!b) return;
+    const H = L.map(h => ({...h, ln: (h.lines || []).map(l => ({id: l.ingredient_id, q: +l.qty_kg, name: l.name, st: l.station_key}))}));
+    const cur = sig(c.lines.filter(l => l.id));
+    b.innerHTML = `<p class="mut rc2-hint">בוחרים גרסה → היא נטענת לעורך → בודקים ולוחצים "שמירה". מרגע השמירה היא הגרסה הקובעת (מקבלת מספר גרסה חדש).</p>
+      ${H.length ? H.map((h, i) => {
+        const same = sig(h.ln) === cur;
+        return `<div class="rc2-vr"><div class="n"><b>גרסה <span class="num">${esc(h.version)}</span></b> · <span class="num">${esc(when(h.at))}</span> · ${esc(h.by)}${same ? ` · <b class="rc2-ok">זהה לנוכחית</b>` : ""}
+          <small>${esc(h.action)} · ${h.ln.length} רכיבים${h.unit_g ? ` · ${fN(h.unit_g)} גרם ליחידה` : ""}${h.units ? ` · ${fN(h.units)} במגש` : ""}</small></div>
+          <button class="rc2-b" data-rhv="${i}">הצג</button>${same ? "" : `<button class="rc2-b" data-rhl="${i}">טען לעריכה</button>`}</div><div id="rhd${i}"></div>`;
+      }).join("") : `<p>אין שמירות קודמות בהיסטוריה למוצר הזה.</p>`}
+      <div class="rc2-bar"><button class="btn ghost" id="rhclose">סגירה</button></div>`;
+    $$("[data-rhv]").forEach(x => { x.onclick = () => {
+      const i = +x.dataset.rhv, h = H[i], d = $("#rhd" + i);
+      if (d.innerHTML) { d.innerHTML = ""; return; }
+      const now = {}; c.lines.forEach(l => { if (l.id) now[l.id] = Number(l.q); });
+      const nm = id => (S.ing[id] && S.ing[id].name) || id;
+      d.innerHTML = `<div class="rc2-diff">${h.ln.map(l => {
+        const n = now[l.id], diff = n == null ? ` <b class="rc2-bad">(לא בנוכחית)</b>` : (Math.abs(n - l.q) > 1e-9 ? ` <span class="rc2-amb">(עכשיו ${fN(n)})</span>` : "");
+        return `<div>${esc(l.name || nm(l.id))}: <span class="num">${fN(l.q)}</span>${diff}</div>`;
+      }).join("")}${c.lines.filter(l => l.id && !h.ln.some(y => y.id === l.id)).map(l => `<div class="rc2-ok">${esc(nm(l.id))} – רק בנוכחית (<span class="num">${fN(l.q)}</span>)</div>`).join("")}</div>`;
+    }; });
+    $$("[data-rhl]").forEach(x => { x.onclick = () => {
+      const h = H[+x.dataset.rhl];
+      c.lines = h.ln.map(l => ({id: l.id, q: l.q, cut: l.st === "cut", shape: l.st === "form" && canShape(S.ing[l.id])}));
+      if (h.pack) c.pack = h.pack.map(l => ({id: l.item_id, q: +l.qty}));
+      if (h.unit_g) c.unit_g = +h.unit_g;
+      if (h.units) c.units = +h.units;
+      if (h.notes != null) c.notes = h.notes;
+      if (h.instructions != null) c.ins = h.instructions;
+      S.dirty = true; closeSheet(); render();
+      toast("נטענה גרסה " + h.version + " – בדוק ולחץ שמירה כדי לקבע אותה");
+    }; });
+    $("#rhclose").onclick = closeSheet;
+  }
+
+  /* ---------- יציאה עם שינויים שלא נשמרו ---------- */
+  document.addEventListener("click", e => {
+    const a = e.target && e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a || !S.dirty || !$("#rc2") || a.getAttribute("href") === location.hash) return;
+    if (!confirm(LEAVE)) { e.preventDefault(); e.stopPropagation(); return; }
+    S.dirty = false; S.cur = null;
+  }, true);
+  window.addEventListener("beforeunload", e => { if (S.dirty && $("#rc2")) { e.preventDefault(); e.returnValue = ""; } });
 
   /* "מה ישתנה" בדף המוצר → אישור → כתיבה ל-product_copy.cloud (ומשם משימה ממתינה לחנות, שגם היא דורשת אישור) */
   async function applyPreview(r) {
@@ -487,35 +687,6 @@ if (typeof registerModule === "function") (function () {
     return f.startsWith("nutrition.") ? f.slice(10) : f;
   }
   function show1(v) { return v == null || v === "" ? "—" : Array.isArray(v) ? v.join(", ") || "—" : String(v); }
-
-  /* תמחור במתכון – בעלים בלבד. המחירים מהשרת (recipe_cost_inputs), החישוב והרגישות כאן */
-  async function costing(r, lines, byId) {
-    const data = await rpc("recipe_cost_inputs", {p_recipe: r.id});
-    const prices = {};
-    (data.lines || []).forEach(x => { prices[x.line_id] = {price: x.price_per_kg, source: x.source, at: x.at}; });
-    const ov = {};
-    const draw = () => {
-      const c = RC.cost(r, lines, prices, ov);
-      const sale = data.sale_price_per_kg;
-      $("#cost").innerHTML = `<table class="rc-ct"><thead><tr><th>רכיב</th><th>ק"ג</th><th>₪ לק"ג</th><th>עלות</th></tr></thead><tbody>
-        ${c.rows.map(x => { const l = lines.find(y => y.id === x.id); const ing = byId[l.ingredient_id] || {};
-          return `<tr><td>${esc(ing.name || "—")}<br><span class="mut">${esc(x.source || "אין מחיר")}${prices[x.id] && prices[x.id].at ? " · " + when(prices[x.id].at) : ""}</span></td>
-            <td><input class="num rc-in" data-k="qty_kg" data-id="${x.id}" inputmode="decimal" value="${RC.round(x.kg, 3)}"></td>
-            <td><input class="num rc-in" data-k="price" data-id="${x.id}" inputmode="decimal" value="${x.price == null ? "" : RC.round(x.price, 2)}"></td>
-            <td class="num">${x.total == null ? "—" : money2(x.total)}</td></tr>`; }).join("")}</tbody></table>
-        <div class="kpis"><div class="kpi"><span class="k">עלות לק"ג מוצר</span><b>${money2(c.perKg)}</b><span class="s">${c.complete ? "" : "חסרים מחירים – העלות חלקית"}</span></div>
-        ${sale ? `<div class="kpi ${c.perKg && sale / 1.18 < c.perKg * 1.2 ? "warn" : ""}"><span class="k">מחיר בקופה לק"ג (לפני מע"מ)</span><b>${money2(sale / 1.18)}</b>
-          <span class="s">${c.perKg ? `רווח גולמי ${Math.round((1 - c.perKg / (sale / 1.18)) * 100)}%` : ""}</span></div>` : ""}</div>
-        ${Object.keys(ov).length ? `<button class="btn" id="ovr">חזרה למחירים האמיתיים</button><p class="mut">בדיקת רגישות – לא נשמר.</p>` : `<p class="mut">אפשר לשנות כמות או מחיר כדי לראות את ההשפעה. לא נשמר.</p>`}`;
-      $$(".rc-in").forEach(i => i.onchange = () => {
-        const id = i.dataset.id; ov[id] = ov[id] || {};
-        ov[id][i.dataset.k] = i.value === "" ? null : +i.value.replace(",", ".");
-        draw();
-      });
-      const rr = $("#ovr"); if (rr) rr.onclick = () => { Object.keys(ov).forEach(k => delete ov[k]); draw(); };
-    };
-    draw();
-  }
 
   /* ---------- רכיבים ---------- */
   async function ingScreen() {
@@ -595,13 +766,23 @@ if (typeof registerModule === "function") (function () {
     };
   }
 
-  registerModule({key: "recipes", title: "מתכונים", roles: ["owner", "manager"],
-    desc: "מתכון לכל מוצר עם גרסאות, ערכים תזונתיים ואלרגנים מחושבים לדף המוצר, ותמחור לפי המחיר האחרון.",
+  /* ---------- הכניסה למסך ---------- */
+  async function main(arg) {
+    $("#v").innerHTML = `<div class="rc2" id="rc2"><div class="empty">טוען…</div></div>`;
+    await loadMeta();
+    if (!S.dirty) S.cur = null;                    // חזרה למסך עם שינויים שלא נשמרו (כפתור "אחורה") – העורך נשאר כמו שהיה
+    if (arg && !S.cur) {
+      const p = S.m.products.find(x => x.family_id === arg || x.recipe_id === arg);
+      if (p) return openFam(p.family_id, p.name);
+    }
+    render();
+  }
+
+  registerModule({key: "recipes", title: "מתכונים",
+    desc: "מתכון לכל מוצר כמו באפליקציה: רכיבים, אריזה, עלויות (לבעלים), ערכים תזונתיים, הוראות ייצור, וריאציות וגרסאות קודמות.",
     view: async arg => {
-      if (!arg) return list();
-      if (arg === "new") return create();
-      if (arg === "ing") return ingScreen();
+      if (arg === "ing") return ingScreen();         // עריכת ערכים ואלרגנים של רכיב (לא היה באפליקציה – שם זה היה בגיליון)
       if (arg === "stations") return stationsScreen();
-      return show(arg);
+      return main(arg);
     }});
 })();
