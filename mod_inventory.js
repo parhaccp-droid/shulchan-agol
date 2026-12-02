@@ -104,7 +104,7 @@ if (typeof registerModule === "function") (() => {
       </div>
       <div class="inv-nav">
         <a class="btn" href="#inventory:wip">בתהליך</a><a class="btn" href="#inventory:count">ספירת מלאי</a>
-        ${isBoss() ? `<a class="btn amber" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}
+        ${isBoss() || canSee("inventory.orders") ? `<a class="btn amber" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}
       </div>
       <div class="seg inv-seg" role="tablist">${CATS.map(([k, n]) => `<button type="button" data-c="${k}" class="${ST.cat === k ? "on" : ""}">${n}</button>`).join("")}</div>
       <input type="search" id="iq" placeholder="חיפוש לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(ST.q)}">
@@ -450,12 +450,14 @@ if (typeof registerModule === "function") (() => {
     view: async () => {
       camStop();
       const [sub, a, b] = args();
+      // הרשאות לפי פעולה (אפי 02/12): "inventory" = ניתוח מלאי (וגם ספירה), "inventory.count" = רק ספירה, "inventory.orders" = ספקים והזמנות
+      const seeAll = canSee("inventory"), orders = isBoss() || canSee("inventory.orders");
+      if (sub === "count" || sub === "gaps") return sub === "count" ? counts(a) : gapsView(a);
+      if (sub === "order" && orders) return order();
+      if (sub === "rules" && orders) return rules();
+      if (!seeAll) { location.replace(orders && !canSee("inventory.count") ? "#inventory:rules" : "#inventory:count"); return; }
       if (sub === "item") return item(a, b);
       if (sub === "wip") return wip();
-      if (sub === "count") return counts(a);
-      if (sub === "gaps") return gapsView(a);
-      if (sub === "order" && isBoss()) return order();
-      if (sub === "rules" && isBoss()) return rules();
       if (sub === "alerts") return alertsView();
       return main();
     }});
