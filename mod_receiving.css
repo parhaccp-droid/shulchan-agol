@@ -59,3 +59,8 @@
 .rf-yn [data-yn$=":no"].on{background:var(--bad);border-color:var(--bad);color:#fff}
 .rf-phl .btn,.rf-yn label .btn{justify-self:start;cursor:pointer}
 .rf-lbl{width:100%;max-height:340px;object-fit:contain;background:var(--rule-2);border:1px solid var(--rule);border-radius:var(--r)}
+
+.rf-prog{position:relative;height:34px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);overflow:hidden;margin:2px 0 6px}
+.rf-prog i{position:absolute;inset-block:0;inset-inline-start:0;background:#e8a31740;transition:width .8s linear}
+.rf-prog.ok i{background:#1f8a4c33}.rf-prog.bad i{background:#d22f2726}
+.rf-prog span{position:relative;display:flex;align-items:center;height:100%;padding:0 10px;font-size:14px;font-weight:600}
