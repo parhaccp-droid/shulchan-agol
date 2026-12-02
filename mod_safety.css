@@ -92,3 +92,10 @@
   .sf-text{border:0;padding:0;font-size:11px}
   .sf-rep{border-top:1px solid #000;padding-top:6px}
 }
+/* שליחה במייל (0130) */
+.sf-mt{border-top:1px solid var(--rule);padding:8px 0}
+.sf-mr{display:grid;gap:6px;margin:4px 0}
+.sf-mr [data-k=set]{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.sf-mr [data-k=set][hidden]{display:none}
+.sf-mr input[data-k=emails]{flex:1 1 100%}
+.ok-t{color:var(--ok,#1F8A4C)} .bad-t{color:var(--bad,#D22F27)} .wait-t{color:var(--ink-2)}
