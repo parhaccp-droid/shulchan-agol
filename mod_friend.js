@@ -21,8 +21,8 @@
     calibrate_label: "משווה לצילום של המדבקה", sync_label_profiles: "שולח את פרופילי המדבקה לחנות",
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
-  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"] };
-  const KIND_HE = { product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
+  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], employee_screen: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"] };
+  const KIND_HE = { product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", employee_screen: "הרשאת מסך לעובד", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
   // מצב משימה בחנות (תמונה במדבקה) – friend_task_state
   const TASK_HE = { approved: "ממתין למחשב בחנות…", delivered: "המחשב בחנות עובד על זה…", reported: "הוכן בחנות – מצב דיווח, לא נכתב למשקל",
     done: "בוצע במשקל ואומת – אפשר להדפיס את מוצר הניסיון", failed: "נכשל בחנות", rejected: "החנות דחתה את המשימה" };
@@ -158,7 +158,7 @@
       ${(a.kind === "label_image" || a.kind === "scale_format") && live ? `<p class="fr-small mut">אחרי האישור – יורד למחשב בחנות, שמגבה, כותב רק לפורמט זמני או לפורמט הניסיון, ומאמת בקריאה חוזרת.</p>` : ""}
       ${(a.kind === "label_image" || a.kind === "scale_format") && a.status === "applied" ? `<div class="fr-task" data-task="${esc(a.id)}"><p class="fr-small mut">בודק מה קורה בחנות…</p></div>` : ""}
       ${live ? (can ? `<div class="fr-act-b"><button class="btn" data-no type="button">דחה</button><button class="btn amber" data-yes type="button">${a.kind === "dev_request" ? "שלח לפיתוח" : "אשר"}</button></div>`
-        : `<p class="fr-small mut">ממתין לאישור של ${a.kind === "screen_access" || a.kind === "dev_request" ? "הבעלים" : "מנהל או הבעלים"}.</p>`) : ""}
+        : `<p class="fr-small mut">ממתין לאישור של ${a.kind === "screen_access" || a.kind === "employee_screen" || a.kind === "dev_request" ? "הבעלים" : "מנהל או הבעלים"}.</p>`) : ""}
     </article>`;
   }
   // תמונה במדבקה: מצב המשימה בחנות ותצוגה מקדימה (רענון כל 5 שניות עד מצב סופי, עד 5 דקות)
