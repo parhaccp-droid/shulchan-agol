@@ -72,24 +72,52 @@ const RC = (function () {
     if (per100.protein_g != null && per100.carbs_g != null && per100.fat_g != null)
       per100.energy_kcal = Math.round(4 * sum.protein_g / outKg + 4 * sum.carbs_g / outKg + 9 * sum.fat_g / outKg);
     else per100.energy_kcal = null;
-    return {per100, exact, missing, complete: missing.length === 0 && outKg > 0, inKg: round(t.inKg, 3), outKg: round(outKg, 3)};
+    const ex = {}; NUT.forEach(([k]) => { if (k !== "energy_kcal" && exact[k] != null) ex[k] = exact[k]; });
+    return {per100, exact, label: labelValues(ex), missing, complete: missing.length === 0 && outKg > 0, inKg: round(t.inKg, 3), outKg: round(outKg, 3)};
   }
 
-  /* איך מוצג במדבקה (כללי העיגול של האפליקציה): מתחת לסף = 0; שומן ≤ 2 → רווי/טראנס/כולסטרול "לא חובה";
-     רווי מתחת ל-0.1 → "פחות מ-0.1", טראנס מתחת ל-0.5 → "פחות מ-0.5"; כפיות סוכר = סוכרים ÷ 4 ברבעים. */
-  /* הספים נבדקים על הערך לפני עיגול (exact), כמו בגיליון: 0.47 סוכרים → 0, לא 0.5. בלי exact – על הערך המעוגל. */
+  /* ===== הכללים של תקנות הגנה על בריאות הציבור (מזון) (סימון תזונתי), התשע"ז-2017 – זהה ל-private.nut_label (0137) =====
+     תקנה 4(א): חלבונים/פחמימות/סוכרים/שומנים (וסיבים) מתחת ל-0.5 גרם → 0; רווי עד 0.1 → "פחות מ-0.1"; טראנס עד 0.5 → "פחות מ-0.5";
+     כולסטרול עד 2.5 מ"ג → 0; נתרן מתחת ל-5 מ"ג → 0. תקנה 10: אנרגיה = 4×חלבונים + 4×פחמימות + 9×שומנים, לקלוריה שלמה.
+     הספים נבדקים על הערך לפני עיגול. מחזיר טקסט – כמו שמודפס ונשמר בדף המוצר. */
+  const fmt = (v, d) => String(round(v, d));
+  function labelValues(ex) {
+    const o = {};
+    NUT.forEach(([k, , , d]) => {
+      if (k === "energy_kcal") return;
+      const v = num(ex[k]); if (v == null) return;
+      if (["fat_g", "protein_g", "carbs_g", "sugars_g", "fiber_g"].includes(k) && v < 0.5) o[k] = "0";
+      else if (k === "cholesterol_mg" && v <= 2.5) o[k] = "0";
+      else if (k === "sodium_mg" && v < 5) o[k] = "0";
+      else if (k === "sat_fat_g" && v <= 0.1) o[k] = "פחות מ-0.1";
+      else if (k === "trans_fat_g" && v <= 0.5) o[k] = "פחות מ-0.5";
+      else o[k] = fmt(v, d);
+    });
+    const p = num(ex.protein_g), c = num(ex.carbs_g), f = num(ex.fat_g);
+    if (p != null && c != null && f != null) o.energy_kcal = String(Math.round(4 * p + 4 * c + 9 * f));
+    return o;
+  }
+  /* כפיות סוכר (תקנה 4(א)(7)(א)): מ-2 גרם סוכרים; 4 גרם = כפית; החלק: עד 0.125 – לא, עד 0.375 – ¼, עד 0.625 – ½, עד 0.875 – ¾, מעל – 1 */
+  function sugarTsp(s) {
+    s = num(s); if (s == null || s < 2) return null;
+    const x = s / 4, w = Math.floor(x), fr = x - w;
+    return w + (fr <= 0.125 ? 0 : fr <= 0.375 ? 0.25 : fr <= 0.625 ? 0.5 : fr <= 0.875 ? 0.75 : 1);
+  }
+  /* סמל אדום – מזון מוצק ל-100 גרם (תקנה 5): נתרן מעל 400 מ"ג, סוכרים מעל 10 גרם, שומן רווי מעל 4 גרם */
+  function redLabel(ex) {
+    const o = [];
+    if (num(ex.sodium_mg) > 400) o.push("נתרן");
+    if (num(ex.sugars_g) > 10) o.push("סוכרים");
+    if (num(ex.sat_fat_g) > 4) o.push("שומן רווי");
+    return o;
+  }
+
+  /* איך מוצג במסך המתכון: הערכים לפי התקנות (labelValues), ושומן עד 2 גרם → רווי/טראנס/כולסטרול "לא חובה" (תקנה 4(א)(2)). */
   function labelDisplay(per100, exact) {
-    const p = Object.assign({}, per100), o = {}, x = exact || per100;
-    const z = (k, lim) => { if (x[k] != null && x[k] < lim) p[k] = 0; };
-    z("fat_g", 0.5); z("protein_g", 0.5); z("carbs_g", 0.5); z("sugars_g", 0.5); z("fiber_g", 0.5);
-    z("cholesterol_mg", 2.5); z("sodium_mg", 5);
-    NUT.forEach(([k]) => { o[k] = p[k]; });
+    const x = exact || per100, L = labelValues(x), o = {};
+    NUT.forEach(([k]) => { o[k] = L[k] == null ? (per100[k] == null ? null : per100[k]) : (isNaN(+L[k]) ? L[k] : +L[k]); });
     if (x.fat_g != null && x.fat_g <= 2) { o.sat_fat_g = "לא חובה"; o.trans_fat_g = "לא חובה"; o.cholesterol_mg = "לא חובה"; }
-    else {
-      if (x.sat_fat_g != null && x.sat_fat_g < 0.1) o.sat_fat_g = "פחות מ-0.1";
-      if (x.trans_fat_g != null && x.trans_fat_g < 0.5) o.trans_fat_g = "פחות מ-0.5";
-    }
-    o.sugar_tsp = p.sugars_g == null || p.sugars_g < 2 ? null : Math.round(p.sugars_g / 4 * 4) / 4;   // "רק מ-2 גרם"
+    o.sugar_tsp = sugarTsp(x.sugars_g);
     return o;
   }
 
@@ -143,7 +171,8 @@ const RC = (function () {
       allergens: lab.allergens.join(", ") + (lab.may_contain.length ? (lab.allergens.length ? ". " : "") + "עלול להכיל: " + lab.may_contain.join(", ") : "")};
     if (nut.complete) {
       o.nutrition = {};
-      NUT.forEach(([k, , , , sk]) => { if (nut.per100[k] != null) o.nutrition[sk] = String(nut.per100[k]); });
+      const L = nut.label || labelValues(nut.exact || nut.per100);
+      NUT.forEach(([k, , , , sk]) => { if (L[k] != null) o.nutrition[sk] = L[k]; });
     }
     return o;
   }
@@ -179,7 +208,7 @@ const RC = (function () {
   /* מיון כמו ב-SQL (order by ... collate "C" לא מתאים לעברית; כאן ובשרת – לפי סדר תווי Unicode, כדי ששניהם יתנו אותה תוצאה) */
   function sortHe(a) { return a.sort((x, y) => x < y ? -1 : x > y ? 1 : 0); }
 
-  return {NUT, ALLERGENS, REQUIRED, lineKg, totals, nutrition, labelDisplay, labelInfo, toCloud, cost, diffCloud, scale, round};
+  return {NUT, ALLERGENS, REQUIRED, lineKg, totals, nutrition, labelValues, sugarTsp, redLabel, labelDisplay, labelInfo, toCloud, cost, diffCloud, scale, round};
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = RC;
@@ -190,10 +219,12 @@ if (typeof module !== "undefined" && module.exports) module.exports = RC;
    חיפוש + "פתיחה" + "+ מתכון חדש" → פס כותרת (גרסה, וריאציות, גרסאות קודמות) → פרטים → רכיבי המתכון → אריזה למגש →
    ערכת אריזה → סיכום → ערכים תזונתיים ל-100 גרם → הוראות ייצור → שמירה / שכפול / ביטול / מחיקה.
    השרת: recipe_meta / recipe_load / recipe_save / recipe_delete / recipe_history / ingredient_new / pack_new / kit_new /
-   recipe_variant_save / recipe_variant_delete (0136). עלויות – לבעלים בלבד (השרת לא שולח אותן לאחרים). */
+   recipe_variant_save / recipe_variant_delete (0136). עלויות – לבעלים בלבד (השרת לא שולח אותן לאחרים).
+   0137: "שלב שילוב בייצור" לשורה, תחנות במתכון (route), הוראות הכנה (prep), עיצוב/משטחת, מכונת אריזה, kit_save,
+   ערכים לפי התקנות, תיבות חיפוש שנפתחות כלפי מטה, טבלאות שנכנסות ב-375. */
 if (typeof registerModule === "function") (function () {
   const KIND = {meat: "בשר", spice: "תבלינים", vegetable: "ירק", liquid: "נוזל", casing: "מעיים", packaging: "חומרי אריזה", other: "אחר"};
-  const S = {m: null, ing: {}, pk: {}, kits: {}, cur: null, dirty: false, grind: {}, own: false};
+  const S = {m: null, ing: {}, pk: {}, kits: {}, cur: null, dirty: false, own: false};
   const LEAVE = "יש שינויים במתכון שלא נשמרו. לצאת בלי לשמור?";
   const rpc = async (fn, args) => { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
   const pmN = v => { const x = parseFloat(String(v == null ? "" : v).replace(",", ".")); return isNaN(x) ? null : x; };
@@ -201,8 +232,6 @@ if (typeof registerModule === "function") (function () {
   const money = v => "₪" + (+v || 0).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const ingLbl = x => x ? x.name + (x.code ? " #" + x.code : "") : "";
   const noW = x => !!x && x.in_weight === false;                                  // מעיים / חומרי אריזה / אחר – לא במשקל
-  const isGrind = x => Object.prototype.hasOwnProperty.call(S.grind, x.id) ? S.grind[x.id] : !!x.ground_with_meat;
-  const canShape = x => x && !["meat", "packaging", "other", "casing"].includes(x.kind);
   const isBulk = c => String(c.name || "").includes("תפז");
   const leaveOk = () => !S.dirty || confirm(LEAVE);
   let ING = null;                                                                  // למסך הרכיבים הישן (#recipes:ing)
@@ -228,23 +257,103 @@ if (typeof registerModule === "function") (function () {
     return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, ver: r.version,
       unit_g: r.unit_g == null ? "" : +r.unit_g, units: r.units == null ? "" : +r.units, notes: r.notes || "", ins: r.instructions || "",
       kit: r.kit_name || "", variants: r.variants || [],
-      lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, cut: !!l.cut, shape: !!l.shape})),
-      pack: (r.pack || []).map(p => ({id: p.item_id, q: +p.qty}))};
+      lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, stage: l.stage || stOf(l.station_key)})),
+      pack: (r.pack || []).map(p => ({id: p.item_id, q: +p.qty})),
+      route: r.route || null, shaping: r.shaping || "", fp: (r.former_params || []).map(x => ({k: x.k || "", v: x.v == null ? "" : String(x.v), g: x.g || "former"})),
+      fnote: r.former_note || "", diam: r.diameter_mm == null ? "" : +r.diameter_mm, tol: r.tolerance_g == null ? "" : +r.tolerance_g,
+      mm: r.mix_machine || "", ms: r.mix_seconds == null ? "" : +r.mix_seconds,
+      pm: r.pack_machine || "", pp: r.pack_program || "", ppar: Object.assign({}, r.pack_params || {}), prep: r.prep || null};
   }
+  function blank() {
+    return {isNew: true, name: "", ver: 1, unit_g: "", units: "", notes: "", ins: "", kit: "", lines: [{id: "", q: "", stage: ""}], pack: [], variants: [],
+      route: null, shaping: "", fp: [], fnote: "", diam: "", tol: "", mm: "", ms: "", pm: "", pp: "", ppar: {}, prep: null};
+  }
+  /* שלב שילוב בייצור – בחירה אחת לכל רכיב */
+  const STAGES = [["grind", "טחינה"], ["cut", "חיתוך בשווארמה"], ["mix", "עירבול"], ["form", "עיצוב"]];
+  const stOf = k => ({grind: "grind", cut: "cut", mix: "mix", spices: "mix", form: "form"})[k] || "";
+  const stDefault = x => !x ? "" : ["packaging", "other"].includes(x.kind) ? "" : x.kind === "casing" ? "form"
+    : (x.kind === "meat" || x.ground_with_meat) ? "grind" : "mix";
+  const noStage = x => !!x && ["packaging", "other"].includes(x.kind);
+  /* התחנות במתכון (קובע אילו מסכים נפתחים בייצור) – כמו private.rc_route_auto */
+  const ROUTE = [["spices", "תחנת תבלינים"], ["grind", "שקילת חומרי גלם וחיתוך/טחינה"], ["mix", "עירבול"], ["form", "עיצוב ואריזה"]];
+  function routeAuto(c) {
+    const L = c.lines.filter(l => S.ing[l.id]), sp = L.some(l => S.ing[l.id].kind === "spice");
+    return ROUTE.map(r => r[0]).filter(k => k === "form" || (k === "spices" && sp)
+      || (k === "grind" && L.some(l => S.ing[l.id].kind !== "spice" && ["grind", "cut"].includes(l.stage)))
+      || (k === "mix" && (sp || L.some(l => l.stage === "mix"))));
+  }
+  const routeOf = c => c.route && c.route.length ? c.route : routeAuto(c);
+  const SHAPING = [["", "—"], ["former", "מעצבת"], ["former_flat", "מעצבת + משטחת"], ["manual", "עיצוב ידני"], ["none", "בלי עיצוב"]];
+  const FPG = [["former", "מעצבת"], ["flat", "משטחת"], ["manual", "עיצוב ידני"]];
+  const PACK_MACHINES = ["מכונת אריזה", "מכונת סקין", "מכונת ואקום", "אריזה ידנית"];
+  /* פרמטרי מכונת הסקין – כמו בלשונית "פריסה ואריזה" באפליקציה */
+  const SKIN = ["Pack type", "Preheating (שנ')", "Heating the upper web (שנ')", "Vacuum – die top (mbar)", "Vacuum – die bottom (mbar)",
+    "Vacuum time (שנ')", "Sealing time (שנ')", "Ventilating until differential pressure (mbar)"];
+
+  /* ---------- תיבת חיפוש שנפתחת כלפי מטה (עד שיהיה הרכיב המשותף ui_search.js) ---------- */
+  let DD = null;
+  const norm = s => String(s || "").toLowerCase().replace(/[״"'׳]/g, "").replace(/\s+/g, " ").trim();
+  function dropdown(inp, items, pick) {
+    // הרכיב המשותף של האפליקציה (ui_search.js) – בתיבה רחבה. בתא צר בטבלה הרשימה שלו ברוחב התא (לא קריא) → הרכיב המקומי, שנפתח רחב
+    if (window.UISearch && typeof window.UISearch.combo === "function" && inp.getBoundingClientRect().width >= 240) {
+      inp.addEventListener("focus", () => {
+        const r = inp.getBoundingClientRect();
+        if (r.top > window.innerHeight * 0.45) window.scrollBy({top: r.top - 90});
+      });
+      window.UISearch.combo(inp, {source: () => items(), onPick: x => pick(x), max: 60});
+      return;
+    }
+    if (!DD) {
+      DD = document.createElement("div"); DD.className = "rc2-dd"; DD.setAttribute("role", "listbox"); DD.hidden = true;
+      document.body.appendChild(DD);
+      window.addEventListener("resize", () => { DD.hidden = true; });
+    }
+    let shown = [], at = -1;
+    const place = () => {
+      const r = inp.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+      const w = Math.min(Math.max(r.width, 260), vw - 32);
+      DD.style.width = w + "px"; DD.style.top = (r.bottom + 2) + "px";
+      DD.style.left = Math.max(16, Math.min(r.right - w, vw - 16 - w)) + "px";
+      DD.style.maxHeight = Math.max(160, window.innerHeight - r.bottom - 12) + "px";
+    };
+    const draw = () => {
+      const t = norm(inp.value), all = items();
+      shown = (t ? all.filter(x => norm(x.label + " " + (x.sub || "")).includes(t)) : all).slice(0, 60);
+      at = shown.length ? 0 : -1;
+      DD.innerHTML = shown.length ? shown.map((x, i) => `<div class="rc2-ddi${i === at ? " on" : ""}" role="option" data-i="${i}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</div>`).join("")
+        : `<div class="rc2-ddn">לא נמצא</div>`;
+      place(); DD.hidden = false; DD._owner = inp;
+    };
+    const choose = i => { const x = shown[i]; if (!x) return; DD.hidden = true; pick(x); };
+    inp.setAttribute("autocomplete", "off");
+    inp.addEventListener("focus", () => {
+      const r = inp.getBoundingClientRect();
+      if (r.top > window.innerHeight * 0.45) window.scrollBy({top: r.top - 90});
+      inp.select(); draw();
+    });
+    inp.addEventListener("input", draw);
+    inp.addEventListener("keydown", e => {
+      if (DD.hidden) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); at = Math.max(0, Math.min(shown.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+        DD.querySelectorAll(".rc2-ddi").forEach((n, i) => n.classList.toggle("on", i === at));
+      } else if (e.key === "Enter") { e.preventDefault(); choose(at); }
+      else if (e.key === "Escape") DD.hidden = true;
+    });
+    inp.addEventListener("blur", () => setTimeout(() => { if (DD._owner === inp) { DD.hidden = true; if (inp.dataset.back != null) inp.value = inp.dataset.back; } }, 180));
+    DD.onpointerdown = e => { const n = e.target.closest(".rc2-ddi"); if (n && DD._owner) { e.preventDefault(); DD._pick(+n.dataset.i); } };
+    inp.addEventListener("focus", () => { DD._pick = choose; });
+  }
+  const ingItems = () => S.m.ingredients.map(x => ({id: x.id, label: x.name, sub: (KIND[x.kind] || "") + (x.code ? " · #" + x.code : "")}));
+  const pkItems = () => S.m.packs.map(x => ({id: x.id, label: x.name, sub: x.code ? "#" + x.code : ""}));
+  const prodItems = () => S.m.products.map(p => ({id: p.family_id, label: p.name, sub: p.plu ? String(p.plu) : ""}));
   async function openFam(fid, name) {
     const b = $("#rcbody");
     if (b) b.innerHTML = `<div class="empty">פותח את ${esc(name || "")}…</div>`;
-    try { S.cur = fromLoad(await rpc("recipe_load", {p_family: fid})); S.dirty = false; S.grind = {}; }
+    try { S.cur = fromLoad(await rpc("recipe_load", {p_family: fid})); S.dirty = false; }
     catch (e) { toast(e.message); }
     render();
   }
-  function findIng(v) {
-    v = String(v || "").trim();
-    const all = S.m.ingredients, m = v.match(/#\s*(\S+)\s*$/);
-    if (m) { const x = all.find(i => String(i.code) === m[1]); if (x) return x; }
-    return all.find(i => i.name === v) || all.find(i => i.code != null && String(i.code) === v) || null;
-  }
-  const findPk = v => S.m.packs.find(p => p.name === String(v || "").trim()) || null;
 
   /* עלות אריזה למגש (rcPackTray): כמות ≤ 1.5 → כמות × מחיר; יותר – לא נכלל. מוצר תפזורת – 0 */
   function packTray(c, l) {
@@ -258,9 +367,8 @@ if (typeof registerModule === "function") (function () {
     const v = $("#rc2"); if (!v) return;
     const c = S.cur, own = S.own;
     let h = `<div class="rc2-card rc2-search">
-        <input id="rcsearch" list="rcprods" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" autocomplete="off">
-        <button class="btn" id="rcopen">פתיחה</button><button class="btn ghost" id="rcnew">+ מתכון חדש</button></div>
-      <datalist id="rcprods">${S.m.products.map(p => `<option value="${esc(p.name)}"></option>`).join("")}</datalist><div id="rcbody">`;
+        <input id="rcsearch" type="search" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" value="${c && !c.isNew ? esc(c.name) : ""}">
+        <button class="btn ghost" id="rcnew">+ מתכון חדש</button></div><div id="rcbody">`;
     if (!c) { v.innerHTML = h + `<div class="empty">בחר מוצר או צור מתכון חדש</div></div>`; bindTop(); return; }
 
     // חישובים – כמו rcRender
@@ -273,7 +381,7 @@ if (typeof registerModule === "function") (function () {
 
     h += `<div class="rc2-sec"><span class="rc2-title">${c.isNew ? (c.from ? "שכפול מ" + esc(c.from) : "מתכון חדש") : esc(c.name)}</span>
         <span class="rc2-chip num">גרסה ${esc(c.isNew ? 1 : c.ver)}</span>
-        ${c.isNew ? "" : `<span class="rc2-sp"></span><button class="rc2-b" id="vrbtn">וריאציות</button><button class="rc2-b" id="rhbtn">גרסאות קודמות</button>`}</div>`;
+        ${c.isNew ? "" : `<span class="rc2-sp"></span><button class="rc2-b" id="vrbtn">וריאציות${c.variants.length ? ` (${c.variants.length})` : ""}</button><button class="rc2-b" id="rhbtn">גרסאות קודמות</button>`}</div>`;
     if (S.dirty) h += `<div class="rc2-dirty">יש שינויים שלא נשמרו</div>`;
 
     // פרטים
@@ -281,37 +389,36 @@ if (typeof registerModule === "function") (function () {
         <label class="full">שם המוצר<input id="rcname" value="${esc(c.name)}"${c.isNew ? "" : " readonly"}></label>
         <label>משקל יחידה (גרם)<input class="num" inputmode="decimal" data-rf="unit_g" value="${esc(c.unit_g)}"></label>
         <label>יחידות במגש<input class="num" inputmode="decimal" data-rf="units" value="${esc(c.units)}"></label>
-        <label class="full">הערות (פנימי – לא מוצג לעובדים)<textarea data-rf="notes" rows="3">${esc(c.notes)}</textarea></label></div>`;
+        <label class="full">הערות (פנימי – לא מוצג לעובדים)<textarea data-rf="notes" rows="2">${esc(c.notes)}</textarea></label></div>`;
 
-    // רכיבי המתכון
-    h += `<div class="rc2-sec"><span>רכיבי המתכון</span></div><div class="rc2-wrap"><table class="rc2-t">
-      <thead><tr><th>רכיב</th><th>כמות (ק"ג)</th><th>סיווג / נטחן עם הבשר</th>${own ? `<th>עלות לק"ג</th><th>עלות בשורה</th>` : ""}<th></th></tr></thead><tbody>
+    // רכיבי המתכון – עמודות צרות, שם הרכיב נשבר לשורות
+    h += `<div class="rc2-sec"><span>רכיבי המתכון</span></div><div class="rc2-wrap"><table class="rc2-t rc2-tl${own ? " own" : ""}">
+      <colgroup><col><col class="c-q"><col class="c-st">${own ? `<col class="c-c">` : ""}<col class="c-x"></colgroup>
+      <thead><tr><th>רכיב</th><th>ק"ג</th><th>שלב שילוב בייצור</th>${own ? `<th>עלות</th>` : ""}<th></th></tr></thead><tbody>
       ${c.lines.map((l, i) => {
         const x = S.ing[l.id], q = pmN(l.q);
-        const pct = x && q > 0 && w ? (noW(x) ? "לא במשקל" : fN(q / w * 100, 1) + "% מהמנה") : "";
-        let cls = "";
-        if (x) {
-          cls = (x.status === "setup" ? `<span class="rc2-draft">בהקמה</span><br>` : "") + esc(KIND[x.kind] || x.kind);
-          if (x.kind !== "meat") cls += `<label class="rc2-cb"><input type="checkbox" data-gr="${esc(x.id)}"${isGrind(x) ? " checked" : ""}>נטחן</label>`;
-          if (x.kind === "meat") cls += `<label class="rc2-cb"><input type="checkbox" data-cut="${i}"${l.cut ? " checked" : ""}>נחתך בשווארמה</label>`;
-          if (canShape(x)) cls += `<label class="rc2-cb"><input type="checkbox" data-shp="${i}"${l.shape ? " checked" : ""}>נכנס בעיצוב (לא מתערבל)</label>`;
-        }
-        return `<tr><td><input class="rc2-p" list="rcings" data-li="${i}" value="${esc(ingLbl(x))}" placeholder="הקלד לחיפוש…"></td>
-          <td><input class="rc2-n num" inputmode="decimal" data-lq="${i}" value="${esc(l.q == null ? "" : l.q)}">${pct ? `<div class="rc2-pct">${pct}</div>` : ""}</td>
-          <td class="rc2-cls">${cls}</td>
-          ${own ? `<td class="num">${x && x.cost != null ? fN(x.cost, 2) : ""}</td><td class="num rc2-calc">${x && x.cost != null && q ? fN(q * x.cost, 2) : ""}</td>` : ""}
+        const pct = x && q > 0 && w ? (noW(x) ? "לא במשקל" : fN(q / w * 100, 1) + "%") : "";
+        const st = noStage(x) ? `<span class="mut">—</span>` : `<select class="rc2-st" data-ls="${i}" aria-label="שלב שילוב בייצור">${l.id ? "" : `<option value=""></option>`}
+            ${STAGES.map(([k, n]) => `<option value="${k}"${(l.stage || stDefault(x)) === k ? " selected" : ""}>${n}</option>`).join("")}</select>
+            ${x && x.kind === "spice" ? `<div class="rc2-pct">בשקית התבלינים</div>` : ""}`;
+        return `<tr><td><div class="rc2-pick" data-li="${i}" tabindex="0" role="button">${x ? esc(x.name) : `<span class="mut">בחר רכיב…</span>`}</div>
+            <div class="rc2-pct">${x ? esc(KIND[x.kind] || x.kind) : ""}${x && x.status === "setup" ? ` <span class="rc2-draft">בהקמה</span>` : ""}</div></td>
+          <td><input class="rc2-n num" inputmode="decimal" data-lq="${i}" value="${esc(l.q == null || l.q === "" ? "" : +(+l.q).toFixed(3))}" aria-label="כמות בק״ג">${pct ? `<div class="rc2-pct">${pct}</div>` : ""}</td>
+          <td>${x ? st : ""}</td>
+          ${own ? `<td class="num">${x && x.cost != null && q ? `<b>${fN(q * x.cost, 2)}</b><div class="rc2-pct">${fN(x.cost, 2)} לק"ג</div>` : ""}</td>` : ""}
           <td><button class="rc2-x" data-ld="${i}" aria-label="מחיקת שורה">✕</button></td></tr>`;
       }).join("")}</tbody></table></div>
       <div class="rc2-bar"><button class="btn ghost" id="rcaddl">+ רכיב</button><button class="btn ghost" id="rcnewing">+ רכיב חדש (הקמה)</button></div>`;
 
     // אריזה למגש
-    h += `<div class="rc2-sec"><span>אריזה למגש</span></div><div class="rc2-wrap"><table class="rc2-t">
-      <thead><tr><th>פריט</th><th>כמות למגש</th>${own ? `<th>עלות למגש</th>` : ""}<th></th></tr></thead><tbody>
+    h += `<div class="rc2-sec"><span>אריזה למגש</span></div><div class="rc2-wrap"><table class="rc2-t rc2-tp">
+      <colgroup><col><col class="c-q">${own ? `<col class="c-c">` : ""}<col class="c-x"></colgroup>
+      <thead><tr><th>פריט</th><th>כמות</th>${own ? `<th>עלות</th>` : ""}<th></th></tr></thead><tbody>
       ${c.pack.map((l, i) => {
         const x = S.pk[l.id], big = x && !isBulk(c) && (pmN(l.q) || 0) > 1.5;
-        return `<tr><td><input class="rc2-p" list="rcpacks" data-pi="${i}" value="${esc(x ? x.name : "")}" placeholder="הקלד לחיפוש…">${x && x.in_setup ? `<div><span class="rc2-draft">בהקמה</span></div>` : ""}</td>
-          <td><input class="rc2-n num" inputmode="decimal" data-pq="${i}" value="${esc(l.q == null ? "" : l.q)}"></td>
-          ${own ? `<td class="num rc2-calc">${x ? fN(packTray(c, l), 2) : ""}${big ? `<div class="rc2-bad">כמות גדולה – לא נכלל</div>` : ""}</td>` : ""}
+        return `<tr><td><div class="rc2-pick" data-pi="${i}" tabindex="0" role="button">${x ? esc(x.name) : `<span class="mut">בחר פריט…</span>`}</div>${x && x.in_setup ? `<div><span class="rc2-draft">בהקמה</span></div>` : ""}</td>
+          <td><input class="rc2-n num" inputmode="decimal" data-pq="${i}" value="${esc(l.q == null || l.q === "" ? "" : +(+l.q).toFixed(4))}" aria-label="כמות למגש"></td>
+          ${own ? `<td class="num">${x ? `<b>${fN(packTray(c, l), 2)}</b>${x.cost != null ? `<div class="rc2-pct">${fN(x.cost, 3)} ליח'</div>` : `<div class="rc2-bad">אין מחיר</div>`}` : ""}${big ? `<div class="rc2-bad">כמות גדולה – לא נכלל</div>` : ""}</td>` : ""}
           <td><button class="rc2-x" data-pd="${i}" aria-label="מחיקת שורה">✕</button></td></tr>`;
       }).join("")}</tbody></table></div>
       ${isBulk(c) ? `<p class="rc2-note">מוצר תפזורת – לא נארז במגש, ולכן עלות האריזה לא נספרת (גם בגיליון).</p>` : ""}
@@ -320,8 +427,8 @@ if (typeof registerModule === "function") (function () {
       <div class="rc2-bar"><button class="btn ghost" id="rcnewpk">+ פריט אריזה חדש (הקמה)</button><button class="btn ghost" id="rcnewkit">+ ערכת אריזה חדשה</button></div>
       <div class="rc2-card rc2-kit"><b>ערכת האריזה של המוצר:</b>
         <select id="rcnkitsel"><option value="">ללא</option>${Object.keys(S.kits).map(k => `<option${k === c.kit ? " selected" : ""}>${esc(k)}</option>`).join("")}</select>
-        <span class="mut rc2-kitinfo">${kit && kitW != null ? `משקל הערכה <span class="num">${fN(kitW, 0)}</span> גרם · מנוכה בשקילה <span class="num">${fN(kitT, 0)}</span> גרם · נכנס למשקל המגש <span class="num">${fN(kitW - kitT, 0)}</span> גרם`
-          : (c.kit ? "לערכה הזו עוד אין משקל – יושלם בסגירת פריטים" : "בחר ערכה כדי לחשב משקל סופי למגש")}</span></div>`;
+        ${kit ? `<button class="rc2-b" id="rckitedit">עריכת הערכה</button>` : ""}
+        ${kit ? kitBox(kit, own) : `<span class="mut rc2-kitinfo">${c.kit ? "הערכה לא נמצאה" : "בחר ערכה כדי לחשב משקל סופי למגש"}</span>`}</div>`;
 
     // סיכום (עלויות – לבעלים בלבד)
     h += `<div class="rc2-card rc2-sum">
@@ -330,28 +437,41 @@ if (typeof registerModule === "function") (function () {
         <div>נטו למגש<b class="num">${net ? fN(net) + ' ק"ג' : "–"}</b></div>
         ${own ? `<div>אריזה למגש<b class="num">${money(pk)}</b></div><div>עלות למגש<b class="num">${net ? money(tray) : "–"}</b></div>` : ""}
         ${net && kit && kitW != null ? `<div>משקל סופי למגש<b class="num">${fN(net + (kitW - kitT) / 1000)} ק"ג</b></div>` : ""}</div>
-      ${own && pkFlag ? `<div class="rc2-dirty">יש פריט אריזה עם כמות גדולה ממגש אחד – כדאי למלא בגיליון אריזות "כמה מגשים מכסה יחידת רכישה"</div>` : ""}
+      ${own && pkFlag ? `<div class="rc2-dirty">יש פריט אריזה עם כמות גדולה ממגש אחד – כדאי לרשום כמה מגשים מכסה יחידת רכישה</div>` : ""}
       ${own && drafts ? `<div class="rc2-dirty">יש ${drafts} פריטים בהקמה – העלות לא סופית עד סגירת הפריטים</div>` : ""}`;
 
     // ערכים תזונתיים ל-100 גרם
     h += nutBox(c);
 
     // הוראות ייצור
-    h += `<div class="rc2-card rc2-instr"><label>הוראות ייצור (מוצג לעובד במסך המנה)
-        <textarea id="rcins" placeholder="למשל: טוחנים הכל כולל בצל – טחינה 5 מ״מ, לערבל 5 דקות עד שהתערובת דביקה">${esc(c.ins)}</textarea></label></div>`;
+    h += prodBox(c);
 
     // כפתורים
     h += `<div class="rc2-bar"><button class="btn amber" id="rcsave">שמירה</button>${c.isNew ? "" : `<button class="btn ghost" id="rcdup">שכפול כבסיס למתכון חדש</button>`}</div>
-      ${!c.isNew && own ? `<div class="rc2-bar"><button class="btn ghost" id="rcapply">עדכון הערכים בדף המוצר</button></div>` : ""}
-      <div class="rc2-bar">${c.isNew ? `<button class="btn ghost" id="rccancel">ביטול</button>` : `<button class="btn ghost rc2-del" id="rcdel">מחיקת המתכון</button>`}</div>
-      <datalist id="rcings">${S.m.ingredients.map(x => `<option value="${esc(ingLbl(x))}"></option>`).join("")}</datalist>
-      <datalist id="rcpacks">${S.m.packs.map(x => `<option value="${esc(x.name)}"></option>`).join("")}</datalist></div>`;
+      <p class="mut rc2-hint">בשמירה הערכים התזונתיים, הרכיבים והאלרגנים מתעדכנים לבד בדף המוצר. למשקל ולמכונה הם יורדים רק אחרי אישור הבעלים.</p>
+      ${!c.isNew && own ? `<div class="rc2-bar"><button class="btn ghost" id="rcapply">מה יש היום בדף המוצר</button></div>` : ""}
+      <div class="rc2-bar">${c.isNew ? `<button class="btn ghost" id="rccancel">ביטול</button>` : `<button class="btn ghost rc2-del" id="rcdel">מחיקת המתכון</button>`}</div></div>`;
     v.innerHTML = h;
     bindTop();
     bindRecipe(c);
   }
 
-  /* ערכים תזונתיים ל-100 גרם – החישוב של RC (כמו 'סימון תזונתי'), השורות והכיתוב של האפליקציה */
+  /* ערכת אריזה: ממה היא מורכבת, כמה לכל מגש, מחיר, ומשקל */
+  function kitBox(k, own) {
+    let tot = 0;
+    const rows = (k.items || []).map(it => {
+      const p = S.pk[it.item_id], q = +it.qty, cst = p && p.cost != null ? q * p.cost : null;
+      if (cst != null) tot += cst;
+      return `<tr><td>${esc(p ? p.name : "פריט שהוסר")}</td><td class="num">${fN(q, 4)}</td>${own ? `<td class="num">${cst == null ? "—" : fN(cst, 2)}</td>` : ""}</tr>`;
+    }).join("");
+    const kw = k.weight_g != null ? +k.weight_g : null, kt = k.tare_g != null ? +k.tare_g : 0;
+    return `<table class="rc2-kt"><thead><tr><th>פריט בערכה</th><th>למגש</th>${own ? `<th>עלות</th>` : ""}</tr></thead><tbody>${rows}</tbody>
+      ${own ? `<tfoot><tr><td>סה"כ למגש</td><td></td><td class="num"><b>${fN(tot, 2)}</b></td></tr></tfoot>` : ""}</table>
+      <span class="mut rc2-kitinfo">${kw != null ? `משקל הערכה <span class="num">${fN(kw, 0)}</span> גרם · מנוכה בשקילה <span class="num">${fN(kt, 0)}</span> גרם · נכנס למשקל המגש <span class="num">${fN(kw - kt, 0)}</span> גרם`
+        : "לערכה הזו עוד אין משקל – \"עריכת הערכה\" כדי להוסיף"}</span>`;
+  }
+
+  /* ערכים תזונתיים ל-100 גרם – לפי תקנות הסימון התזונתי (עיגול, כפיות סוכר, סמל אדום) */
   function nutBox(c) {
     const lines = c.lines.filter(l => S.ing[l.id] && pmN(l.q) > 0).map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q)}));
     const w = lines.reduce((a, l) => a + (noW(S.ing[l.ingredient_id]) ? 0 : l.qty_kg), 0);
@@ -361,70 +481,141 @@ if (typeof registerModule === "function") (function () {
     const alg = {};
     lines.forEach(l => { const x = S.ing[l.ingredient_id]; if (noW(x)) return;
       (x.allergens || []).forEach(a => { a = String(a).trim(); if (a && !/^(אין|ללא|-)$/.test(a)) alg[a] = 1; }); });
+    // פטור מסמל אדום (תקנה 6(א)): רכיב אחד, או רכיב אחד ותבלין אחד
+    const inW = lines.map(l => S.ing[l.ingredient_id]).filter(x => !noW(x) && !x.no_nutrition);
+    const exempt = inW.filter(x => x.kind !== "spice").length <= 1 && inW.filter(x => x.kind === "spice").length <= 1;
+    const red = exempt ? [] : RC.redLabel(n.exact);
     const rows = [["אנרגיה (קלוריות)", d.energy_kcal], ["שומנים (גרם)", d.fat_g], ["מתוכם רוויות (גרם)", d.sat_fat_g, 1],
       ["מתוכם טראנס (גרם)", d.trans_fat_g, 1], ['כולסטרול (מ"ג)', d.cholesterol_mg], ['נתרן (מ"ג)', d.sodium_mg],
       ["פחמימות (גרם)", d.carbs_g], ["מתוכן סוכרים (גרם)", d.sugars_g, 1], ["כפיות סוכר", d.sugar_tsp == null ? "" : d.sugar_tsp, 1],
       ["חלבונים (גרם)", d.protein_g]];
-    return `<div class="rc2-card rc2-nut"><div class="rc2-sec rc2-sec-in"><span>ערכים תזונתיים ל-100 גרם</span></div><table>
-      ${rows.map(r => `<tr${r[2] ? ` class="sub"` : ""}><td>${r[0]}</td><td class="${typeof r[1] === "number" ? "num" : ""}">${esc(typeof r[1] === "number" ? fN(r[1], 2) : r[1] == null ? "" : r[1])}</td></tr>`).join("")}</table>
+    if (d.fiber_g != null) rows.push(["סיבים תזונתיים (גרם)", d.fiber_g]);
+    return `<div class="rc2-card rc2-nut"><div class="rc2-sec rc2-sec-in"><span>ערכים תזונתיים ל-100 גרם</span></div>
+      ${red.length ? `<div class="rc2-red">${red.map(r => `<span class="rc2-redb">סמל אדום: ${esc(r)}</span>`).join("")}</div>` : ""}
+      <table>${rows.map(r => `<tr${r[2] ? ` class="sub"` : ""}><td>${r[0]}</td><td class="${typeof r[1] === "number" ? "num" : ""}">${esc(typeof r[1] === "number" ? fN(r[1], 2) : r[1] == null ? "" : String(r[1]).replace("מ-", "מ־"))}</td></tr>`).join("")}</table>
       <div class="rc2-alg"><b>אלרגנים:</b> ${Object.keys(alg).length ? esc(Object.keys(alg).join(", ")) : "לא צוינו"}</div>
-      ${n.missing.length ? `<div class="rc2-warn">חלקי – אין ערכים תזונתיים ל: ${esc(n.missing.join(", "))}</div>` : ""}</div>`;
+      ${n.missing.length ? `<div class="rc2-warn">חלקי – אין ערכים תזונתיים ל: ${esc(n.missing.join(", "))}. עד שישלימו – הערכים לא נכתבים לדף המוצר.</div>` : ""}
+      <details class="rc2-rules"><summary>לפי מה מחושב</summary><ul>
+        <li>תקנות הגנה על בריאות הציבור (מזון) (סימון תזונתי), התשע"ז-2017. ערכים ל-100 גרם מוצר.</li>
+        <li>חלבונים, פחמימות, סוכרים ושומנים מתחת ל-0.5 גרם – 0. רווי עד 0.1 – "פחות מ-0.1". טראנס עד 0.5 – "פחות מ-0.5". כולסטרול עד 2.5 מ"ג – 0. נתרן מתחת ל-5 מ"ג – 0.</li>
+        <li>שומנים עד 2 גרם – רווי, טראנס וכולסטרול לא חובה.</li>
+        <li>אנרגיה = 4 × חלבונים + 4 × פחמימות + 9 × שומנים, לקלוריה שלמה.</li>
+        <li>כפיות סוכר – מ-2 גרם סוכרים, 4 גרם = כפית, ברבעי כפית.</li>
+        <li>סמל אדום (מוצק): נתרן מעל 400 מ"ג, סוכרים מעל 10 גרם, שומן רווי מעל 4 גרם. פטור: מוצר מרכיב אחד, או רכיב אחד ותבלין אחד${exempt ? " – <b>המוצר הזה פטור</b>" : ""}.</li>
+        <li>סטייה מותרת בבדיקת מעבדה: 80%–120% מהמסומן.</li></ul></details></div>`;
+  }
+
+  /* הוראות ייצור: התחנות (קובעות אילו מסכים נפתחים בייצור), הוראות הכנה בקצרה, עירבול, עיצוב, אריזה */
+  function prodBox(c) {
+    const route = routeOf(c), auto = !(c.route && c.route.length);
+    const mms = (S.m.mix_machines || []).map(m => m.name);
+    if (c.mm && !mms.includes(c.mm)) mms.push(c.mm);
+    const pms = PACK_MACHINES.slice(); if (c.pm && !pms.includes(c.pm)) pms.push(c.pm);
+    const skin = /סקין/.test(c.pm || "");
+    const prep = c.prep && c.prep.steps;
+    return `<div class="rc2-sec"><span>הוראות ייצור</span></div>
+      <div class="rc2-card"><b class="rc2-lbl">התחנות שהמתכון עובר בייצור</b>
+        <div class="rc2-route">${ROUTE.map(([k, n]) => `<label class="rc2-cb"><input type="checkbox" data-rt="${k}"${route.includes(k) ? " checked" : ""}${k === "form" ? " disabled" : ""}>${n}</label>`).join("")}</div>
+        <p class="rc2-hint">${auto ? "לפי הרכיבים ושלבי השילוב. אפשר לשנות." : `נקבע ידנית. <button class="rc2-b" id="rcrtauto">חזרה לפי הרכיבים</button>`}
+          בייצור נפתחים רק המסכים של התחנות המסומנות.</p></div>
+      <div class="rc2-card rc2-prep"><b class="rc2-lbl">הוראות הכנה בקצרה (נבנות מהמתכון)</b>
+        ${prep && !S.dirty ? `<ol>${prep.map(s => `<li><b>${esc(s.title)}:</b> ${esc(s.text)}</li>`).join("")}</ol>`
+          : `<p class="rc2-hint">${c.isNew ? "ייבנו אחרי השמירה הראשונה." : "יתעדכנו אחרי השמירה."}</p>${prep ? `<ol class="rc2-old">${prep.map(s => `<li><b>${esc(s.title)}:</b> ${esc(s.text)}</li>`).join("")}</ol>` : ""}`}</div>
+      ${route.includes("mix") ? `<div class="rc2-card rc2-f"><b class="full">עירבול</b>
+        <label>מכונה<select data-rf="mm"><option value="">—</option>${mms.map(m => `<option${m === c.mm ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+        <label>זמן ערבול (שניות)<input class="num" inputmode="numeric" data-rf="ms" value="${esc(c.ms)}"></label></div>` : ""}
+      <div class="rc2-card rc2-f"><b class="full">עיצוב</b>
+        <label class="full">איך מעצבים<select data-rf="shaping">${SHAPING.map(([k, n]) => `<option value="${k}"${k === (c.shaping || "") ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${c.shaping && c.shaping !== "none" ? `<div class="full"><table class="rc2-fp"><thead><tr><th>הגדרה</th><th>ערך</th><th>במכונה</th><th></th></tr></thead><tbody>
+          ${c.fp.map((p, i) => `<tr><td><input data-fpk="${i}" value="${esc(p.k)}" placeholder="למשל: עובי (מ״מ)"></td>
+            <td><input class="num" data-fpv="${i}" value="${esc(p.v)}"></td>
+            <td><select data-fpg="${i}">${FPG.map(([k, n]) => `<option value="${k}"${k === p.g ? " selected" : ""}>${n}</option>`).join("")}</select></td>
+            <td><button class="rc2-x" data-fpd="${i}" aria-label="הסרה">✕</button></td></tr>`).join("")}</tbody></table>
+          <button class="rc2-b" id="rcfpadd">+ הגדרה</button>
+          ${c.shaping === "former_flat" ? `<p class="rc2-hint">במשטחת – מידת העובי.</p>` : ""}</div>
+          <label>קוטר (מ"מ)<input class="num" inputmode="decimal" data-rf="diam" value="${esc(c.diam)}"></label>
+          <label>סטייה מותרת ביחידה (גרם)<input class="num" inputmode="decimal" data-rf="tol" value="${esc(c.tol)}"></label>
+          <label class="full">הערות למעצבת<input data-rf="fnote" value="${esc(c.fnote)}"></label>` : ""}</div>
+      <div class="rc2-card rc2-f"><b class="full">אריזה</b>
+        <label>מכונת אריזה<select data-rf="pm"><option value="">—</option>${pms.map(m => `<option${m === c.pm ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+        <label>תוכנית במכונה<input data-rf="pp" value="${esc(c.pp)}" placeholder="${skin ? "למשל: P001 skin 125 25" : ""}"></label>
+        ${skin ? SKIN.map(k => `<label>${esc(k)}<input class="num" data-pp="${esc(k)}" value="${esc(c.ppar[k] == null ? "" : c.ppar[k])}"></label>`).join("") : ""}</div>
+      <div class="rc2-card rc2-instr"><label>הוראות נוספות לעובד (מוצג במסך המנה)
+        <textarea id="rcins" placeholder="למשל: טחינה 5 מ״מ, לערבל עד שהתערובת דביקה">${esc(c.ins)}</textarea></label></div>`;
   }
 
   /* ---------- אירועים ---------- */
   function touch() { S.dirty = true; render(); }
   function bindTop() {
-    const open = () => {
-      const nm = $("#rcsearch").value.trim(), p = S.m.products.find(x => x.name === nm);
-      if (!p) { toast("בחר מוצר מהרשימה"); return; }
-      if (leaveOk()) { S.dirty = false; openFam(p.family_id, p.name); }
-    };
-    $("#rcopen").onclick = open;
-    $("#rcsearch").onchange = () => { if (S.m.products.some(x => x.name === $("#rcsearch").value.trim())) open(); };
+    const s = $("#rcsearch");
+    dropdown(s, prodItems, p => {
+      if (S.cur && !S.cur.isNew && S.cur.family_id === p.id) return;
+      if (leaveOk()) { S.dirty = false; openFam(p.id, p.label); } else s.value = S.cur && !S.cur.isNew ? S.cur.name : "";
+    });
+    s.dataset.back = s.value;
     $("#rcnew").onclick = () => {
       if (!leaveOk()) return;
-      S.cur = {isNew: true, name: "", ver: 1, unit_g: "", units: "", notes: "", ins: "", kit: "", lines: [{id: "", q: ""}], pack: [], variants: []};
-      S.dirty = true; S.grind = {}; render(); $("#rcname").focus();
+      S.cur = blank(); S.dirty = true; render(); $("#rcname").focus();
     };
+  }
+  /* בחירת רכיב / פריט בשורה: התא הופך לתיבת חיפוש שנפתחת כלפי מטה */
+  function pickCell(el, items, cur, done) {
+    const inp = document.createElement("input");
+    inp.className = "rc2-pin"; inp.value = cur; inp.dataset.back = cur; inp.placeholder = "הקלד לחיפוש…";
+    el.replaceWith(inp);
+    dropdown(inp, items, x => { inp.dataset.back = x.label; done(x); });
+    inp.addEventListener("blur", () => setTimeout(() => { if (document.body.contains(inp) && document.activeElement !== inp) render(); }, 220));
+    inp.focus();
   }
   function bindRecipe(c) {
     const all = (sel, fn) => $$(sel).forEach(fn);
     if (c.isNew) $("#rcname").onchange = e => { c.name = e.target.value.trim(); touch(); };
     all("[data-rf]", el => { el.onchange = () => { c[el.dataset.rf] = el.value; touch(); }; });
     $("#rcins").onchange = e => { c.ins = e.target.value; touch(); };
-    all("[data-li]", el => { el.onchange = () => {
-      const l = c.lines[+el.dataset.li], x = findIng(el.value);
-      if (!x) { toast("רכיב לא נמצא – בחר מהרשימה"); el.value = ingLbl(S.ing[l.id]); return; }
-      l.id = x.id; touch(); }; });
+    const act = (el, fn) => { el.onclick = fn; el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); } }; };
+    all("[data-li]", el => act(el, () => {
+      const l = c.lines[+el.dataset.li];
+      pickCell(el, ingItems, S.ing[l.id] ? S.ing[l.id].name : "", x => { l.id = x.id; l.stage = stDefault(S.ing[x.id]); touch();
+        const q = $(`[data-lq="${c.lines.indexOf(l)}"]`); if (q && !q.value) q.focus(); });
+    }));
     all("[data-lq]", el => { el.onchange = () => { c.lines[+el.dataset.lq].q = pmN(el.value); touch(); }; });
+    all("[data-ls]", el => { el.onchange = () => { c.lines[+el.dataset.ls].stage = el.value; touch(); }; });
     all("[data-ld]", el => { el.onclick = () => { c.lines.splice(+el.dataset.ld, 1); touch(); }; });
-    all("[data-gr]", el => { el.onchange = () => { S.grind[el.dataset.gr] = el.checked; touch(); }; });
-    all("[data-cut]", el => { el.onchange = () => { c.lines[+el.dataset.cut].cut = el.checked; touch(); }; });
-    all("[data-shp]", el => { el.onchange = () => { c.lines[+el.dataset.shp].shape = el.checked; touch(); }; });
-    all("[data-pi]", el => { el.onchange = () => {
-      const l = c.pack[+el.dataset.pi], x = findPk(el.value);
-      if (!x) { toast("פריט לא נמצא – בחר מהרשימה"); el.value = S.pk[l.id] ? S.pk[l.id].name : ""; return; }
-      l.id = x.id; touch(); }; });
+    all("[data-pi]", el => act(el, () => {
+      const l = c.pack[+el.dataset.pi];
+      pickCell(el, pkItems, S.pk[l.id] ? S.pk[l.id].name : "", x => { l.id = x.id; touch(); });
+    }));
     all("[data-pq]", el => { el.onchange = () => { c.pack[+el.dataset.pq].q = pmN(el.value); touch(); }; });
     all("[data-pd]", el => { el.onclick = () => { c.pack.splice(+el.dataset.pd, 1); touch(); }; });
-    $("#rcaddl").onclick = () => { c.lines.push({id: "", q: ""}); touch(); const a = $$("[data-li]"); a[a.length - 1].focus(); };
-    $("#rcaddp").onclick = () => { c.pack.push({id: "", q: 1}); touch(); const a = $$("[data-pi]"); a[a.length - 1].focus(); };
+    all("[data-rt]", el => { el.onchange = () => {
+      const cur = routeOf(c).slice(), k = el.dataset.rt;
+      const nx = el.checked ? cur.concat(k) : cur.filter(x => x !== k);
+      c.route = ROUTE.map(r => r[0]).filter(x => x === "form" || nx.includes(x)); touch(); }; });
+    const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+    on("#rcrtauto", () => { c.route = null; touch(); });
+    all("[data-fpk]", el => { el.onchange = () => { c.fp[+el.dataset.fpk].k = el.value.trim(); touch(); }; });
+    all("[data-fpv]", el => { el.onchange = () => { c.fp[+el.dataset.fpv].v = el.value.trim(); touch(); }; });
+    all("[data-fpg]", el => { el.onchange = () => { c.fp[+el.dataset.fpg].g = el.value; touch(); }; });
+    all("[data-fpd]", el => { el.onclick = () => { c.fp.splice(+el.dataset.fpd, 1); touch(); }; });
+    on("#rcfpadd", () => { c.fp.push({k: "", v: "", g: c.shaping === "manual" ? "manual" : "former"}); touch(); const a = $$("[data-fpk]"); a[a.length - 1].focus(); });
+    all("[data-pp]", el => { el.onchange = () => { const v = el.value.trim(); if (v) c.ppar[el.dataset.pp] = v; else delete c.ppar[el.dataset.pp]; touch(); }; });
+    $("#rcaddl").onclick = () => { c.lines.push({id: "", q: "", stage: ""}); touch(); const a = $$("[data-li]"); a[a.length - 1].click(); };
+    $("#rcaddp").onclick = () => { c.pack.push({id: "", q: 1}); touch(); const a = $$("[data-pi]"); a[a.length - 1].click(); };
     $("#rckit").onchange = e => {
       const k = e.target.value; if (!k || !S.kits[k]) return;
       (S.kits[k].items || []).forEach(x => c.pack.push({id: x.item_id, q: +x.qty}));
       c.kit = k; touch(); toast("נוספה הערכה " + k);
     };
     $("#rcnkitsel").onchange = e => { c.kit = e.target.value; touch(); };
+    on("#rckitedit", () => kitForm(S.kits[c.kit]));
     $("#rcnewing").onclick = () => ingForm();
     $("#rcnewpk").onclick = packForm;
-    $("#rcnewkit").onclick = kitForm;
+    $("#rcnewkit").onclick = () => kitForm(null);
     $("#rcsave").onclick = e => save(e.target);
-    const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
     on("#rcdup", () => {
       const nm = prompt("שם למתכון החדש:", c.name + " (עותק)"); if (!nm || !nm.trim()) return;
       if (S.m.products.some(p => p.name === nm.trim())) { toast("כבר קיים מוצר בשם הזה"); return; }
-      S.cur = {isNew: true, from: c.name, name: nm.trim(), ver: 1, unit_g: c.unit_g, units: c.units, notes: c.notes, ins: c.ins, kit: c.kit,
-        lines: JSON.parse(JSON.stringify(c.lines)), pack: JSON.parse(JSON.stringify(c.pack)), variants: []};
+      S.cur = Object.assign(JSON.parse(JSON.stringify(c)), {isNew: true, from: c.name, name: nm.trim(), ver: 1, variants: [], family_id: null, recipe_id: null, prep: null});
       S.dirty = true; render();
     });
     on("#rccancel", () => { S.cur = null; S.dirty = false; render(); });
@@ -455,13 +646,17 @@ if (typeof registerModule === "function") (function () {
     try {
       const r = await rpc("recipe_save", {p: {mode: c.isNew ? "new" : "save", tenant_id: STORE.tenant_id, family_id: c.family_id || null,
         from: c.from || "", name: c.name, unit_g: pmN(c.unit_g), units: pmN(c.units), notes: c.notes, instructions: c.ins, kit_name: c.kit || "",
-        lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), cut: !!l.cut, shape: !!l.shape})),
-        pack: pack.map(l => ({item_id: l.id, qty: pmN(l.q)})), grind: S.grind}});
-      S.dirty = false; S.grind = {};
+        lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), stage: noStage(S.ing[l.id]) ? null : (l.stage || stDefault(S.ing[l.id]))})),
+        pack: pack.map(l => ({item_id: l.id, qty: pmN(l.q)})),
+        route: c.route && c.route.length ? c.route : null, shaping: c.shaping || null,
+        former_params: c.shaping && c.shaping !== "none" ? c.fp.filter(p => p.k) : [], former_note: c.fnote,
+        diameter_mm: pmN(c.diam), tolerance_g: pmN(c.tol), mix_machine: c.mm, mix_seconds: pmN(c.ms),
+        pack_machine: c.pm, pack_program: c.pp, pack_params: /סקין/.test(c.pm || "") ? c.ppar : {}}});
+      S.dirty = false;
       await loadMeta();
       S.cur = fromLoad(await rpc("recipe_load", {p_family: r.family_id}));
       render();
-      toast("המתכון נשמר – גרסה " + r.version);
+      toast("המתכון נשמר – גרסה " + r.version + (r.applied ? ` · דף המוצר עודכן (${r.applied})` : ""));
     } catch (e) { b.disabled = false; b.textContent = "שמירה"; toast(e.message); }
   }
 
@@ -483,7 +678,7 @@ if (typeof registerModule === "function") (function () {
         const x = await rpc("ingredient_new", {p_tenant: STORE.tenant_id, p_name: name, p_kind: kind, p_note: $("#rcnnote").value.trim()});
         S.m.ingredients.push(x); S.ing[x.id] = x;
         const c = S.cur, empty = c.lines.find(l => !l.id);
-        if (empty) empty.id = x.id; else c.lines.push({id: x.id, q: ""});
+        if (empty) { empty.id = x.id; empty.stage = stDefault(x); } else c.lines.push({id: x.id, q: "", stage: stDefault(x)});
         closeSheet(); touch(); toast(`נוסף "${x.name}" – בהקמה. מלא כמות ושמור את המתכון`);
         const a = $$("[data-lq]"); if (a.length) a[a.length - 1].focus();
       } catch (er) { busy(b, false, "הוספה למתכון"); toast(er.message); }
@@ -508,44 +703,49 @@ if (typeof registerModule === "function") (function () {
       } catch (er) { busy(b, false, "הוספה לאריזה של המתכון"); toast(er.message); }
     };
   }
-  function kitForm() {
-    const c = S.cur;
-    let rows = c.pack.filter(l => l.id).map(l => ({id: l.id, q: l.q}));
+  /* ערכת אריזה – חדשה (מהאריזה של המתכון) או עריכה של קיימת. פריטים מרשימת פריטי האריזה, כמות למגש, משקל */
+  function kitForm(k) {
+    const c = S.cur, ed = !!(k && k.id);
+    let rows = ed ? (k.items || []).map(x => ({id: x.item_id, q: +x.qty})) : c.pack.filter(l => l.id).map(l => ({id: l.id, q: l.q}));
     if (!rows.length) rows = [{id: "", q: 1}];
-    openSheet(`<h3>ערכת אריזה חדשה</h3><div class="rc2-form">
-      <label>שם הערכה<input id="rcnname" placeholder="למשל: סקין 35 עם חבק ומדבקה"></label>
+    const btn = ed ? "שמירת הערכה" : "שמירת הערכה והחלה על המתכון";
+    openSheet(`<h3>${ed ? "עריכת ערכת אריזה" : "ערכת אריזה חדשה"}</h3><div class="rc2-form">
+      <label>שם הערכה<input id="rcnname" value="${ed ? esc(k.name) : ""}" placeholder="למשל: סקין 35 עם חבק ומדבקה"></label>
       <div><b class="rc2-lbl">פריטים בערכה (כמות למגש)</b><div id="rcnitems"></div></div>
       <div class="rc2-bar"><button class="btn ghost" id="rcnadd">+ פריט</button></div>
-      <div class="rc2-f2"><label>משקל כל הערכה (גרם)<input id="rcnw" class="num" inputmode="decimal"></label>
-        <label>מתוכו מנוכה בשקילה (גרם)<input id="rcnt" class="num" inputmode="decimal"></label></div>
-      <p class="mut rc2-hint">מה שלא מנוכה בשקילה במכירה נכנס למשקל הסופי של המגש. אם כל האריזה מנוכה – אותו מספר בשני השדות.</p>
-      <div class="rc2-bar"><button class="btn amber" id="rcnok">שמירת הערכה והחלה על המתכון</button><button class="btn ghost" id="rcnx">ביטול</button></div></div>`);
+      <div class="rc2-f2"><label>משקל כל הערכה (גרם)<input id="rcnw" class="num" inputmode="decimal" value="${ed && k.weight_g != null ? esc(+k.weight_g) : ""}"></label>
+        <label>מתוכו מנוכה בשקילה (גרם)<input id="rcnt" class="num" inputmode="decimal" value="${ed && k.tare_g != null ? esc(+k.tare_g) : ""}"></label></div>
+      <p class="mut rc2-hint">מה שלא מנוכה בשקילה במכירה נכנס למשקל הסופי של המגש. אם כל האריזה מנוכה – אותו מספר בשני השדות.${ed ? " שינוי בערכה לא משנה את האריזה של מתכונים שכבר נשמרו – רק את הערכה." : ""}</p>
+      <div class="rc2-bar"><button class="btn amber" id="rcnok">${btn}</button><button class="btn ghost" id="rcnx">ביטול</button></div></div>`);
     const draw = () => {
-      $("#rcnitems").innerHTML = rows.map((r, i) => `<div class="rc2-krow"><input list="rcpacks" data-ki="${i}" value="${esc(S.pk[r.id] ? S.pk[r.id].name : "")}" placeholder="פריט אריזה…">
+      $("#rcnitems").innerHTML = rows.map((r, i) => `<div class="rc2-krow"><input data-ki="${i}" value="${esc(S.pk[r.id] ? S.pk[r.id].name : "")}" placeholder="פריט אריזה…">
         <input class="num" inputmode="decimal" data-kq="${i}" value="${esc(r.q)}" aria-label="כמות"><button class="rc2-x" data-kd="${i}" aria-label="הסרה">✕</button></div>`).join("");
-      $$("[data-ki]").forEach(el => { el.onchange = () => { const x = findPk(el.value); if (!x) { toast("בחר פריט מהרשימה"); return; } rows[+el.dataset.ki].id = x.id; }; });
+      $$("[data-ki]").forEach(el => { el.dataset.back = el.value; dropdown(el, pkItems, x => { rows[+el.dataset.ki].id = x.id; el.value = el.dataset.back = x.label; }); });
       $$("[data-kq]").forEach(el => { el.onchange = () => { rows[+el.dataset.kq].q = pmN(el.value); }; });
       $$("[data-kd]").forEach(el => { el.onclick = () => { rows.splice(+el.dataset.kd, 1); draw(); }; });
     };
     draw();
     $("#rcnadd").onclick = () => { rows.push({id: "", q: 1}); draw(); const a = $$("[data-ki]"); a[a.length - 1].focus(); };
-    $("#rcnx").onclick = closeSheet; $("#rcnname").focus();
+    $("#rcnx").onclick = closeSheet;
     $("#rcnok").onclick = async e => {
       const b = e.target, name = $("#rcnname").value.trim(), w = pmN($("#rcnw").value), t = pmN($("#rcnt").value) || 0;
       const items = rows.filter(r => r.id);
       if (!name) { toast("חסר שם ערכה"); return; }
-      if (S.kits[name]) { toast("כבר קיימת ערכה בשם הזה"); return; }
+      if (S.kits[name] && (!ed || S.kits[name].id !== k.id)) { toast("כבר קיימת ערכה בשם הזה"); return; }
       if (!items.length) { toast("אין פריטים בערכה"); return; }
       if (items.some(r => !(pmN(r.q) > 0))) { toast("יש פריט בלי כמות"); return; }
-      if (!(w > 0)) { toast("חסר משקל הערכה"); return; }
-      if (t > w) { toast("המנוכה גדול מהמשקל"); return; }
+      if (!ed && !(w > 0)) { toast("חסר משקל הערכה"); return; }
+      if (t > (w || 0)) { toast("המנוכה גדול מהמשקל"); return; }
       busy(b, true);
       try {
-        const k = await rpc("kit_new", {p_tenant: STORE.tenant_id, p_name: name, p_items: items.map(r => ({item_id: r.id, qty: pmN(r.q)})), p_weight: w, p_tare: t});
-        S.kits[k.name] = k; S.m.kits.push(k);
-        c.pack = (k.items || []).map(x => ({id: x.item_id, q: +x.qty})); c.kit = k.name;
-        closeSheet(); touch(); toast(`הערכה "${k.name}" נשמרה והוחלה על המתכון. שמור את המתכון`);
-      } catch (er) { busy(b, false, "שמירת הערכה והחלה על המתכון"); toast(er.message); }
+        const nk = await rpc("kit_save", {p: {id: ed ? k.id : null, tenant_id: STORE.tenant_id, name,
+          items: items.map(r => ({item_id: r.id, qty: pmN(r.q)})), weight_g: w, tare_g: w == null ? null : t}});
+        if (ed && k.name !== nk.name) { delete S.kits[k.name]; if (c.kit === k.name) c.kit = nk.name; }
+        S.kits[nk.name] = nk; S.m.kits = Object.values(S.kits);
+        if (!ed) { c.pack = (nk.items || []).map(x => ({id: x.item_id, q: +x.qty})); c.kit = nk.name; }
+        closeSheet(); if (ed) render(); else touch();
+        toast(ed ? `הערכה "${nk.name}" נשמרה` : `הערכה "${nk.name}" נשמרה והוחלה על המתכון. שמור את המתכון`);
+      } catch (er) { busy(b, false, btn); toast(er.message); }
     };
   }
 
@@ -615,7 +815,7 @@ if (typeof registerModule === "function") (function () {
   }
   function rhList(L) {
     const b = $("#rhbody"), c = S.cur; if (!b) return;
-    const H = L.map(h => ({...h, ln: (h.lines || []).map(l => ({id: l.ingredient_id, q: +l.qty_kg, name: l.name, st: l.station_key}))}));
+    const H = L.map(h => ({...h, ln: (h.lines || []).map(l => ({id: l.ingredient_id, q: +l.qty_kg, name: l.name, st: l.station_key, stage: l.stage}))}));
     const cur = sig(c.lines.filter(l => l.id));
     b.innerHTML = `<p class="mut rc2-hint">בוחרים גרסה → היא נטענת לעורך → בודקים ולוחצים "שמירה". מרגע השמירה היא הגרסה הקובעת (מקבלת מספר גרסה חדש).</p>
       ${H.length ? H.map((h, i) => {
@@ -637,7 +837,7 @@ if (typeof registerModule === "function") (function () {
     }; });
     $$("[data-rhl]").forEach(x => { x.onclick = () => {
       const h = H[+x.dataset.rhl];
-      c.lines = h.ln.map(l => ({id: l.id, q: l.q, cut: l.st === "cut", shape: l.st === "form" && canShape(S.ing[l.id])}));
+      c.lines = h.ln.map(l => ({id: l.id, q: l.q, stage: l.stage || stOf(l.st) || stDefault(S.ing[l.id])}));
       if (h.pack) c.pack = h.pack.map(l => ({id: l.item_id, q: +l.qty}));
       if (h.unit_g) c.unit_g = +h.unit_g;
       if (h.units) c.units = +h.units;
@@ -715,7 +915,7 @@ if (typeof registerModule === "function") (function () {
       <label class="rc-chk"><input type="checkbox" name="no_nutrition" ${i.no_nutrition ? "checked" : ""}> בלי ערכים (מים, קרח)</label>
       <label class="rc-chk"><input type="checkbox" name="not_weight" ${i.in_weight === false ? "checked" : ""}> לא נספר במשקל המנה (מעיים, אריזה)</label>
       <label class="rc-chk"><input type="checkbox" name="off_label" ${i.on_label === false ? "checked" : ""}> לא מופיע ברשימת הרכיבים במדבקה</label>
-      <label class="rc-chk"><input type="checkbox" name="gwm" ${i.ground_with_meat ? "checked" : ""}> נטחן עם הבשר (ברירת מחדל לכל מתכון)</label>
+      <label class="rc-chk"><input type="checkbox" name="gwm" ${i.ground_with_meat ? "checked" : ""}> ברירת מחדל כשמוסיפים למתכון: נטחן עם הבשר (בכל מתכון בוחרים שלב שילוב)</label>
       <fieldset class="rc-fs"><legend>ערכים ל־100 גרם</legend><div class="rc-nutin">${RC.NUT.map(([k, nm, u]) => `<label>${nm} <span class="mut">(${u})</span><input name="n_${k}" class="num" inputmode="decimal" value="${n[k] ?? ""}"></label>`).join("")}</div></fieldset>
       <fieldset class="rc-fs"><legend>מכיל</legend><div class="rc-alg">${chk("alg", i.allergens)}</div></fieldset>
       <fieldset class="rc-fs"><legend>עלול להכיל</legend><div class="rc-alg">${chk("may", i.may_contain)}</div></fieldset>
