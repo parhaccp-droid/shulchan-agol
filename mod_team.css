@@ -47,6 +47,8 @@
 .tm-fs{border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;margin:0}
 .tm-fs legend{font-size:13px;color:var(--ink-2);padding:0 6px}
 .tm-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 12px}
+.tm-sg{border-top:1px solid var(--rule-2);padding:6px 0 2px}.tm-sg:first-of-type{border-top:0}
+.tm-sg-h{display:block;font-size:14px;margin:2px 0}
 .tm-chk{display:flex;gap:8px;align-items:center;min-height:40px;font-size:15px;cursor:pointer}
 .tm-chk input{width:22px;height:22px;min-height:0;accent-color:var(--ink);flex:none}
 .tm-days{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 8px;align-items:center}
