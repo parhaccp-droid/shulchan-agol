@@ -64,3 +64,5 @@
 .rf-prog i{position:absolute;inset-block:0;inset-inline-start:0;background:#e8a31740;transition:width .8s linear}
 .rf-prog.ok i{background:#1f8a4c33}.rf-prog.bad i{background:#d22f2726}
 .rf-prog span{position:relative;display:flex;align-items:center;height:100%;padding:0 10px;font-size:14px;font-weight:600}
+.rf-num{display:grid;grid-template-columns:1fr 64px;gap:8px}.rf-num .btn{min-height:48px;font-size:22px;font-weight:700;width:100%}
+.rf-dep span{display:flex;gap:8px;align-items:baseline;font-size:16px}.rf-dep .link{margin-inline-start:auto}
