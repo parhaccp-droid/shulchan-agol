@@ -9,6 +9,7 @@
        filtered: false,             // true = source(q) כבר מסנן (למשל חיפוש בשרת) – לא לסנן שוב
        keepText: false,             // true = לא לשים את הבחירה בתיבה (למשל חיפוש שמנווט למסך אחר)
        empty: "לא נמצא",            // טקסט כשאין תוצאות (null = לסגור)
+       minWidth: 260,               // רוחב מינימלי לרשימה (תיבה צרה בטבלה) – יוצאת מהתא, לא נחתכת בקצה המסך
      }) → {close(), refresh(), destroy()}
    בנוסף: כל <input list="..."> (datalist) באפליקציה הופך לבד לתיבה כזו – אותן אפשרויות, נפתחת למטה.
    לבטל לשדה מסוים: data-native-list. הרכיב לא נוגע בתיבות חיפוש שמסננות רשימה שכבר מוצגת מתחת לתיבה. */
@@ -23,6 +24,7 @@
 .uis-opt mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-decoration-color:var(--amber,#e8a317);text-decoration-thickness:2px}
 .uis-sub{font-size:13px;color:var(--ink-2,#62625e)}
 .uis-none{padding:12px;color:var(--ink-2,#62625e);font-size:14px}
+.uis-pop.uis-wide{border-top-width:1.5px;border-radius:var(--r,2px)}
 input.uis-open{border-color:var(--ink,#111);border-bottom-left-radius:0;border-bottom-right-radius:0}`;
   let styled = false, uid = 0;
   const addCss = () => { if (styled) return; styled = true; const s = document.createElement("style"); s.textContent = CSS; document.head.appendChild(s); };
@@ -46,7 +48,7 @@ input.uis-open{border-color:var(--ink,#111);border-bottom-left-radius:0;border-b
   function combo(input, opt) {
     if (!input || input._uis) return input && input._uis;
     addCss();
-    const o = Object.assign({max: 50, minChars: 0, empty: "לא נמצא", keepText: false, match: defMatch}, opt || {});
+    const o = Object.assign({max: 50, minChars: 0, empty: "לא נמצא", keepText: false, match: defMatch, minWidth: 260}, opt || {});
     const id = "uis" + (++uid);
     const pop = document.createElement("ul");
     pop.className = "uis-pop"; pop.id = id; pop.setAttribute("role", "listbox"); pop.hidden = true;
@@ -61,7 +63,12 @@ input.uis-open{border-color:var(--ink,#111);border-bottom-left-radius:0;border-b
       const vh = vv ? vv.height + vv.offsetTop : window.innerHeight;
       const bottomBar = document.querySelector(".tabs:not([hidden])") && getComputedStyle(document.querySelector(".tabs")).display !== "none" && !input.closest(".sheet") ? 64 : 0;
       const room = Math.max(120, vh - r.bottom - bottomBar - 8);
-      pop.style.top = r.bottom + "px"; pop.style.left = r.left + "px"; pop.style.width = r.width + "px";
+      // רוחב: לפחות minWidth (תא צר בטבלה), לא יותר מהמסך. מיושר לצד ימין של התיבה (RTL) ולא נחתך בקצוות
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const w = Math.min(Math.max(r.width, o.minWidth), vw - 16);
+      const left = Math.min(Math.max(8, r.right - w), vw - w - 8);
+      pop.style.top = r.bottom + "px"; pop.style.left = left + "px"; pop.style.width = w + "px";
+      pop.classList.toggle("uis-wide", w > r.width + 1);
       pop.style.maxHeight = Math.min(room, 360) + "px";
       if (r.bottom < 0 || r.top > vh) close();
     };
