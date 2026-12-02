@@ -11,6 +11,12 @@
 .sf-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .sf-tile{display:grid;place-items:center;text-align:center;min-height:72px;padding:10px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);color:inherit;text-decoration:none;font-weight:600}
 .sf-tile:hover,.sf-tile:focus-visible{border-color:var(--amber)}
+/* קוביות הטפסים (אפי 02/12) – מצב היום בפס למעלה */
+.sf-cube{min-height:150px;border-top:4px solid var(--st,var(--rule))}
+.sf-cube.ok{--st:var(--ok)}.sf-cube.wait{--st:var(--amber)}.sf-cube.bad{--st:var(--bad)}
+.sf-cube .ico{width:52px;height:52px}
+.sf-cube b{font-size:17px;line-height:1.25}
+.sf-cube span.mst{font-size:13px}
 
 /* מילוי */
 .sf-form{padding-bottom:8px}
