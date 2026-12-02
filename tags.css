@@ -19,7 +19,7 @@
 .mob-note{background:var(--card);border:1.5px solid var(--amber);border-radius:var(--r);padding:10px 12px;font-size:14px}
 .ok-msg{color:var(--ok);font-weight:700}
 .mst{font-size:13px;font-weight:700;color:var(--st)}
-.cubes{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px}
+.cubes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .cube{display:grid;justify-items:center;align-content:center;gap:6px;text-align:center;min-height:190px;padding:16px 10px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);color:inherit;text-decoration:none;font:inherit;cursor:pointer}
 .cube:hover,.cube:focus-visible{border-color:var(--amber);outline:none}
 .cube:active{background:#e8a31726}
