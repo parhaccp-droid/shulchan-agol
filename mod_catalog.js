@@ -305,12 +305,21 @@
     return [...g.values()].map(list => ({machines: list.map(x => x.machine), first: list[0]}));
   }
   /** מה יש במכונות האריזה: pk = {מכונה: {meta, items}} → [{machine, item, ...}] לפי הקוד שבברקוד */
-  function packersOf(plu, pk) {
+  /** הקוד בקופה מברקוד שהמכונה מדפיסה: k מהסוכן, ואם אין – ברקוד קבוע של החנות (pos.fixed_prefixes, למשל 729…)
+      = 6 הספרות האחרונות, כמו בקופה. (באג 02/12: 702190 מרגז בברקוד 7290003702190 נראה "לא במכונה".) */
+  function itemKey(it, fixed) {
+    if (it.k) return String(it.k);
+    const b = String(it.b || "");
+    if (/^\d{13}$/.test(b) && (fixed || []).some(x => b.startsWith(String(x)))) return b.slice(-6).replace(/^0+/, "") || null;
+    return null;
+  }
+  function packersOf(plu, pk, fixed) {
     const out = [];
     for (const [m, x] of Object.entries(pk || {})) {
-      for (const it of (x.items || [])) if (String(it.k) === String(plu)) out.push({machine: m, label: (x.meta || {}).label || "", item: it.i, fmt: it.f, name: (it.n || []).join(" "), title: (it.t || []).join(" "), use_by: it.u, kosher: it.ks || ""});
+      for (const it of (x.items || [])) if (itemKey(it, fixed) === String(plu)) out.push({machine: m, label: (x.meta || {}).label || "", item: it.i, fmt: it.f, name: (it.n || []).join(" "), title: (it.t || []).join(" "), use_by: it.u, kosher: it.ks || "", barcode: it.b || ""});
     }
-    return out;
+    // כמה פריטים על אותו קוד: קודם זה שמספר הפריט שלו = הקוד
+    return out.sort((a, b) => a.machine.localeCompare(b.machine) || (String(b.item) === String(plu)) - (String(a.item) === String(plu)));
   }
   /** תגים שמציגים את המוצר: [{tag, sent, promo, locked}] */
   function tagsOf(plu, t) {
@@ -321,7 +330,7 @@
 
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
-    card: {NUTRITION, CARD_FIELDS, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, tagsOf, showVal}};
+    card: {NUTRITION, CARD_FIELDS, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -657,7 +666,8 @@
     const onSc = new Set(), onPk = new Set(), onTag = new Set();
     if (dev) {
       Object.values(dev.snaps).forEach(s => (s.products || []).forEach(r => onSc.add(String(r[0]))));
-      Object.values(dev.pk).forEach(x => (x.items || []).forEach(i => i.k && onPk.add(String(i.k))));
+      const fixed = (dev.tags && dev.tags.fixed_prefixes) || [];
+      Object.values(dev.pk).forEach(x => (x.items || []).forEach(i => { const k = C.itemKey(i, fixed); if (k) onPk.add(k); }));
       Object.values((dev.tags && dev.tags.tagmap) || {}).forEach(i => i && onTag.add(String(i)));
     }
     const draw = () => {
@@ -709,7 +719,8 @@
     if (!p) { v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><p class="mut">המוצר ${esc(plu)} לא נמצא בחנות.</p>`; return; }
     const dev = await loadDev().catch(() => ({snaps: {}, pk: {}, tags: null, meta: {}}));
     const meta = dev.meta || {}, s = p.store || {}, pos = p.pos || {};
-    const scH = C.scalesOf(p.plu, dev.snaps), pkH = C.packersOf(p.plu, dev.pk), tgH = C.tagsOf(p.plu, dev.tags);
+    const fixed = (dev.tags && dev.tags.fixed_prefixes) || [];
+    const scH = C.scalesOf(p.plu, dev.snaps), pkH = C.packersOf(p.plu, dev.pk, fixed), tgH = C.tagsOf(p.plu, dev.tags);
     const ro = !canPropose(), old = !("full_name_own" in s);
     const scales = Object.keys(dev.snaps).length ? Object.keys(dev.snaps).sort() : (meta.scales || []);
     const packers = Object.keys(dev.pk).length ? Object.keys(dev.pk).sort() : (meta.packers || []);
@@ -726,15 +737,19 @@
       return devRow(m, "משקל", !!h, det, act);
     }).join("");
     const pkRows = packers.map(m => {
-      const h = pkH.find(x => x.machine === m), lab = (((dev.pk[m] || {}).meta) || {}).label || "";
-      const det = h ? `פריט <span class="num">${h.item}</span> · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}` : `לא במכונה${lab ? " · " + esc(lab) : ""}`;
-      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="delete">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button>`}</span>`;
+      const hs = pkH.filter(x => x.machine === m), h = hs[0], lab = (((dev.pk[m] || {}).meta) || {}).label || "";
+      const more = hs.length > 1 ? ` · <span class="tag warn">הקוד מודפס ב־<span class="num">${hs.length}</span> פריטים: <span class="num">${hs.map(x => x.item).join(", ")}</span></span>` : "";
+      const det = h ? `פריט <span class="num">${h.item}</span> · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}${more}` : `לא במכונה${lab ? " · " + esc(lab) : ""}`;
+      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="delete" data-item="${h.item}">הסר מ־${esc(m)}${hs.length > 1 ? ` (פריט ${h.item})` : ""}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button>`}</span>`;
       return devRow(m, "מכונת אריזה", !!h, det, act);
     }).join("");
 
     const groups = C.previewGroups(scH, dev.snaps);
     const pvSlots = groups.map(g => ({id: "sc-" + g.machines.join("-"), kind: "scale", machine: g.first.machine, title: `משקל ${g.machines.join(" · ")}`, sub: `${g.first.fmt}${g.machines.length > 1 ? " · אותה מדבקה" : ""}`}))
-      .concat(pkH.map(h => ({id: "pk-" + h.machine, kind: "packer", machine: h.machine, title: `מכונת אריזה ${h.machine}`, sub: `פורמט ${h.fmt || "—"}`})));
+      .concat(pkH.filter((h, i) => pkH.findIndex(x => x.machine === h.machine) === i)          // פריט ראשון לכל מכונה
+        .map(h => ({id: "pk-" + h.machine, kind: "packer", machine: h.machine, item: h.item, title: `מכונת אריזה ${h.machine}`, sub: `פריט ${h.item} · פורמט ${h.fmt || "—"}`})))
+      // מכונה שהמוצר עוד לא בה: "איך ייראה אם יוקם" – פורמט לבחירה (ברירת מחדל לפי הכשרות), נתונים מהמסד שלנו
+      .concat(packers.filter(m => !pkH.some(h => h.machine === m)).map(m => ({id: "pkn-" + m, kind: "packer_new", machine: m, title: `מכונת אריזה ${m} – אם יוקם`, sub: "עוד לא במכונה"})));
 
     const tagName = meta.esl_name === "full" ? (s.name || pos.name_short) : (pos.name_short || s.name);
     const tagCards = tgH.map(t => `<div class="pcd-tagwrap">
@@ -770,7 +785,7 @@
 
     $$("#pcdF .pcd-seg button").forEach(b => b.onclick = () => { qa("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b)); });
     $("#pcdF").onsubmit = e => { e.preventDefault(); proposeFields(p, meta, {scales: scH.map(h => h.machine), packers: pkH.map(h => h.machine), tags: tgH.length, eslName: meta.esl_name}); };
-    $$("#v [data-dev]").forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev));
+    $$("#v [data-dev]").forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev, b.dataset.item));
     loadPending(p);
     if (canPropose()) pvSlots.forEach(x => loadPreview(p, x));
   }
@@ -783,9 +798,17 @@
     if (!d.changes.length) return toast("לא שונה כלום");
     whatChanges(p, {plu: p.plu, fields: d.fields}, d.changes, C.cardEffects(d.fields, where, meta), `${pname(p)}: ${d.changes.map(c => c.field).join(", ")}`);
   }
-  function proposeDevice(p, m, op, dev) {
+  function proposeCreate(p, m, f, meta) {
+    whatChanges(p, {plu: p.plu, devices: {[m]: Object.assign({op: "create"}, f ? {fmt: +f} : {})}},
+      [{where: `מכונת אריזה ${m}`, field: "פריט חדש", from: "אין", to: `${pname(p)}${f ? " · פורמט " + f : ""}`}],
+      [{where: `מכונת אריזה ${m}`, what: (meta || {}).packer_create_delete ? "גיבוי → כתיבת פריט אחד → קריאה חוזרת ואימות" : "הקמה במכונה עוד לא נוסתה – תחזור תוכנית \"מה היה נכתב\", בלי לכתוב"}],
+      `הקם ב־${m}: ${pname(p)}`);
+  }
+  function proposeDevice(p, m, op, dev, item) {
     const meta = dev.meta || {};
     if (op === "create") {
+      const pre = PV[`${p.plu}|${m}|new`];             // הפורמט שנבחר בתצוגה "אם יוקם" – אותו דבר שיוקם
+      if (pre && pre.fmt) return proposeCreate(p, m, pre.fmt, meta);
       const fm = (((dev.pk[m] || {}).meta) || {}).formats || [];
       openSheet(`<div class="card-h"><div><span class="mut">הקמה במכונת אריזה ${esc(m)}</span><h2>${esc(pname(p))}</h2></div><button class="link" data-close type="button">סגירה</button></div>
         <p class="mut">הפריט נבנה לפי פריט קיים במכונה על אותו פורמט (הוראות אחסון וטקסטים קבועים כמו בו). שם, מחיר, תוקף וכשרות – מהמוצר. רכיבים ותמונות – לא מועתקים.</p>
@@ -803,7 +826,7 @@
     const he = {include: [`הוסף ל־${m}`, "המוצר ייכנס למשקל בסבב הבא, גם אם הקבוצה שלו לא משויכת אליו"], exclude: [`הסר מ־${m}`, "המוצר יימחק מהמשקל בסבב הבא (גיבוי לפני)"],
       group: [`${m} – לפי הקבוצה`, "מבטל הוספה/הסרה ידנית – המוצר במשקל לפי הקבוצה שלו"],
       delete: [`הסר מ־${m}`, meta.packer_create_delete ? "גיבוי → מחיקת הפריט → קריאה חוזרת ואימות. אפשר להחזיר מהגיבוי." : "הסרה מהמכונה עוד לא נוסתה – תחזור תוכנית בלבד"]}[op];
-    const devices = {[m]: op === "delete" ? {op: "delete"} : op};
+    const devices = {[m]: op === "delete" ? Object.assign({op: "delete"}, item ? {item: +item} : {}) : op};
     whatChanges(p, {plu: p.plu, devices}, [{where: m, field: "המוצר במכשיר", from: op === "include" ? "לא" : "כן", to: op === "include" ? "כן" : op === "group" ? "לפי הקבוצה" : "לא"}],
       [{where: m, what: he[1]}], `${he[0]}: ${pname(p)}`);
   }
@@ -872,22 +895,34 @@
   }
 
   /* ---------- תצוגה מקדימה: משימת scale_preview / packer_preview (קריאה בלבד בחנות) ---------- */
-  async function loadPreview(p, x) {
-    const key = `${p.plu}|${x.machine}`, box = () => $(`#pv-${x.id} .pcd-pvb`);
+  async function loadPreview(p, x, fmt) {
+    const isNew = x.kind === "packer_new";
+    const key = `${p.plu}|${x.machine}${isNew ? "|new" : ""}`, box = () => $(`#pv-${x.id} .pcd-pvb`);
     const put = r => { const b = box(); if (!b) return;
-      if (r.png) b.innerHTML = `<img src="data:image/png;base64,${r.png}" alt="תצוגה מקדימה של המדבקה">${r.note ? `<span class="mut pcd-h">${esc(r.note)}</span>` : ""}`;
-      else b.innerHTML = `<span class="mut">${esc(r.error || "אין תצוגה")}</span>`; };
+      const pick = isNew && (r.formats || []).length ? `<label class="pcd-lbl">פורמט ${r.auto ? "(לפי הכשרות – הנפוץ במכונה)" : ""}</label>
+        <select class="pcd-nf">${r.formats.map(f => `<option value="${f.no}"${+f.no === +r.fmt ? " selected" : ""}>${f.no}${f.name ? " · " + esc(f.name) : ""} (${f.items} פריטים)</option>`).join("")}</select>` : "";
+      if (r.png) b.innerHTML = `${pick}<img src="data:image/png;base64,${r.png}" alt="תצוגה מקדימה של המדבקה">${r.note ? `<span class="mut pcd-h">${esc(r.note)}</span>` : ""}
+        ${(r.notes || []).map(n => `<span class="pcd-h pcd-warn">${esc(n)}</span>`).join("")}
+        ${isNew && canPropose() ? `<button type="button" class="btn pcd-mk">הקם ב־${esc(x.machine)} בפורמט הזה</button>` : ""}`;
+      else b.innerHTML = `${pick}<span class="mut">${esc(r.error || "אין תצוגה")}</span>`;
+      const sel = q1(".pcd-nf", b);
+      if (sel) sel.onchange = () => { PV[key] = null; b.innerHTML = `<span class="mut">מבקש מהחנות…</span>`; loadPreview(p, x, sel.value); };
+      const mk = q1(".pcd-mk", b);
+      if (mk) mk.onclick = () => proposeCreate(p, x.machine, r.fmt, (DEV && DEV.meta) || {});
+    };
     if (PV[key] && Date.now() - PV[key].at < 600000) return put(PV[key]);
     try {
       const rq = x.kind === "scale" ? await sb.rpc("friend_request_preview", {p_store: STORE.id, p_machine: x.machine, p_plu: p.plu})
-        : await sb.rpc("friend_packer_preview", {p_store: STORE.id, p_payload: {machine: x.machine, key: String(p.plu)}});
+        : await sb.rpc("friend_packer_preview", {p_store: STORE.id, p_payload: Object.assign({machine: x.machine, key: String(p.plu)}, x.item ? {item: x.item} : {}, fmt ? {changes: {fmt: +fmt}} : {})});
       if (rq.error) throw rq.error;
       const tid = rq.data.task_id || rq.data.id;
       const r = await waitTask(tid, 60), res = r.result || {};
       const png = res.preview_png_b64 || res.before_png_b64;
       const warn = [].concat(res.warnings || [], (res.warnings && res.warnings.before) || []).filter(w => typeof w === "string");
       PV[key] = {at: Date.now(), png, note: r.state === "waiting" ? "" : [res.label_profile && res.label_profile.status_he, warn.join(" · ")].filter(Boolean).join(" · "),
-        error: png ? "" : r.state === "waiting" ? "המחשב בחנות לא ענה – לנסות שוב אחר כך" : (res.error || "אין תצוגה")};
+        error: png ? "" : r.state === "waiting" ? "המחשב בחנות לא ענה – לנסות שוב אחר כך"
+          : isNew && /לא נמצא בברקוד/.test(res.error || "") ? "המחשב בחנות עוד בגרסה בלי \"אם יוקם\" (מ־1.1.45)" : (res.error || "אין תצוגה"),
+        formats: res.formats || [], fmt: res.format || fmt || null, auto: !!res.format_auto, notes: res.notes || []};
       if (!png) PV[key].at = 0;                    // לא שומרים כישלון
       put(PV[key]);
     } catch (e) { put({error: "לא התקבלה תצוגה: " + (e.message || e)}); }
