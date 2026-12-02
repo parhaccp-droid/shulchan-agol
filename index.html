@@ -46,8 +46,19 @@ main{padding:16px max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-ar
 h2{font:700 46px/.95 var(--f-d);margin:6px 0 12px}
 h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font-weight:600}
 .tabs{position:fixed;bottom:0;inset-inline:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);background:var(--card);border-top:1.5px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
-.tabs a{display:grid;place-items:center;min-height:62px;text-decoration:none;font-weight:600;font-size:15px;color:var(--ink-2)}
+.tabs a{display:grid;justify-items:center;align-content:center;gap:2px;min-height:62px;padding:4px 1px;text-decoration:none;font-weight:600;font-size:13px;line-height:1.1;color:var(--ink-2);text-align:center;min-width:0}
+.tabs a svg{width:26px;height:26px}
 .tabs a.on{color:var(--amber-ink);background:var(--amber)}
+@media (min-width:600px){.tabs a{font-size:15px}}
+/* מסכי התפריט: קוביות כמו במסך התגים (tags.css) */
+.hub h2{margin-bottom:14px}
+.hub .cubes{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.hub .cube{min-height:160px}
+.cube.soon{border-style:dashed;color:var(--ink-2);cursor:default}
+.cube.soon .ico{color:var(--ink-2)}
+.cube.soon:hover{border-color:var(--rule)}
+.cube .pill{font-size:12px;font-weight:700;padding:1px 8px;background:var(--rule-2);color:var(--ink-2)}
+.hub-back{margin:0 0 4px}
 .card{background:var(--card);border:1px solid var(--rule);border-top:5px solid var(--st,var(--ink));border-radius:var(--r);padding:12px 14px;display:grid;gap:4px}
 .ok{--st:var(--ok)}.wait{--st:var(--wait)}.bad{--st:var(--bad)}
 .card .k{font-size:13px;color:var(--ink-2)}.card .n{font-weight:700;font-size:17px}.card .t{font:12px var(--f-n);color:var(--ink-2)}
@@ -116,7 +127,7 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 .sd .neg{color:var(--bad)}.sd .na{color:var(--ink-2)}
 .sd-note{font-size:13px;color:var(--ink-2);margin:6px 0 0}
 </style>
-<link rel="stylesheet" href="tags.css">
+<link rel="stylesheet" href="tags.css?v=7">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 120 120"><circle cx="60" cy="60" r="30" fill="currentColor"/><g fill="currentColor"><rect x="52" y="8" width="16" height="14"/><rect x="98" y="53" width="14" height="16"/><rect x="52" y="98" width="16" height="14"/></g><rect x="8" y="53" width="14" height="16" fill="#e8a317"/></symbol></svg>
@@ -182,9 +193,7 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 <div id="app" hidden>
   <header class="top"><span class="brand"><svg><use href="#mark"/></svg>שולחן עגול</span><span class="site" id="site"></span><button class="link" id="out" type="button" style="color:inherit">יציאה</button></header>
   <main id="v" tabindex="-1"></main>
-  <nav class="tabs" id="tabs">
-    <a href="#home" data-r="home">החנות</a><a href="#tags" data-r="tags">תגים</a><a href="#sales" data-r="sales">מכירות</a><a href="#products" data-r="products">מוצרים</a><a href="#mods" data-r="mods">המערכת</a>
-  </nav>
+  <nav class="tabs" id="tabs" aria-label="תפריט ראשי"></nav>
 </div>
 <div id="sheet" class="sheet" hidden><div class="sheet-in" id="sheetIn"></div></div>
 
@@ -219,8 +228,14 @@ let STORE = null, ROLE = null, PRODUCTS = null, SCREENS = [];
 /* מסכים לפי הרשאה: memberships.screens (תבנית התפקיד + תוספות − הסרות, ממודול הצוות). בעלים / '*' = הכול.
    במכשיר משותף – המסכים של העובד שנכנס בקוד. "צוות והתראות" ו"המערכת" פתוחים לכולם (התראות, הפרופיל שלי).
    זה רק הממשק – ההגנה האמיתית ב-RLS (למשל מכירות: 0097). */
-const TAB_KEYS = ["home", "tags", "sales", "products"];
-const MOD_SCREENS = {recipes: ["recipes", "production"]};   // מתכונים – גם למי שיש לו ייצור (העריכה עצמה מוגבלת ב-RLS)
+/* עמדות הייצור (0135/0140) – כל אחת הרשאה נפרדת ב-memberships.screens. מי שיש לו אחת מהן רואה את לשונית הייצור. */
+const PROD_KEYS = ["production", "production.plan", "production.run", "production.spices", "production.grind", "production.mix",
+                   "production.pack", "production.scan", "production.thaw", "production.quarters"];
+const MOD_SCREENS = {recipes: ["recipes", ...PROD_KEYS],          // מתכונים – גם למי שיש לו ייצור (העריכה עצמה מוגבלת ב-RLS)
+                     production: PROD_KEYS,
+                     inventory: ["inventory", "inventory.count", "inventory.orders"]};
+/* מפתח ישן שכולל מפתחות חדשים (תאימות לאחור): מי שהיה לו "מלאי" – רואה גם ספירה */
+const IMPLIED = {"inventory.count": ["inventory"]};
 function myScreens() {
   const k = window.TEAM && TEAM.kioskScreens && TEAM.kioskScreens();
   return k || SCREENS;
@@ -229,14 +244,93 @@ function canSee(key) {
   if (key === "team" || key === "mods") return true;
   if (ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk())) return true;
   const s = myScreens();
-  return s.includes("*") || s.includes(key);
+  return s.includes("*") || s.includes(key) || (IMPLIED[key] || []).some(x => s.includes(x));
 }
 function modOk(m) { return (!m.roles || m.roles.includes(ROLE)) && (MOD_SCREENS[m.key] || [m.key]).some(canSee); }
-function landing() { return TAB_KEYS.find(canSee) || "mods"; }
+
+/* ---------- התפריט התחתון (אפי 02/12): ראשי | חנות | מלאי | HACCP | ייצור | אקסטרות ----------
+   כל לשונית = מסך קוביות (כמו שיוך תגים). כל קובייה מופיעה רק למי שמותר לו את המפתח שלה (canSee),
+   ולשונית מופיעה רק אם יש בה לפחות קובייה אחת. כך הבעלים קובע לכל עובד: לשונית שלמה, או רק חלק מהפעולות שבה.
+   mod = מודול שהקובייה פותחת: עוד לא נטען / לא קיים → הקובייה "בקרוב". soon = עוד לא בנוי. */
+const ICO = (() => {
+  const s = (d, extra = "") => `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${d}</g>${extra}</svg>`;
+  const A = (d) => `<g fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">${d}</g>`;
+  return {
+    home: s(`<circle cx="32" cy="33" r="13"/><rect x="28" y="8" width="8" height="7"/><rect x="49" y="29" width="7" height="8"/><rect x="28" y="51" width="8" height="7"/>`, `<rect x="8" y="29" width="7" height="8" fill="var(--amber)"/>`),
+    store: s(`<path d="M8 26l5-14h38l5 14"/><path d="M8 26c0 5 8 5 8 0c0 5 8 5 8 0c0 5 8 5 8 0c0 5 8 5 8 0c0 5 8 5 8 0c0 5 8 5 8 0"/><path d="M12 31v23h40V31"/><path d="M26 54V41h12v13"/>`),
+    stock: s(`<path d="M10 22l22-12 22 12v26L32 58 10 48z"/><path d="M10 22l22 12 22-12M32 34v24"/>`, A(`<path d="M21 16l22 12"/>`)),
+    haccp: s(`<path d="M32 7l20 8v15c0 13-9 22-20 27C21 52 12 43 12 30V15z"/>`, A(`<path d="M23 32l7 7 12-14"/>`)),
+    production: s(`<path d="M8 14h30v26H12a4 4 0 0 1-4-4z"/><circle cx="16" cy="21" r="2.5"/><path d="M38 22h14a4 4 0 0 1 0 8H38"/>`, A(`<path d="M12 50h40M18 56h28"/>`)),
+    more: s(`<rect x="9" y="9" width="19" height="19"/><rect x="36" y="9" width="19" height="19"/><rect x="9" y="36" width="19" height="19"/><circle cx="45.5" cy="45.5" r="9.5"/>`),
+    sales: s(`<path d="M10 54h44"/><path d="M16 46V32M28 46V22M40 46V28"/>`, A(`<path d="M52 46V14"/>`)),
+    tag: s(`<path d="M8 30V10a2 2 0 0 1 2-2h20l26 26-22 22z"/><circle cx="19" cy="19" r="4"/><path d="M27 37l9-9M32 42l9-9"/>`),
+    profit: s(`<circle cx="32" cy="32" r="22"/><path d="M38 24c-2-3-5-4-8-3c-4 1-5 6-1 8l6 2c4 2 3 7-1 8c-3 1-6 0-8-3M32 17v5M32 42v5"/>`),
+    grill: s(`<path d="M10 28h44c0 12-10 20-22 20S10 40 10 28z"/><path d="M20 48l-4 10M44 48l4 10M32 48v10"/>`, A(`<path d="M24 20c-3-4 3-6 0-10M32 20c-3-4 3-6 0-10M40 20c-3-4 3-6 0-10"/>`)),
+    truck: s(`<path d="M6 16h32v28H6zM38 26h11l9 10v8H38"/><circle cx="17" cy="48" r="5"/><circle cx="48" cy="48" r="5"/>`),
+    analysis: s(`<path d="M10 22l22-12 22 12v26L32 58 10 48z"/><path d="M10 22l22 12 22-12"/>`, A(`<circle cx="44" cy="42" r="7"/><path d="M49 47l7 7"/>`)),
+    count: s(`<rect x="14" y="10" width="36" height="46" rx="1"/><path d="M24 10V6h16v4"/><path d="M22 26h20M22 36h20M22 46h12"/>`, A(`<path d="M38 46l3 3 7-8"/>`)),
+    suppliers: s(`<circle cx="22" cy="22" r="8"/><path d="M8 52c0-9 6-15 14-15s14 6 14 15"/><path d="M40 24h16M40 32h16M44 40h12"/>`),
+    card: s(`<rect x="8" y="12" width="48" height="40" rx="1"/><path d="M16 24h20M16 32h14M16 40h18"/>`, A(`<rect x="40" y="22" width="9" height="20"/>`)),
+    catalog: s(`<path d="M32 16c-7-5-15-6-22-5v38c7-1 15 0 22 5c7-5 15-6 22-5V11c-7-1-15 0-22 5z"/><path d="M32 16v38"/>`),
+    team: s(`<circle cx="24" cy="22" r="8"/><path d="M10 52c0-9 6-15 14-15s14 6 14 15"/><circle cx="44" cy="24" r="6"/><path d="M42 36c7 0 12 5 12 13"/>`, A(`<path d="M50 8a6 6 0 0 1 6 6"/>`)),
+    gear: s(`<circle cx="32" cy="32" r="8"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8M15 15l6 6M43 43l6 6M15 49l6-6M43 21l6-6"/>`),
+    brush: s(`<path d="M40 10l14 14-20 20-14-14z"/><path d="M20 30c-8 0-10 8-10 12c0 5-2 8-4 10c8 2 20 0 22-10"/>`),
+    friend: s(`<path d="M10 14h44v28H30l-12 10V42h-8z"/>`, A(`<path d="M22 28h20"/>`)),
+  };
+})();
+const MENU = [
+  {key: "home", label: "ראשי", title: "ראשי", ico: "home", href: "#home", direct: "home", routes: ["home", "friend"]},
+  {key: "store", label: "חנות", title: "חנות", ico: "store", routes: ["store", "sales", "tags", "profit", "events"], items: [
+    {k: "sales", t: "מכירות היום", d: "מול שבוע שעבר, ופירוט כמו דוח הקופה", href: "#sales", ico: "sales"},
+    {k: "tags", t: "תגים", d: "שיוך תג למוצר ולמבצע", href: "#tags", ico: "tag"},
+    {k: "profit", t: "רווחיות", d: "רווח לפי מוצר, קבוצה וספק", href: "#profit", ico: "profit", mod: "profit"},
+    {k: "events", t: "מחשבון אירוע ומיקס גריל", d: "כמויות לפי מספר הסועדים", href: "#events", ico: "grill", mod: "events"}]},
+  {key: "stock", label: "מלאי", title: "מלאי", ico: "stock", routes: ["stock", "receiving", "inventory"], items: [
+    {k: "receiving", t: "קבלת סחורה", d: "צילום תעודה, ספק, קרטונים וטופס", href: "#receiving", ico: "truck", mod: "receiving"},
+    {k: "inventory", t: "ניתוח מלאי", d: "כמה יש מכל פריט, נמוך ושלילי", href: "#inventory", ico: "analysis", mod: "inventory"},
+    {k: "inventory.count", t: "ספירת מלאי", d: "סופרים בטלפון ומתקנים", href: "#inventory:count", ico: "count", mod: "inventory"},
+    {k: "inventory.orders", t: "ספקים והזמנות", d: "זמני אספקה והמלצת הזמנה", href: "#inventory:rules", ico: "suppliers", mod: "inventory"}]},
+  {key: "safety", label: "HACCP", title: "HACCP", ico: "haccp", href: "#safety", direct: "safety", mod: "safety", routes: ["safety"]},
+  {key: "production", label: "ייצור", title: "ייצור", ico: "production", href: "#production", direct: PROD_KEYS, mod: "production", routes: ["production", "recipes"]},
+  {key: "more", label: "אקסטרות", title: "אקסטרות", ico: "more", routes: ["more", "products", "p", "catalog", "team", "mods"], items: [
+    {k: "products", t: "כרטיס מוצר", d: "כל מה שכל מכשיר מקבל מכל מוצר", href: "#products", ico: "card"},
+    {k: "catalog", t: "קטלוג מכירה", d: "קטלוג יפה ללקוחות ולמסעדות", href: "#catalog", ico: "catalog", mod: "catalog"},
+    {k: "team", t: "צוות והתראות", d: "עובדים, הרשאות, התראות ותזכורות", href: "#team", ico: "team", mod: "team"},
+    {k: "mods", t: "הגדרות", d: "המערכת – מה פועל ומה בבנייה", href: "#mods", ico: "gear"}]},
+];
+/* קובייה גלויה? (מפתח מותר + מודול שנטען ומותר). null = לא מופיעה; "soon" = מופיעה כ"בקרוב" */
+function itemState(it) {
+  if (it.soon) return "soon";
+  if (!canSee(it.k)) return null;
+  if (!it.mod) return "on";
+  const m = MODULES[it.mod];
+  if (!m) return MODS_LOADED ? (ROLE === "owner" ? "soon" : null) : "on";   // עדיין נטען – מציגים; לא קיים – "בקרוב" לבעלים
+  return modOk(m) ? "on" : null;
+}
+function menuOk(m) {
+  if (m.items) return m.items.some(it => itemState(it) === "on") || (ROLE === "owner" && m.items.some(it => itemState(it)));
+  const keys = Array.isArray(m.direct) ? m.direct : [m.direct];
+  if (!keys.some(canSee)) return false;
+  if (!m.mod) return true;
+  return MODULES[m.mod] ? modOk(MODULES[m.mod]) : !MODS_LOADED;
+}
+function menuHref(m) { return m.href || "#" + m.key; }
+function visibleMenus() { return MENU.filter(menuOk); }
+window.SA_MENUS = () => visibleMenus().map(m => ({key: m.key, label: m.title, href: menuHref(m), ico: ICO[m.ico]}));
+let MODS_LOADED = false;
+setTimeout(() => { MODS_LOADED = true; if (STORE) { applyTabs(); if (MENU.some(m => m.items && location.hash === "#" + m.key)) route(); } }, 6000);
+function landing() { const m = visibleMenus()[0]; return m ? menuHref(m).slice(1) : "mods"; }
 function applyTabs() {
-  let n = 0;
-  $$("#tabs a").forEach(a => { const ok = canSee(a.dataset.r); a.hidden = !ok; if (ok) n++; });
-  $("#tabs").style.gridTemplateColumns = `repeat(${n},1fr)`;
+  const ms = visibleMenus(), r = location.hash.slice(1).split(":")[0] || "home";
+  $("#tabs").innerHTML = ms.map(m => `<a href="${menuHref(m)}" data-r="${m.key}" class="${m.routes.includes(r) ? "on" : ""}"${m.routes.includes(r) ? ' aria-current="page"' : ""}>${ICO[m.ico].replace('class="ico"', "")}<span>${esc(m.label)}</span></a>`).join("");
+  $("#tabs").style.gridTemplateColumns = `repeat(${Math.max(ms.length, 1)},minmax(0,1fr))`;
+}
+function hubView(key) {
+  const m = MENU.find(x => x.key === key);
+  const items = m.items.map(it => [it, itemState(it)]).filter(([, st]) => st);
+  $("#v").innerHTML = `<div class="hub"><h2>${esc(m.title)}</h2><div class="cubes">${items.map(([it, st]) => st === "soon"
+      ? `<div class="cube soon" aria-disabled="true">${ICO[it.ico] || ""}<b>${esc(it.t)}</b><span class="pill">בקרוב</span></div>`
+      : `<a class="cube" href="${it.href}">${ICO[it.ico] || ""}<b>${esc(it.t)}</b><span>${esc(it.d)}</span></a>`).join("")}</div></div>`;
 }
 function denied() {
   $("#v").innerHTML = `<h2>אין הרשאה</h2><p>המסך הזה לא פתוח לך.</p><p class="mut">אם צריך אותו לעבודה – בקש מהבעלים לפתוח אותו בכרטיס העובד שלך (צוות והתראות ← הצוות).</p>
@@ -400,7 +494,6 @@ function route() {
   if (!STORE) return;
   let [r, arg] = (location.hash.slice(1) || landing()).split(":");
   applyTabs();
-  $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r));
   closeSheet();
   scrollTo(0, 0);
   if (MODULES[r]) {
@@ -408,9 +501,17 @@ function route() {
     Promise.resolve(MODULES[r].view(arg)).catch(e => { $("#v").innerHTML = `<p class="state bad">${esc(e.message || e)}</p>`; });
     return;
   }
+  const hub = MENU.find(m => m.items && m.key === r);
+  if (hub) {                                     // מסך קוביות של לשונית
+    if (!menuOk(hub)) return denied();
+    return hubView(r);
+  }
   const views = {home, tags: () => tags(arg), sales, products, mods, p: () => product(arg)};
-  if (!views[r]) r = landing();                 // מודול שעוד נטען (registerModule יחזיר לכאן), או כתובת לא מוכרת
-  if (r === "home" && !canSee("home")) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === r)); }   // פתיחת האפליקציה (#home) → המסך הראשון שפתוח לו
+  if (!views[r]) {                               // מודול שעוד נטען (registerModule יחזיר לכאן), או כתובת לא מוכרת
+    if (MODS_LOADED || !/^[a-z]+$/.test(r)) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); return route(); }
+    $("#v").innerHTML = `<div class="empty">טוען…</div>`; return;
+  }
+  if (r === "home" && !canSee("home")) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); return route(); }   // פתיחת האפליקציה (#home) → המסך הראשון שפתוח לו
   if (!canSee(r === "p" ? "products" : r)) return denied();
   views[r]();
 }
@@ -606,12 +707,17 @@ const MODS = [["ציוד DIGI", 1, "משקלים, מכונות אריזה ותג
 /* מודולים: כל מודול בקובץ משלו (mod_<key>.js) וקורא ל-registerModule. רשימת הקבצים ב-modules.js.
    {key, title, desc, view(arg), roles?: ["owner",...]} → נפתח ב-#<key> ומופיע כ"פועל" במסך המערכת. */
 const MODULES = {};
-function registerModule(m) { MODULES[m.key] = m; if (STORE && location.hash.slice(1).split(":")[0] === m.key) route(); if (location.hash === "#mods") mods(); }
+function registerModule(m) {
+  MODULES[m.key] = m;
+  if (!STORE) return;
+  const r = location.hash.slice(1).split(":")[0];
+  if (r === m.key || location.hash === "#mods" || MENU.some(x => x.items && x.key === r)) route(); else applyTabs();
+}
 function mods() {
   const live = Object.values(MODULES).filter(modOk);
   const taken = new Set(Object.values(MODULES).map(m => m.title));
   const all = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());   // "מה בבנייה" – רק לבעלים
-  $("#v").innerHTML = `<h2>${all ? "המערכת" : "המסכים שלי"}</h2><p class="mut">${all ? "מה שפועל היום, ומה בבנייה." : "המסכים שפתוחים לך."}</p>
+  $("#v").innerHTML = `<h2>${all ? "הגדרות" : "המסכים שלי"}</h2><p class="mut">${all ? "המערכת: מה שפועל היום, ומה בבנייה." : "המסכים שפתוחים לך."}</p>
     <div class="mods">${live.map(m => `<a class="mod live" href="#${esc(m.key)}" style="text-decoration:none;color:inherit"><span class="pill">פועל</span><b>${esc(m.title)}</b><span class="mut">${esc(m.desc || "")}</span></a>`).join("")}
     ${all ? MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("") : ""}</div>`;
 }
@@ -623,7 +729,8 @@ sb.auth.onAuthStateChange((ev, session) => {
 boot();
 </script>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="tags.js?v=6"></script>
+<script src="ui_search.js?v=1"></script>
+<script src="tags.js?v=7"></script>
 <script src="modules.js?v=2"></script>
 </body>
 </html>
