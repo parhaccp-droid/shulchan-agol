@@ -11,9 +11,20 @@
   const T = {};
   T.DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
   T.DAY_SHORT = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
-  T.SCREENS = { home: "החנות", tags: "תגים", sales: "מכירות", products: "מוצרים", receiving: "קבלת סחורה",
-    inventory: "מלאי", recipes: "מתכונים", production: "ייצור", safety: "בטיחות מזון", profit: "רווחיות",
-    team: "צוות והתראות", friend: "החבר", catalog: "קטלוג מכירה" };
+  // מסכים לפי לשוניות התפריט (אפי 02/12). הבעלים מסמן לכל עובד: לשונית שלמה, או רק חלק מהפעולות שבה.
+  // מפתחות הייצור = ההרשאות של 0135/0140 (private.prod_can בודק אותן ב-memberships.screens).
+  T.SCREEN_GROUPS = [
+    ["ראשי", { home: "מסך ראשי (מכשירים)", friend: "החבר" }],
+    ["חנות", { sales: "מכירות", tags: "תגים", profit: "רווחיות", events: "מחשבון אירוע ומיקס גריל" }],
+    ["מלאי", { receiving: "קבלת סחורה", inventory: "ניתוח מלאי (כולל ספירה)", "inventory.count": "ספירת מלאי בלבד", "inventory.orders": "ספקים והזמנות" }],
+    ["HACCP", { safety: "טפסי HACCP" }],
+    ["ייצור", { "production.plan": "תכנון ייצור", "production.run": "ייצור – כל העמדות", "production.spices": "תחנת תבלינים",
+      "production.grind": "עמדת טחינה/חיתוך", "production.mix": "עמדת עירבול", "production.pack": "עמדת עיצוב ואריזה",
+      "production.scan": "סריקת פלסטונים (עופות)", "production.thaw": "הוצאת בשר להפשרה", "production.quarters": "פירוק רבעים",
+      recipes: "מתכונים", production: "מסך הייצור (כניסה בלבד)" }],
+    ["אקסטרות", { products: "כרטיס מוצר", catalog: "קטלוג מכירה", team: "צוות והתראות" }],
+  ];
+  T.SCREENS = Object.assign({}, ...T.SCREEN_GROUPS.map(g => g[1]));
   T.PERMS = { "sales.view": "מכירות בכמויות", "sales.money": "מכירות בכסף", "cost.raw": "עלות חומר גלם",
     "cost.product": "עלות מוצר ורווחיות", "receiving.view": "צפייה בקבלת סחורה", "receiving.edit": "קבלת סחורה",
     "inventory.view": "צפייה במלאי", "inventory.edit": "תנועות וספירות מלאי", "inventory.order": "המלצות הזמנה",
@@ -87,11 +98,11 @@
     });
     return Object.keys(out).length ? out : null;
   };
-  // אותו כלל כמו team_employee_set_pin
+  // אותו כלל כמו team_employee_set_pin (0150): הקוד לא חובה, והעובד בוחר כל קוד של ספרות (אפי 02/12) – עד 8
+  T.PIN_MAX = 8;
   T.pinProblem = pin => {
     const p = String(pin || "");
-    if (!/^\d{4,6}$/.test(p)) return "קוד של 4 עד 6 ספרות";
-    if (/^(\d)\1+$/.test(p) || "0123456789".includes(p) || "9876543210".includes(p)) return "קוד קל מדי לניחוש – לבחור אחר";
+    if (!/^\d{1,8}$/.test(p)) return "קוד של ספרות בלבד (עד 8)";
     return null;
   };
   T.escText = (esc, roleTitle) => (esc || []).map(s => `אחרי ${s.after_min >= 60 && s.after_min % 60 === 0 ? `${s.after_min / 60} שע׳` : `${s.after_min} דק׳`} → ${(s.roles || []).map(roleTitle).join(", ")}`).join(" · ");
@@ -558,12 +569,13 @@
         <label class="tm-f">שם<input name="name" value="${esc(e.name)}" maxlength="60" ${dis}></label>
         ${isDev ? "" : `<label class="tm-f">תפקיד<select name="role_key" ${dis}>${roleOptions(e.role_key, !own, false)}</select></label>`}
         <label class="tm-f">שפה<select name="language" ${dis}>${Object.entries(T.LANGS).map(([k, n]) => `<option value="${k}" ${k === e.language ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        ${isDev || role.base_role !== "worker" ? "" : `<label class="tm-chk"><input type="checkbox" name="shared_device" ${e.shared_device ? "checked" : ""} ${dis}> מופיע/ה במכשיר המשותף (בחירה בתמונה + קוד)</label>`}
+        ${isDev || role.base_role !== "worker" ? "" : `<label class="tm-chk"><input type="checkbox" name="shared_device" ${e.shared_device ? "checked" : ""} ${dis}> מופיע/ה במכשיר המשותף (בחירה בתמונה; קוד – לא חובה)</label>`}
         <label class="tm-f">טלפון (לא חובה)<input name="phone" value="${esc(e.phone || "")}" dir="ltr" inputmode="tel" maxlength="30" ${dis}></label>
         ${isDev ? "" : `<fieldset class="tm-fs"><legend>משמרות – התראות "מיידי" מגיעות רק במשמרת (ריק בכל הימים = תמיד)</legend>
           <div class="tm-days">${T.DAYS.map((d, i) => { const r = (sh[i] || [])[0] || ["", ""]; return `<span class="tm-day">${d}</span><input type="time" data-d="${i}" data-k="from" value="${esc(r[0])}" ${dis} aria-label="${d} מ־"><input type="time" data-d="${i}" data-k="to" value="${esc(r[1])}" ${dis} aria-label="${d} עד">`; }).join("")}</div></fieldset>`}
-        ${own && !isDev ? `<fieldset class="tm-fs"><legend>מסכים (${role.screens.includes("*") ? "בעלים רואה הכול" : "מעל התבנית של " + esc(role.title)})</legend>
-          <div class="tm-checks">${Object.entries(T.SCREENS).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-scr="${k}" ${effS.includes("*") || effS.includes(k) ? "checked" : ""} ${role.screens.includes("*") ? "disabled" : ""}> ${n}</label>`).join("")}</div></fieldset>
+        ${own && !isDev ? `<fieldset class="tm-fs"><legend>מה רואה בתפריט (${role.screens.includes("*") ? "בעלים רואה הכול" : "מעל התבנית של " + esc(role.title)})</legend>
+          <p class="mut tm-note" style="margin:0 0 6px">לשונית מופיעה רק אם סימנת בה לפחות דבר אחד.</p>
+          ${T.SCREEN_GROUPS.map(([g, items]) => `<div class="tm-sg"><b class="tm-sg-h">${esc(g)}</b><div class="tm-checks">${Object.entries(items).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-scr="${k}" ${effS.includes("*") || effS.includes(k) ? "checked" : ""} ${role.screens.includes("*") ? "disabled" : ""}> ${esc(n)}</label>`).join("")}</div></div>`).join("")}</fieldset>
           <fieldset class="tm-fs"><legend>הרשאות פעולה (לראות ≠ לערוך)</legend>
           <div class="tm-checks">${Object.entries(T.PERMS).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-perm="${k}" ${effP.includes("*") || effP.includes(k) ? "checked" : ""} ${role.perms.includes("*") ? "disabled" : ""}> ${n}</label>`).join("")}</div></fieldset>` : ""}
         <p class="mut tm-note">${effP.includes("*") || effP.includes("cost.raw") ? "רואה עלות חומר גלם." : "לא רואה עלויות."} ${effP.includes("*") || effP.includes("cost.product") ? "רואה רווחיות." : ""}</p>
@@ -572,7 +584,7 @@
         ${canEdit ? `<button class="btn amber" type="button" id="tmSave">שמירה</button>` : ""}
         ${canEdit && !isDev && !e.user_id ? `<button class="btn" type="button" id="tmJoin">קישור הצטרפות (וואטסאפ)</button>` : ""}
         ${canEdit && !isDev && e.user_id && e.active && role.base_role !== "owner" && e.id !== ME.employee_id ? `<button class="btn" type="button" id="tmReset">קישור לאיפוס סיסמה (וואטסאפ)</button>` : ""}
-        ${canEdit && !isDev && (e.shared_device || !e.user_id || own) ? `<button class="btn" type="button" id="tmPin">${e.has_pin ? "החלפת קוד" : "קביעת קוד"}</button>` : ""}
+        ${canEdit && !isDev && (e.shared_device || !e.user_id || own) ? `<button class="btn" type="button" id="tmPin">${e.has_pin ? "החלפת / הסרת קוד" : "קוד (לא חובה)"}</button>` : ""}
         ${canEdit ? `<label class="btn" style="cursor:pointer">תמונה<input type="file" accept="image/*" capture="user" id="tmPh" hidden></label>` : ""}
         ${canEdit && e.id !== ME.employee_id ? `<button class="btn ${e.active ? "danger" : ""}" type="button" id="tmAct">${e.active ? (isDev ? "ניתוק המכשיר" : "העובד עזב") : "החזרה לצוות"}</button>` : ""}
       </div>
@@ -619,7 +631,7 @@
         closeSheet(); EMPS = null; say("נשמר"); empCard(e.id);
       };
     };
-    if ($("#tmPin")) $("#tmPin").onclick = () => pinSheet(e.id, e.name);
+    if ($("#tmPin")) $("#tmPin").onclick = () => pinSheet(e.id, e.name, e.has_pin);
     if ($("#tmPh")) $("#tmPh").onchange = async ev => {
       const f = ev.target.files && ev.target.files[0]; if (!f) return;
       try {
@@ -637,17 +649,25 @@
       EMPS = null; say(turnOff ? "כובה" : "הוחזר לצוות"); empCard(e.id);
     };
   }
-  function pinSheet(empId, name) {
-    openSheet(`<h3>קוד אישי – ${esc(name)}</h3><p class="mut">4 עד 6 ספרות. משמש לכניסה במכשיר המשותף. הקוד לא נשמר בגלוי ואי אפשר לראות אותו אחר כך.</p>
-      <label class="tm-f">קוד<input id="tmP1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" dir="ltr"></label>
-      <label class="tm-f">שוב<input id="tmP2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" dir="ltr"></label>
+  // קוד במכשיר המשותף – לא חובה (אפי 02/12). בלי קוד: לוחצים על התמונה ונכנסים. עם קוד: כל קוד של ספרות שהעובד בוחר.
+  function pinSheet(empId, name, hasPin) {
+    openSheet(`<h3>קוד אישי – ${esc(name)}</h3><p class="mut">לא חובה. בלי קוד – נכנסים במכשיר המשותף בלחיצה על התמונה. עם קוד – כל קוד של ספרות (עד ${T.PIN_MAX}). הקוד לא נשמר בגלוי ואי אפשר לראות אותו אחר כך.</p>
+      <label class="tm-f">קוד<input id="tmP1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="${T.PIN_MAX}" dir="ltr"></label>
+      <label class="tm-f">שוב<input id="tmP2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="${T.PIN_MAX}" dir="ltr"></label>
       <p class="tag-err" id="tmErr"></p>
-      <button class="btn amber mob-big" id="tmGo" type="button">שמירת הקוד</button><button class="btn mob-big" type="button" onclick="closeSheet()">ביטול</button>`);
+      <button class="btn amber mob-big" id="tmGo" type="button">שמירת הקוד</button>
+      ${hasPin ? `<button class="btn mob-big" id="tmNoPin" type="button">בלי קוד (הסרת הקוד)</button>` : ""}
+      <button class="btn mob-big" type="button" onclick="closeSheet()">ביטול</button>`);
+    const done = msg => { closeSheet(); say(msg); EMPS = null; if (ME && ME.employee_id === empId) ME.has_pin = msg === "הקוד נשמר"; if (location.hash.includes("emp-")) empCard(empId); else if (location.hash.includes("team:me")) mePage(false); };
     $("#tmGo").onclick = async () => {
       const p = $("#tmP1").value;
       const bad = T.pinProblem(p) || (p !== $("#tmP2").value ? "הקודים לא זהים" : null);
       if (bad) { $("#tmErr").textContent = bad; return; }
-      try { await rpc("team_employee_set_pin", { p_employee: empId, p_pin: p }); closeSheet(); say("הקוד נשמר"); EMPS = null; if (location.hash.includes("emp-")) empCard(empId); }
+      try { await rpc("team_employee_set_pin", { p_employee: empId, p_pin: p }); done("הקוד נשמר"); }
+      catch (e) { $("#tmErr").textContent = e.message; }
+    };
+    if ($("#tmNoPin")) $("#tmNoPin").onclick = async () => {
+      try { await rpc("team_employee_set_pin", { p_employee: empId, p_pin: null }); done("הקוד הוסר – נכנסים בלי קוד"); }
       catch (e) { $("#tmErr").textContent = e.message; }
     };
   }
@@ -890,7 +910,7 @@
       say("הוסר"); mePage(deviceMode);
     });
     if ($("#tmLg")) $("#tmLg").onchange = async ev => { try { await rpc("team_me_update", { p_tenant: tid(), p_language: ev.target.value, p_photo: null }); ME.language = ev.target.value; say("נשמר"); } catch (e) { fail(e); } };
-    if ($("#tmMyPin")) $("#tmMyPin").onclick = () => pinSheet(ME.employee_id, ME.name);
+    if ($("#tmMyPin")) $("#tmMyPin").onclick = () => pinSheet(ME.employee_id, ME.name, ME.has_pin);
     if ($("#tmMyPh")) $("#tmMyPh").onchange = async ev => {
       const f = ev.target.files && ev.target.files[0]; if (!f) return;
       try { await rpc("team_me_update", { p_tenant: tid(), p_language: null, p_photo: await photoFromFile(f) }); say("התמונה נשמרה"); } catch (e) { fail(e); }
@@ -940,7 +960,23 @@
       <div class="tm-kgrid">${K.staff.map(s => `<button type="button" class="tm-kcard" data-id="${s.id}" ${s.locked ? "disabled" : ""}>${avatar(s, "big")}<b>${esc(s.name)}</b>${s.locked ? `<span class="mut">${esc(T.t(s.language, "locked", { n: 5 }))}</span>` : ""}</button>`).join("")
         || `<div class="empty">${esc(T.t("he", "none"))}</div>`}</div>
       <p class="tm-k-f"><a class="link" href="#team:me">התראות במכשיר הזה</a></p></div>`;
-    v.querySelectorAll(".tm-kcard").forEach(b => b.onclick = () => pinPad(K.staff.find(s => s.id === b.dataset.id)));
+    // בלי קוד – נכנסים מיד (אפי 02/12: הקוד לא חובה); עם קוד – מקלדת
+    v.querySelectorAll(".tm-kcard").forEach(b => b.onclick = async () => {
+      const emp = K.staff.find(s => s.id === b.dataset.id);
+      if (emp.has_pin) return pinPad(emp);
+      b.disabled = true;
+      try { const r = await rpc("team_kiosk_login", { p_tenant: tid(), p_employee: emp.id, p_pin: null }); if (r.ok) return kioskIn(r); if (r.error === "no_pin") return say(T.t(emp.language || "he", "nopin")); say(T.t(emp.language || "he", "wrong")); }
+      catch (e) { fail(e); }
+      finally { b.disabled = false; }
+    });
+  }
+  function kioskIn(r) {
+    K.token = r.token; K.emp = r.employee; K.idle = r.idle_sec || K.idle; K.last = Date.now(); K.touched = Date.now();
+    setKioskToken(r.token);
+    if (K.timer) clearInterval(K.timer);
+    K.timer = setInterval(kioskTick, 1000);
+    kioskBar();
+    kioskHome();
   }
   function pinPad(emp) {
     const v = $("#v"), L = emp.language || "he";
@@ -949,7 +985,7 @@
       v.innerHTML = `<div class="tm-kiosk" dir="${T.dirOf(L)}" lang="${esc(L)}">
         <p><button type="button" class="link" id="tmBk">← ${esc(T.t(L, "back"))}</button></p>
         <div class="tm-pin-h">${avatar(emp, "big")}<h2>${esc(emp.name)}</h2><span>${esc(T.t(L, "pin"))}</span></div>
-        <div class="tm-dots" aria-live="polite">${[0, 1, 2, 3, 4, 5].map(i => `<i class="${i < pin.length ? "on" : ""}"></i>`).join("")}</div>
+        <div class="tm-dots" aria-live="polite">${Array.from({ length: Math.max(4, pin.length) }, (_, i) => `<i class="${i < pin.length ? "on" : ""}"></i>`).join("")}</div>
         <p class="tag-err" role="alert">${esc(msg || "")}</p>
         <div class="tm-pad" dir="ltr">${["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "enter"].map(k => `<button type="button" data-k="${k}" class="${k === "enter" ? "amber" : ""}">${k === "clear" ? esc(T.t(L, "clear")) : k === "enter" ? esc(T.t(L, "enter")) : k}</button>`).join("")}</div></div>`;
       $("#tmBk").onclick = () => kiosk();
@@ -957,8 +993,8 @@
     };
     const press = async k => {
       if (k === "clear") { pin = ""; return draw(); }
-      if (k !== "enter") { if (pin.length < 6) pin += k; return draw(); }
-      if (pin.length < 4) return draw(T.t(L, "pin"));
+      if (k !== "enter") { if (pin.length < T.PIN_MAX) pin += k; return draw(); }
+      if (!pin.length) return draw(T.t(L, "pin"));
       let r;
       try { r = await rpc("team_kiosk_login", { p_tenant: tid(), p_employee: emp.id, p_pin: pin }); }
       catch (e) { pin = ""; return draw(e.message); }
@@ -968,12 +1004,7 @@
           : r.error === "no_pin" ? T.t(L, "nopin") : T.t(L, "wrong");
         return draw(m);
       }
-      K.token = r.token; K.emp = r.employee; K.idle = r.idle_sec || K.idle; K.last = Date.now(); K.touched = Date.now();
-      setKioskToken(r.token);
-      if (K.timer) clearInterval(K.timer);
-      K.timer = setInterval(kioskTick, 1000);
-      kioskBar();
-      kioskHome();
+      kioskIn(r);
     };
     draw();
   }
@@ -993,7 +1024,8 @@
       <h2>${esc(T.t(L, "hello"))}, ${esc(e.name)}</h2>
       ${e.tracking_ack_at ? "" : `<div class="mob-note" id="tmNotice"><p>${esc(K.notice || T.t(L, "notice"))}</p><button class="btn amber" type="button" id="tmAck">${esc(T.t(L, "ok"))}</button></div>`}
       <h3>${esc(T.t(L, "my"))}</h3>
-      <div class="cubes tm-kgo">${scr.map(k => `<a class="cube" href="#${esc(k)}"><b>${esc(title(k))}</b></a>`).join("")}
+      <div class="cubes tm-kgo">${window.SA_MENUS ? window.SA_MENUS().map(m => `<a class="cube" href="${esc(m.href)}">${m.ico || ""}<b>${esc(m.label)}</b></a>`).join("")
+        : scr.map(k => `<a class="cube" href="#${esc(k)}"><b>${esc(title(k))}</b></a>`).join("")}
         <a class="cube" href="#team:alerts"><b>${esc(T.t(L, "alerts"))}</b></a></div>
       ${e.photo ? "" : `<p><label class="btn" style="cursor:pointer">${esc(T.t(L, "photo"))}<input type="file" accept="image/*" capture="user" id="tmKph" hidden></label></p>`}</div>`;
     if ($("#tmAck")) $("#tmAck").onclick = async () => { try { await rpc("team_me_ack_tracking", { p_tenant: tid() }); e.tracking_ack_at = new Date().toISOString(); $("#tmNotice").remove(); } catch (x) { fail(x); } };
