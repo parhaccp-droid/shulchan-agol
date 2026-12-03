@@ -222,9 +222,12 @@ function nfcButton(el, cam, onTag, onRaw, force) {
   btn.onclick = async () => {
     if (cam.nfcStop) return;
     btn.disabled = true; D.state = "מפעיל…"; diag();
+    // scan() חייב לצאת מיד מהלחיצה: כרום מאשר בקשת הרשאה רק בשניות הראשונות אחרי לחיצה. המתנה לרשת קודם
+    // (טעינת המיפוי) גרמה ל-"NFC permission request denied" בלי לשאול בכלל (צילום אפי 03/12). המיפוי נטען במקביל.
+    const mapP = loadNfcMap().catch(() => null);
     try {
-      await loadNfcMap();
-      cam.nfcStop = await nfcStart(ev => {
+      cam.nfcStop = await nfcStart(async ev => {
+        await mapP;
         const r = nfcResolve(ev);
         D.reads++; D.state = "ממתין"; D.last = r.uid ? "UID " + r.uid + (r.recs.length ? ` + ${r.recs.length} רשומות` : " בלי רשומות") : "בלי UID"; diag();
         try { onRaw && onRaw(r); } catch (_) {}
@@ -249,7 +252,7 @@ function nfcButton(el, cam, onTag, onRaw, force) {
       const n = e && e.name;
       D.state = "שגיאה " + (n || "") + (e && e.message ? " – " + String(e.message).slice(0, 80) : ""); diag(); perm();
       try { onRaw && onRaw({event: "start_error", name: n || "", msg: String((e && e.message) || "").slice(0, 200)}); } catch (_) {}
-      say(n === "NotAllowedError" ? "צריך לאשר NFC לאתר: בכרום ⋮ ← הגדרות ← הגדרות אתר ← NFC ← לאפשר"
+      say(n === "NotAllowedError" ? (D.perm === "חסום" ? "NFC חסום לאתר: בכרום ⋮ ← הגדרות ← הגדרות אתר ← NFC ← לאפשר" : "כרום לא שאל על NFC. ללחוץ שוב על הכפתור ולאשר. אם לא נשאלים – בכרום ⋮ ← הגדרות ← הגדרות אתר ← NFC ← לאפשר")
         : n === "NotReadableError" ? "ה-NFC בטלפון כבוי – להדליק בהגדרות (חיבורים → NFC)"
         : n === "NotSupportedError" ? "בטלפון הזה אין NFC, או שהוא כבוי" : "NFC לא זמין: " + esc(e.message || n), "bad");
     }
