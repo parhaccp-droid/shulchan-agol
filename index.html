@@ -299,9 +299,18 @@ const MENU = [
     {k: "mods", t: "הגדרות", d: "המערכת – מה פועל ומה בבנייה", href: "#mods", ico: "gear"}]},
 ];
 /* קובייה גלויה? (מפתח מותר + מודול שנטען ומותר). null = לא מופיעה; "soon" = מופיעה כ"בקרוב" */
+/* "צוות והתראות" ו"הגדרות" פתוחים לכל אחד בכתובת (ההתראות שלי, המכשיר המשותף), אבל כקובייה באקסטרות –
+   רק לבעלים/מנהל או למי שהמסך נפתח לו במפורש (אפי 03/12: עובד שלא סומן לו כלום מאקסטרות – לא רואה את הלשונית). */
+function menuSee(key) {
+  if (key !== "team" && key !== "mods") return canSee(key);
+  const kiosk = window.TEAM && TEAM.kiosk && TEAM.kiosk();
+  if (!kiosk && (ROLE === "owner" || ROLE === "manager")) return true;
+  const s = myScreens();
+  return s.includes("*") || s.includes(key);
+}
 function itemState(it) {
   if (it.soon) return "soon";
-  if (!canSee(it.k)) return null;
+  if (!menuSee(it.k)) return null;
   if (!it.mod) return "on";
   const m = MODULES[it.mod];
   if (!m) return MODS_LOADED ? (ROLE === "owner" ? "soon" : null) : "on";   // עדיין נטען – מציגים; לא קיים – "בקרוב" לבעלים
