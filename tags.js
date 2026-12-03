@@ -8,6 +8,19 @@ const money = v => v == null ? "" : (v / 100).toFixed(2);
 function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3500); }
 const canPromo = () => ["owner", "manager"].includes(ROLE);
 
+/* נעילה לאורך רגיל (אפי 03/12: במסופון המסך "מתהפך" בהטיה, אף שסיבוב אוטומטי כבוי). "portrait" במניפסט = באנדרואיד
+   sensorPortrait – לאורך או הפוך לפי החיישן, גם כשהסיבוב כבוי. המניפסט עבר ל-portrait-primary (חל כשכרום מעדכן את
+   האפליקציה המותקנת), ובינתיים – נעילה בזמן ריצה. עובד רק באפליקציה מותקנת (standalone); בלשונית דפדפן נדחה בשקט. */
+function lockPortrait() {
+  try {
+    if (!(matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches)) return;
+    const o = screen.orientation; if (o && o.lock) o.lock("portrait-primary").catch(() => {});
+  } catch (_) {}
+}
+lockPortrait();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) lockPortrait(); });
+document.addEventListener("pointerdown", function once() { lockPortrait(); document.removeEventListener("pointerdown", once); }, {passive: true});
+
 /* ---------- נתונים: מוצרים ותמונת התגים מהחנות ---------- */
 let TP = null, TAGS = null, PTS = null;
 async function tProducts() {
