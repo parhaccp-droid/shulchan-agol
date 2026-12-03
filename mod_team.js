@@ -1112,7 +1112,7 @@
       <p class="mut tm-note">התראות מגיעות רק כפוש של האפליקציה – בלי מייל ובלי הודעות. באייפון: iOS 16.4 ומעלה, ורק אחרי "הוספה למסך הבית" ופתיחה מהאייקון.</p>
       ${(subs || []).length ? `<h3>המכשירים שלי</h3><div class="tm-list">${subs.map(s => `<div class="row"><span>${esc(s.label || "מכשיר")}<br><span class="mut" style="font-size:13px">נרשם ${when(s.created_at)}${s.last_ok_at ? ` · התראה אחרונה ${when(s.last_ok_at)}` : ""}${s.fail_count ? ` · ${s.fail_count} כישלונות` : ""}</span></span><button class="btn danger" type="button" data-del="${s.id}">הסרה</button></div>`).join("")}</div>` : ""}
       ${deviceMode ? "" : `<h3>אני</h3><div class="tm-form">
-        <label class="tm-f">שפת הממשק לעובדים<select id="tmLg">${Object.entries(T.LANGS).map(([k, n]) => `<option value="${k}" ${k === ME.language ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="tm-f">שפת הממשק<select id="tmLg">${Object.entries(T.LANGS).map(([k, n]) => `<option value="${k}" ${k === ME.language ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <p class="mut tm-note">משמרות: ${esc(T.shiftsText(ME.shifts))}</p>
         <div class="tm-actions"><button class="btn" type="button" id="tmMyPin">${ME.has_pin ? "החלפת הקוד שלי" : "קוד אישי למכשיר המשותף"}</button>
           <label class="btn" style="cursor:pointer">התמונה שלי<input type="file" accept="image/*" capture="user" id="tmMyPh" hidden></label></div></div>`}`;
@@ -1133,7 +1133,7 @@
       if (error) return fail(error);
       say("הוסר"); mePage(deviceMode);
     });
-    if ($("#tmLg")) $("#tmLg").onchange = async ev => { try { await rpc("team_me_update", { p_tenant: tid(), p_language: ev.target.value, p_photo: null }); ME.language = ev.target.value; say("נשמר"); } catch (e) { fail(e); } };
+    if ($("#tmLg")) $("#tmLg").onchange = async ev => { try { await rpc("team_me_update", { p_tenant: tid(), p_language: ev.target.value, p_photo: null }); ME.language = ev.target.value; say("נשמר"); if (window.I18N) I18N.setLang(ME.language); } catch (e) { fail(e); } };
     if ($("#tmMyPin")) $("#tmMyPin").onclick = () => pinSheet(ME.employee_id, ME.name, ME.has_pin);
     if ($("#tmMyPh")) $("#tmMyPh").onchange = async ev => {
       const f = ev.target.files && ev.target.files[0]; if (!f) return;
@@ -1148,7 +1148,7 @@
       else delete sb.rest.headers["x-team-session"];
     } catch (_) { /* גרסת supabase-js בלי rest.headers – הכניסה תעבוד, הפעולות יירשמו על המכשיר */ }
     // מודולים ששומרים "מי אני" (למשל הייצור) מאפסים אותו – אחרת נשארות ההרשאות של העובד הקודם / של המכשיר
-    try { window.dispatchEvent(new CustomEvent("team-actor", { detail: { employee_id: K.emp ? K.emp.id : null } })); } catch (_) { /* */ }
+    try { window.dispatchEvent(new CustomEvent("team-actor", { detail: Object.assign({ employee_id: K.emp ? K.emp.id : null }, K.emp ? { language: K.emp.language || "he" } : {}) })); } catch (_) { /* */ }
   }
   async function kioskLogout(silent) {
     if (K.timer) { clearInterval(K.timer); K.timer = null; }
