@@ -132,7 +132,7 @@ function mTags(body) {
       <div class="cube soon" aria-disabled="true">${ICON_DESIGN}<b>עיצוב תגים</b><span class="pill">בקרוב</span></div>
     </div>${tqHtml()}
     <p class="cloud-wait">מהענן: כל שיוך נשלח למחשב בחנות ומתבצע תוך כדקה.${TAGS.sent ? ` מצב התגים עודכן ${when(TAGS.sent)}.` : " עוד לא התקבל מצב התגים מהחנות."}</p>
-    ${tg && nfcOk() ? `<p class="cloud-wait"><a href="#tags:nfc">בדיקת NFC – הצמדת הטלפון לתג</a></p>` : ""}`);
+    ${tg && (nfcOk() || /Android/i.test(navigator.userAgent || "")) ? `<p class="cloud-wait"><a href="#tags:nfc">בדיקת NFC – הצמדת הטלפון לתג</a></p>` : ""}`);
 }
 
 /* ---------- NFC: זיהוי תג בהצמדת הטלפון (0112, אפי 01/12) ----------
@@ -186,34 +186,60 @@ async function nfcLearn(uid, tag, recs) {
   if (NFCMAP) { Object.keys(NFCMAP).forEach(k => { if (NFCMAP[k] === data.tag) delete NFCMAP[k]; }); NFCMAP[data.uid] = data.tag; }
   return data;
 }
-/* קורא NFC שרץ עד camStop (מעבר מסך). onRead(ev) לכל הצמדה. חייב להתחיל מלחיצה (הרשאה בפעם הראשונה). */
+/* קורא NFC שרץ עד camStop (מעבר מסך). onRead(ev) לכל הצמדה. חייב להתחיל מלחיצה (הרשאה בפעם הראשונה).
+   readingerror = הטלפון הרגיש תג, אבל כרום לא הצליח לקרוא ממנו NDEF. כך נראה תג שאינו בפורמט NDEF (אפליקציית NFC
+   רגילה כן תראה את ה-UID שלו, כי היא קוראת את השבב ישירות; Web NFC לא יכול). אין בו serialNumber. */
 async function nfcStart(onRead, onErr) {
   const ac = new AbortController(), rd = new NDEFReader();
   rd.onreading = ev => { if (navigator.vibrate) navigator.vibrate([40, 40, 40]); onRead(ev); };
-  rd.onreadingerror = () => onErr("התג נקרא חלקית – להחזיק את הטלפון צמוד עוד שנייה");
+  rd.onreadingerror = ev => { if (navigator.vibrate) navigator.vibrate(200); onErr(ev); };
   await rd.scan({signal: ac.signal});
   return () => ac.abort();
 }
-/* כפתור "הצמד לתג" בתוך camBox. onTag(tag) – אותו מסלול כמו ברקוד של תג. */
-function nfcButton(el, cam, onTag, onRaw) {
-  if (!nfcOk()) return;
-  el.insertAdjacentHTML("beforeend", `<div class="nfc"><button class="btn nfc-b" type="button">${ICON_NFC} הצמד לתג (NFC)</button><div class="nfc-s" aria-live="polite"></div></div>`);
-  const box = q1(".nfc", el), btn = q1(".nfc-b", box), st = q1(".nfc-s", box);
+/* למה אין NFC בדפדפן הזה (ריק = יש) */
+function nfcWhy() {
+  const u = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod/i.test(u)) return "באייפון אתרים לא יכולים לקרוא NFC – רק סריקת ברקוד";
+  if (!window.isSecureContext) return "צריך לפתוח את האפליקציה בכתובת המאובטחת (https)";
+  if (!("NDEFReader" in window)) return notChrome() ? "הדפדפן הזה לא קורא NFC – לפתוח את האפליקציה בכרום" : /Android/i.test(u) ? "הדפדפן לא קורא NFC – לעדכן את כרום" : "NFC עובד רק בטלפון אנדרואיד עם כרום";
+  return "";
+}
+/* כפתור "הצמד לתג" בתוך camBox + שורת אבחון (לצילום מסך). onTag(tag) – אותו מסלול כמו ברקוד של תג.
+   onRaw(r) לכל קריאה, ו-onRaw({event:"error"}) לכל שגיאת קריאה. */
+function nfcButton(el, cam, onTag, onRaw, force) {
+  const why = nfcWhy();
+  if (why) {                                                // באנדרואיד (או במסך הבדיקה) – אומרים למה אין, לא מסתירים
+    if (force || /Android/i.test(navigator.userAgent || "")) el.insertAdjacentHTML("beforeend", `<div class="nfc"><div class="nfc-d num">NFC: לא נתמך – ${esc(why)}</div></div>`);
+    return;
+  }
+  el.insertAdjacentHTML("beforeend", `<div class="nfc"><button class="btn nfc-b" type="button">${ICON_NFC} הצמד לתג (NFC)</button><div class="nfc-s" aria-live="polite"></div><div class="nfc-d num" aria-live="polite"></div></div>`);
+  const box = q1(".nfc", el), btn = q1(".nfc-b", box), st = q1(".nfc-s", box), dg = q1(".nfc-d", box);
   const say = (h, cls = "") => { st.innerHTML = h; st.className = "nfc-s " + cls; };
+  const D = {state: "כבוי – ללחוץ על הכפתור", reads: 0, errs: 0, last: "", perm: ""};
+  const diag = () => { dg.textContent = `NFC: ${D.state} · קריאות ${D.reads} · שגיאות ${D.errs}${D.last ? " · אחרון: " + D.last : ""}${D.perm ? " · הרשאה: " + D.perm : ""}`; };
+  const perm = async () => { try { const p = await navigator.permissions.query({name: "nfc"}); D.perm = {granted: "מאושר", denied: "חסום", prompt: "לא נשאל"}[p.state] || p.state; } catch (_) { D.perm = ""; } diag(); };
+  diag(); perm();
   btn.onclick = async () => {
     if (cam.nfcStop) return;
-    btn.disabled = true;
+    btn.disabled = true; D.state = "מפעיל…"; diag();
     try {
       await loadNfcMap();
       cam.nfcStop = await nfcStart(ev => {
         const r = nfcResolve(ev);
+        D.reads++; D.state = "ממתין"; D.last = r.uid ? "UID " + r.uid + (r.recs.length ? ` + ${r.recs.length} רשומות` : " בלי רשומות") : "בלי UID"; diag();
         try { onRaw && onRaw(r); } catch (_) {}
         if (r.tag) { cam.learn = null; say(`זוהה תג <b class="num">${esc(r.tag)}</b>${r.how === "ndef" ? " (מתוך ה-NFC)" : ""}`, "ok"); return onTag(r.tag); }
         if (!r.uid) return say("הטלפון לא קיבל מספר מהתג. אפשר לסרוק את הברקוד", "bad");
         if (NFC_NOTABLE) return say(`התג עוד לא מוכר (NFC <span class="num">${esc(r.uid)}</span>). הלימוד עוד לא פעיל – לסרוק את הברקוד`, "bad");
         cam.learn = r;
         say(`תג חדש ל-NFC. <b>עכשיו סורקים את הברקוד שעל אותו תג</b> – ומהפעם הבאה הצמדה תספיק`, "warn");
-      }, m => say(esc(m), "bad"));
+      }, () => {
+        D.errs++; D.state = "ממתין"; D.last = "שגיאת קריאה (התג לא NDEF?)"; diag();
+        try { onRaw && onRaw({event: "error", n: D.errs}); } catch (_) {}
+        say(D.errs < 2 ? "הטלפון הרגיש את התג אבל לא הצליח לקרוא אותו. להצמיד שוב ולהחזיק 2 שניות בלי לזוז"
+          : "<b>התג הזה לא בפורמט שהדפדפן יודע לקרוא (NDEF).</b> אפליקציית NFC רגילה קוראת את השבב ישירות – אתר לא יכול. בתג הזה לסרוק את הברקוד", "bad");
+      });
+      D.state = "ממתין להצמדה"; diag(); perm();
       btn.innerHTML = `${ICON_NFC} מחכה להצמדה – הגב של הטלפון אל התג`;
       btn.classList.add("on");
       const stop = cam.stop;
@@ -221,9 +247,11 @@ function nfcButton(el, cam, onTag, onRaw) {
     } catch (e) {
       btn.disabled = false;
       const n = e && e.name;
-      say(n === "NotAllowedError" ? "צריך לאשר NFC לאתר (בהגדרות האתר בכרום → NFC → לאפשר)"
+      D.state = "שגיאה " + (n || "") + (e && e.message ? " – " + String(e.message).slice(0, 80) : ""); diag(); perm();
+      try { onRaw && onRaw({event: "start_error", name: n || "", msg: String((e && e.message) || "").slice(0, 200)}); } catch (_) {}
+      say(n === "NotAllowedError" ? "צריך לאשר NFC לאתר: בכרום ⋮ ← הגדרות ← הגדרות אתר ← NFC ← לאפשר"
         : n === "NotReadableError" ? "ה-NFC בטלפון כבוי – להדליק בהגדרות (חיבורים → NFC)"
-        : n === "NotSupportedError" ? "בטלפון הזה אין NFC" : "NFC לא זמין: " + esc(e.message || n), "bad");
+        : n === "NotSupportedError" ? "בטלפון הזה אין NFC, או שהוא כבוי" : "NFC לא זמין: " + esc(e.message || n), "bad");
     }
   };
 }
@@ -240,8 +268,8 @@ async function nfcMaybeLearn(cam, tag, el) {
 /* ---------- בדיקת NFC: מציג כל מה שנקרא מהתג, ושומר ביומן בענן (esl_nfc_reads) ---------- */
 async function mTagNfcTest(body) {
   body(`<div class="tscan"><div class="pc-sub"><button class="link" type="button" id="nfback">← תגים</button><b>בדיקת NFC</b></div>
-    ${nfcOk() ? `<p class="mob-note">1. לוחצים "הצמד לתג" ומאשרים NFC.<br>2. מצמידים את גב הטלפון לתג ומחזיקים 2 שניות.<br>3. אם כתוב "תג חדש" – סורקים את הברקוד של אותו תג.</p>`
-      : `<p class="tag-err">הדפדפן הזה לא קורא NFC. צריך טלפון אנדרואיד עם כרום (באייפון זה לא עובד), והאתר ב-https.</p>`}
+    ${nfcOk() ? `<p class="mob-note">1. לוחצים "הצמד לתג" ומאשרים NFC.<br>2. מצמידים את גב הטלפון לתג ומחזיקים 2 שניות.<br>3. אם כתוב "תג חדש" – סורקים את הברקוד של אותו תג.<br>4. מצלמים את השורה האפורה "NFC: …" ושולחים. אם המספרים בה לא זזו אחרי הצמדה – הדפדפן לא מקבל את התג בכלל.</p>`
+      : `<p class="tag-err">${esc(nfcWhy())}</p><p class="nfc-d num">NFC: לא נתמך · ${esc((navigator.userAgent || "").replace(/^Mozilla\/5\.0 /, "").slice(0, 140))}</p>`}
     <div id="nfcam"></div><div id="nflog" class="mob-list"></div></div>`);
   $("#nfback").onclick = () => { location.hash = "#tags"; };
   if (!nfcOk()) return;
@@ -259,10 +287,13 @@ async function mTagNfcTest(body) {
   const cam = camBox($("#nfcam"), c => { const t = tagIdOf(c); if (t) toast(`ברקוד תג ${t}`); }, "לימוד: מכוונים את הברקוד של התג לתוך המסגרת");
   const orig = cam.onRaw;
   cam.onRaw = async r => {
-    const rec = {uid: r.uid, serial: r.serial, records: r.recs, tag: r.tag, how: r.how, ua: navigator.userAgent.slice(0, 200)};
+    const ua = navigator.userAgent.slice(0, 200);
+    const rec = r.event ? Object.assign({ua}, r) : {event: "read", uid: r.uid, serial: r.serial, records: r.recs, tag: r.tag, how: r.how, ua};
     let saved = false;
     try { const {error} = await sb.rpc("esl_nfc_log", {p_store_id: STORE.id, p_body: rec}); saved = !error; } catch (_) {}
-    show(r, saved);
+    if (r.event) log.insertAdjacentHTML("afterbegin", `<div class="mcard nfc-r"><span class="mut num">${new Date().toLocaleTimeString("he-IL")}${saved ? " · נשמר ביומן" : ""}</span>
+      <span class="tag-err">${r.event === "error" ? `שגיאת קריאה מס' <span class="num">${r.n}</span> – הטלפון הרגיש תג, הדפדפן לא קרא ממנו NDEF` : `ה-NFC לא הופעל: ${esc(r.name)} ${esc(r.msg)}`}</span></div>`);
+    else show(r, saved);
     if (orig) orig(r);
   };
 }
