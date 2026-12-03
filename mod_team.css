@@ -9,6 +9,22 @@
 .tm-actions .btn{width:auto;min-height:46px}
 .tm-note{font-size:13px;margin:6px 0}
 
+/* הרשאות לפי נושא (0180) – בכרטיס העובד: ללא / רואה / מציע / קובע */
+.tm-acc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:6px 12px;align-items:center;padding:6px 0;border-top:1px solid var(--rule-2)}
+.tm-acc>span{font-size:15px}
+.tm-lv4{margin:0}
+.tm-lv4 button{min-height:44px;font-size:15px;padding:0 4px}
+@media (max-width:520px){.tm-acc{grid-template-columns:1fr}}
+
+/* מצב "רואה" במסך של מודול: כפתורי שינוי נעלמים (השרת חוסם בכל מקרה); מצב "מציע": פס הסבר */
+body.tm-ro #v .btn.amber,body.tm-ro #v .btn.danger,body.tm-ro #v .btn.primary,body.tm-ro #v button[type=submit],
+body.tm-ro #v [data-write],body.tm-ro #v .tbar{display:none!important}
+body.tm-ro #v textarea,body.tm-ro #v select:not(.ro-ok){pointer-events:none;opacity:.7}
+.tm-accbar{position:fixed;inset-inline:0;bottom:calc(62px + env(safe-area-inset-bottom));z-index:7;background:var(--ink);color:var(--paper);
+  padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));font-size:14px;font-weight:600;text-align:center}
+.tm-accbar.prop{background:var(--amber);color:var(--amber-ink)}
+body.tm-kiosk-on .tm-accbar{bottom:calc(76px + env(safe-area-inset-bottom))}
+
 /* התראה */
 .tm-al{background:var(--card);border:1px solid var(--rule);border-inline-start:5px solid var(--st,var(--ink-2));border-radius:var(--r);padding:12px 14px;display:grid;gap:6px}
 .tm-al.bad{--st:var(--bad)}.tm-al.wait{--st:var(--amber)}.tm-al.info{--st:var(--ink-2)}
