@@ -47,6 +47,10 @@
 .scan-in:focus{outline:3px solid #e8a31766;outline-offset:1px}
 .scan-w .btn{min-height:64px;white-space:nowrap}
 .cam-wrap.wedge .cam{margin-top:8px}
+.scan-st{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:6px;padding:4px 4px 4px 10px;border:1.5px solid var(--amber);background:#e8a31726;border-radius:var(--r);font-size:15px;font-weight:600;cursor:pointer}
+.scan-st.ok{border-color:var(--ok);background:transparent;color:var(--ok)}
+.scan-st .btn{min-height:40px;padding:4px 12px;font-size:14px}
+.scan-st .btn.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
 .scan-tg{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--ink-2);margin-top:6px;min-height:36px}
 .scan-tg input{width:20px;height:20px}
 .cam-note{font-size:13px;color:var(--ink-2);margin:4px 0 0}
