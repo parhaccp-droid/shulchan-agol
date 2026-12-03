@@ -669,7 +669,13 @@ if (typeof registerModule === "function") (function () {
       eKg: "බර ඇතුළත් කරන්න", eBadKg: "බර වැරදියි", eDate: "දිනය වැරදියි", ePhoto: "පෙට්ටියේ ඡායාරූපයක් ගන්න", eRed: "රතු පේළියේ පෙට්ටියේ ඡායාරූපයක් ගන්න ({n})",
       eWhat: "කළ යුතු දේ තෝරන්න: ", saved: "සුරැකුණා: ", leave: "ස්කෑන් {n} සුරකින්නේ නැතිව පිටවෙනවාද?", del: "පේළිය මකන්න"},
   };
-  let LANG = (() => { try { return localStorage.getItem("sa_pblang") || "he"; } catch (e) { return "he"; } })();
+  // שפת מסך הסריקה: בחירה בכפתורים במסך (בפתיחה הזו) → שפת העובד מכרטיס העובד (i18n.js) → הבחירה הקודמת במכשיר → עברית
+  let LANG_PICK = null;
+  const GLANG = () => (window.I18N && I18N.on ? I18N.lang : null);
+  const scLang = () => LANG_PICK || GLANG() || (() => { try { return localStorage.getItem("sa_pblang") || "he"; } catch (e) { return "he"; } })();
+  let LANG = scLang();
+  // שפת העובד נטענה / התחלפה (עובד אחר נכנס במכשיר המשותף) → מציירים את מסך הסריקה מחדש
+  window.addEventListener("sa-lang", () => { try { if (SC.cfg && document.querySelector("#v .sc")) scDraw(true); } catch (_) { /* */ } });
   const t = (k, n) => { let s = (T[LANG] || T.he)[k]; if (s == null) s = T.he[k]; return n == null ? s : String(s).replace("{n}", n); };
   const tr = s => { if (LANG === "he" || !s || !SC.cfg) return s; const i = LANG === "th" ? 0 : 1, m = SC.cfg.tr || {}, x = m[String(s).trim()];
     if (x && x[i]) return x[i]; const mm = /^(.*?)\s*\((\d+)\)$/.exec(s); if (mm && m[mm[1].trim()] && m[mm[1].trim()][i]) return m[mm[1].trim()][i] + ` (${mm[2]})`; return s; };
@@ -803,11 +809,13 @@ if (typeof registerModule === "function") (function () {
   /* ---------- ציור (msList) ---------- */
   function scDraw(quiet) {
     if (!SC.cfg) return;
+    LANG = scLang();
     const out = SC.mode === "out", k = KIND(SC.kind);
     const gs = PX.groups(SC.items, scName), tot = SC.items.reduce((s, it) => s + (+it.rec.kg || 0), 0);
     const title = out ? (k && k.meat_out === "frozen" ? "הוצאת בשר קפוא" : "הוצאת בשר לייצור") : (k ? k.name : t("scan"));
     let h = head(esc(title), out ? (k ? `#production:k=${k.key}` : "#production") : "#production");
-    h += `<div class="sc ${LANG !== "he" ? "ltr" : ""}">`;
+    // שפה שונה משפת הממשק (העובד בחר אחרת בכפתורים) → התרגום הכללי לא נוגע במסך הזה
+    h += `<div class="sc ${LANG !== "he" ? "ltr" : ""}"${LANG !== (GLANG() || "he") ? " data-noi18n" : ""}>`;
     h += `<div class="sc-lang">${[["he", "עברית"], ["th", "ไทย"], ["si", "සිංහල"]].map(l => `<button class="${LANG === l[0] ? "on" : ""}" data-lang="${l[0]}">${l[1]}</button>`).join("")}</div>`;
     if (out) h += moPanel();
     h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
@@ -861,7 +869,7 @@ if (typeof registerModule === "function") (function () {
     if (!quiet) window.scrollTo(0, 0);
   }
   function scBind(gs) {
-    $$("[data-lang]").forEach(b => b.onclick = () => { LANG = b.dataset.lang; try { localStorage.setItem("sa_pblang", LANG); } catch (e) {} scDraw(true); });
+    $$("[data-lang]").forEach(b => b.onclick = () => { LANG = LANG_PICK = b.dataset.lang; try { localStorage.setItem("sa_pblang", LANG); } catch (e) {} scDraw(true); });
     $("#sc-code").onclick = codeSheet;
     $("#sc-man").onclick = () => prodSheet(null);
     $$("[data-x]").forEach(b => b.onclick = () => { const it = SC.items[+b.dataset.x]; SC.items.splice(+b.dataset.x, 1); delete SC.seen[it.key]; scDraw(true); });
