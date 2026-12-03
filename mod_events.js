@@ -31,13 +31,14 @@
     EV.rates = (s.data && s.data.rates) || null;
     let pos = [];
     try { pos = await loadProducts(); } catch (_) {}
+    // product_copy = שורה אחת לקוד; קוד כפול בקופה (60 = דנבר קאט 000060 + ארטישוק 8028695000060) כבר הוכרע בסוכן לפי הברקוד המלא
     const byPlu = new Map(pos.map(x => [String(x.plu), x]));
-    EV.posList = pos;
+    EV.posList = pos; EV.posByPlu = byPlu;
     EV.products = EV.rows.filter(r => r.active).map(r => {
-      const c = r.plu ? byPlu.get(String(r.plu)) : null, pp = c && c.pos;
-      const posPrice = pp && pp.weighable && pp.price > 0 ? pp.price / 100 : null;
-      return {id: r.id, name: r.name, group: r.grp, kind: r.kind, unitG: +r.unit_g, perTray: r.per_tray, trays: r.trays_only, serve: r.serve,
-        cuttable: r.cuttable, plu: r.plu, orderUnit: r.order_unit, price: posPrice != null ? posPrice : +(r.price_kg || 0), priceFrom: posPrice != null ? "pos" : "set"};
+      const p = {id: r.id, name: r.name, group: r.grp, kind: r.kind, unitG: +r.unit_g, perTray: r.per_tray, trays: r.trays_only, serve: r.serve,
+        cuttable: r.cuttable, plu: r.plu, orderUnit: r.order_unit, prepOptions: Array.isArray(r.prep_options) ? r.prep_options : undefined};
+      const c = r.plu ? byPlu.get(String(r.plu)) : null, kg = EV.mod.posPriceKg(c && c.pos, p);
+      return Object.assign(p, {price: kg != null ? kg : 0, priceFrom: kg != null ? "pos" : "none"});
     });
     EV.byId = new Map(EV.products.map(p => [String(p.id), p]));
     EV.loadedAt = Date.now();
@@ -134,6 +135,7 @@
           <input type="search" id="evQ" placeholder="חיפוש מוצר" autocomplete="off" value="${esc(EV.ui.q)}">
         </div>
         <div class="ev-cat" id="evCat"></div>
+        ${canEdit() ? `<button class="btn ghost ev-add" id="evFromPos">+ מוצר מהקופה</button>` : ""}
         <p class="mut ev-small"><span class="ev-tag frozen">מגשים</span> נמכר רק במגשים שלמים · <span class="ev-tag fresh">יחידות</span> נשקל לפי יחידות, בכל כמות</p>
       </section>
 
@@ -206,6 +208,12 @@
     $("#evSave").onclick = saveOrder;
     $("#evReset").onclick = () => { if (!confirm("למחוק את כל מה שהוזן ולהתחיל מחדש?")) return; resetAll(); };
     const nb = $("#evNew"); if (nb) nb.onclick = resetAll;
+    const fp = $("#evFromPos");
+    if (fp) fp.onclick = () => pickFromPos([...new Set(EV.rows.map(x => x.grp))], async id => {
+      await loadData(true);
+      if (id && EV.byId.has(String(id)) && !EV.S.items.some(i => String(i.pid) === String(id))) EV.S.items.push(EV.mod.newItem(EV.byId.get(String(id))));
+      renderGroups(); renderCatalog(); update();
+    });
   }
   function resetAll() {
     EV.S = blankState(); EV.customer = blankCustomer(); EV.extras = []; EV.orderId = null; EV.pending = null; saveDraft(); calcView();
@@ -227,7 +235,7 @@
       const pack = tray ? `${p.perTray} יח' × ${M.grams(p.unitG)} = ${M.kgs(p.unitG * p.perTray / 1000)}` : `כ-${M.grams(p.unitG)} ליח'`;
       return `<button class="ev-p${sel.has(String(p.id)) ? " sel" : ""}" data-pid="${esc(p.id)}">
         <span class="ev-pc" aria-hidden="true">${sel.has(String(p.id)) ? "✓" : "+"}</span>
-        <span class="ev-pn"><b>${esc(p.name)}</b><small class="mut num">${pack} · ${M.nis2(p.price)} לק"ג</small></span>
+        <span class="ev-pn"><b>${esc(p.name)}</b><small class="mut num">${pack}${p.priceFrom === "none" ? "" : " · " + M.nis2(p.price) + ' לק"ג'}</small>${p.priceFrom === "none" ? `<small class="ev-noprice">אין מחיר בקופה</small>` : ""}</span>
         <span class="ev-tag ${tray ? "frozen" : "fresh"}">${p.kind === "frozen" ? "קפוא" : "טרי"}</span></button>`;
     }).join("") || `<div class="empty">לא נמצאו מוצרים${EV.products.length ? "" : (canEdit() ? ` – <a href="#events:products">הוספת מוצרים</a>` : "")}</div>`;
     $$("#evCat [data-pid]").forEach(b => b.onclick = () => toggle(b.dataset.pid));
@@ -256,14 +264,24 @@
           ${EV.pending && EV.pending.pid === String(p.id) ? `<div class="ev-ask">לקבע ${M.grams(EV.pending.g)} כמשקל הקבוע של ${esc(p.name)}?
             <button class="btn amber sm" data-a="askyes">כן, לקבע</button><button class="btn ghost sm" data-a="askno">רק להזמנה הזו</button></div>` : ""}`;
       const qtyV = tray ? r.trays : r.needed;
+      // הכנה – ההערה נכנסת להזמנה רק כשיש פרט (אפי 03/12): סטייקים = משקל המנה בחישוב, חתוך ל-2, בחירה אחרת, טקסט חופשי
+      const ch = M.prepChoices(p), pp = it.prep && typeof it.prep === "object" ? it.prep : {free: typeof it.prep === "string" ? it.prep : ""};
+      const steakOn = M.isSteak(p) && (!pp.k || pp.k === "סטייקים"), ugNow = Math.round(r.ug), thick = pp.sz && /^עובי/.test(pp.sz);
+      const note = M.lineNote(r);
+      const prep = `<div class="ev-prep">
+          ${ch.length ? `<div class="ev-pk">${ch.map(k => `<button type="button" data-a="pk" data-v="${esc(k)}" class="${(pp.k || (steakOn ? "סטייקים" : "")) === k ? "on" : ""}">${esc(k)}</button>`).join("")}</div>` : ""}
+          ${steakOn && !tray ? `<div class="ev-pk sz">${M.STEAK_GRAMS.map(g => `<button type="button" data-a="psg" data-v="${g}" class="num${!thick && ugNow === g ? " on" : ""}">${g} גרם</button>`).join("")}
+              ${M.STEAK_THICK.map(s => `<button type="button" data-a="psz" data-v="${esc(s)}" class="num${pp.sz === s ? " on" : ""}">${esc(s)}</button>`).join("")}</div>` : ""}
+          <input data-a="pfree" value="${esc(pp.free || "")}" placeholder="${ch.length ? "עוד הערה להכנה" : "הערה לשורה (לא חובה)"}" autocomplete="off">
+          <small class="ev-pv"${note ? "" : " hidden"}>בהזמנה: <b>${esc(note)}</b></small></div>`;
       return `<div class="ev-it" data-i="${i}">
         <div class="ev-ith"><b>${esc(p.name)}</b><button class="ev-x" data-a="rm" aria-label="הסרה">×</button></div>
         <div class="ev-tags"><span class="ev-tag ${tray ? "frozen" : "fresh"}">${tray ? `מגש ${p.perTray} יח'` : "יחידות"}</span>${p.kind === "frozen" ? `<span class="ev-tag">קפוא</span>` : ""}${p.serve === "sliced" ? `<span class="ev-tag">נפרס לסלייסים</span>` : ""}</div>
-        ${mode}${cut}${ug}
+        ${mode}${cut}${ug}${prep}
         <div class="ev-res">
           <div class="ev-q"><span class="mut">${tray ? "מגשים" : r.c === 2 ? "חצאים" : "יחידות"}</span>
             <div class="ev-step2"><button data-a="q" data-d="1">+</button><input data-a="qty" type="number" min="0" inputmode="numeric" class="num${it.locked ? " locked" : ""}" value="${qtyV}"><button data-a="q" data-d="-1">−</button></div></div>
-          <div class="ev-rn"><b class="num">${M.kgs(r.kg)}</b><b class="num">${M.nis0(r.kg * p.price * disc)}</b><small class="mut num">${M.nis2(p.price * disc)} לק"ג${p.priceFrom === "pos" ? " · מהקופה" : ""}</small></div>
+          <div class="ev-rn"><b class="num">${M.kgs(r.kg)}</b><b class="num">${M.nis0(r.kg * p.price * disc)}</b><small class="mut num">${p.priceFrom === "none" ? `<span class="ev-noprice">אין מחיר בקופה (קוד ${esc(p.plu || "חסר")})</span>` : M.nis2(p.price * disc) + ' לק"ג · מהקופה'}</small></div>
         </div>
         ${r.c === 2 ? `<small class="mut">${r.units} שלמים, חתוכים ל-2</small>` : ""}
         ${tray && r.units ? `<small class="mut num">${r.units} יח'${r.reserve > 0 ? ` · <span class="ev-res-w">${r.reserve} רזרבה (מגש שלם)</span>` : ""}</small>` : ""}
@@ -295,6 +313,16 @@
       on("qty", "onchange", e => setQty(num(e.target.value)));
       on("q", "onclick", e => setQty((tray ? r.trays : r.needed) + (+e.currentTarget.dataset.d)));
       on("rm", "onclick", () => toggle(p.id));
+      const prepObj = () => (it.prep = it.prep && typeof it.prep === "object" ? it.prep : {free: typeof it.prep === "string" ? it.prep : ""});
+      // בחירה: לחיצה על הנבחר מבטלת (במוצר לסטייקים – חוזר ל"סטייקים", ברירת המחדל)
+      on("pk", "onclick", e => { const o = prepObj(), k = e.currentTarget.dataset.v; if (o.k === k || (k === "סטייקים" && !o.k)) { delete o.k; delete o.sz; } else { o.k = k; if (k !== "סטייקים") delete o.sz; } update(); });
+      // משקל מנה לסטייק = משקל היחידה בחישוב (אותו שדה כמו "משקל ליחידה"), ומבטל עובי
+      on("psg", "onclick", e => { const g = +e.currentTarget.dataset.v, o = prepObj(); delete o.sz;
+        if (g === +p.unitG) delete it.unitG; else it.unitG = g; EV.pending = null; update(); });
+      on("psz", "onclick", e => { const o = prepObj(), s = e.currentTarget.dataset.v; o.sz = o.sz === s ? "" : s; update(); });
+      // הקלדה לא מציירת מחדש (כדי לא לאבד את המקלדת) – רק שומרת; הטקסט נכנס להזמנה כי r.it הוא אותו אובייקט
+      on("pfree", "oninput", e => { prepObj().free = e.target.value; saveDraft();
+        const pv = el.querySelector(".ev-pv"), t = EV.mod.lineNote(r); if (pv) { pv.hidden = !t; pv.querySelector("b").textContent = t; } });
     });
   }
 
@@ -304,12 +332,14 @@
       <input class="ev-xq num" type="number" min="0" step="0.5" inputmode="decimal" value="${x.qty}" aria-label="כמות">
       <select class="ev-xu" aria-label="יחידה">${[["kg", "קג"], ["tray", "חב"], ["unit", "יח"]].map(([k, l]) => `<option value="${k}" ${x.unit === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <input class="ev-xn" list="evPosNames" value="${esc(x.name)}" placeholder="מוצר" autocomplete="off">
-      <button class="ev-x" aria-label="הסרה">×</button></div>`).join("");
+      <button class="ev-x" aria-label="הסרה">×</button>
+      <input class="ev-xp" value="${esc(x.prep || "")}" placeholder="הכנה (למשל: טחון פעמיים, חתוך לסטייקים 250 גרם)" autocomplete="off"></div>`).join("");
     $$("#evExtras .ev-x1").forEach(el => {
       const x = EV.extras[+el.dataset.x];
       el.querySelector(".ev-xq").oninput = e => { x.qty = num(e.target.value); saveDraft(); };
       el.querySelector(".ev-xu").onchange = e => { x.unit = e.target.value; saveDraft(); };
       el.querySelector(".ev-xn").oninput = e => { x.name = e.target.value; saveDraft(); };
+      el.querySelector(".ev-xp").oninput = e => { x.prep = e.target.value; saveDraft(); };
       el.querySelector(".ev-x").onclick = () => { EV.extras.splice(+el.dataset.x, 1); renderExtras(); saveDraft(); };
     });
     if (focusLast) { const l = box.querySelector(".ev-x1:last-child .ev-xn"); if (l) l.focus(); }
@@ -361,8 +391,8 @@
   async function saveOrder() {
     const C = EV.customer, res = EV.last || [], tt = EV.calc.totals(res);
     if (!C.name.trim() && !C.phone.trim()) { toast("חסר שם או טלפון של הלקוח"); $("#evName").focus(); return; }
-    const lines = res.filter(r => r.units).map(r => ({name: r.p.name, text: EV.mod.lineOf(r), units: r.units, trays: EV.calc.trayOnly(r.p) ? r.trays : null, kg: +r.kg.toFixed(3)}))
-      .concat(EV.extras.filter(x => String(x.name || "").trim() && +x.qty > 0).map(x => ({name: x.name.trim(), qty: +x.qty, unit: x.unit, extra: true})));
+    const lines = res.filter(r => r.units).map(r => ({name: r.p.name, text: EV.mod.lineOf(r), units: r.units, trays: EV.calc.trayOnly(r.p) ? r.trays : null, kg: +r.kg.toFixed(3), prep: EV.mod.lineNote(r) || null}))
+      .concat(EV.extras.filter(x => String(x.name || "").trim() && +x.qty > 0).map(x => ({name: x.name.trim(), qty: +x.qty, unit: x.unit, prep: String(x.prep || "").trim() || null, extra: true})));
     const row = {tenant_id: STORE.tenant_id, store_id: STORE.id, customer_name: C.name.trim() || null, phone: C.phone.trim() || null,
       pickup_date: C.date || null, pickup_time: C.time || null, note: C.note.trim() || null,
       calc: {S: EV.S, extras: EV.extras, v: 1}, lines, order_text: orderText(),
@@ -422,7 +452,7 @@
         <div class="ev-3">${[["men", "גבר"], ["women", "אישה"], ["kids", "ילד"]].map(([k, l]) => `<label>${l}<input id="evSR-${k}" type="number" min="0" step="50" inputmode="numeric" class="num" value="${r[k]}"></label>`).join("")}</div>
         <button class="btn ghost" id="evSRs">שמירת הכמויות</button>
         <p class="mut ev-small">ברירת המחדל לכל הזמנה חדשה. בכל הזמנה אפשר לשנות.</p></section>
-      <button class="btn amber" id="evPNew">+ מוצר חדש</button>
+      <button class="btn amber" id="evPNew">+ מוצר מהקופה</button>
       <input type="search" id="evPQ" placeholder="חיפוש" autocomplete="off">
       <div id="evPL"></div></div>`;
     const draw = () => {
@@ -432,12 +462,12 @@
         if (!rows.length) return "";
         return `<h3 class="ev-gh">${esc(g)}</h3>` + rows.map(x => `<button class="row ev-pr${x.active ? "" : " off"}" data-id="${x.id}">
           <span><b class="ev-prn">${esc(x.name)}</b><br><small class="mut num">${x.trays_only ? `מגשים · ${x.per_tray} × ${+x.unit_g} גרם` : `יחידות · ${+x.unit_g} גרם`} · ${SERVE[x.serve]}${x.cuttable ? " · חתוך ל-2" : ""}${x.active ? "" : " · מוסתר"}</small></span>
-          <b>${x.price_kg != null ? "₪" + (+x.price_kg).toFixed(1) : ""}</b></button>`).join("");
+          <b class="num">${(pr => pr != null ? "₪" + pr.toFixed(1) : `<span class="ev-noprice">${x.plu ? "לא בקופה" : "בלי קוד"}</span>`)(rowPrice(x))}</b></button>`).join("");
       }).join("") || `<div class="empty">אין מוצרים</div>`;
       $$("#evPL [data-id]").forEach(b => b.onclick = () => editProduct(EV.rows.find(x => x.id === b.dataset.id), grps, () => productsView()));
     };
     $("#evPQ").oninput = draw; draw();
-    $("#evPNew").onclick = () => editProduct(null, grps, () => productsView());
+    $("#evPNew").onclick = () => pickFromPos(grps, () => productsView());
     $("#evSRs").onclick = async () => {
       const rates = {}; ["men", "women", "kids"].forEach(k => rates[k] = Math.max(0, num($("#evSR-" + k).value)));
       const {error} = await sb.from("event_settings").upsert({tenant_id: STORE.tenant_id, rates});
@@ -445,14 +475,53 @@
     };
   }
 
-  function editProduct(x, grps, done) {
+  /* מוצר במחשבון = מוצר מהקופה (אפי 03/12: "נוסיף אותם מהרשימה של הקופה וכך הם יהיו מקושרים") + הגדרות החישוב.
+     המחיר תמיד מהקופה (posPriceKg) – אין מחיר ידני. */
+  const posOf = plu => plu && EV.posByPlu ? EV.posByPlu.get(String(plu)) : null;
+  const engineP = x => ({name: x.name, group: x.grp, kind: x.kind, unitG: +x.unit_g, perTray: x.per_tray, trays: x.trays_only, serve: x.serve});
+  function rowPrice(x) { const c = posOf(x.plu); return EV.mod.posPriceKg(c && c.pos, engineP(x)); }
+  function posLine(c, x) {
+    if (!c) return `<span class="ev-noprice">${x && x.plu ? `קוד ${esc(x.plu)} לא נמצא בקופה` : "לא נבחר מוצר מהקופה"}</span>`;
+    const pp = c.pos || {}, kg = x ? EV.mod.posPriceKg(pp, engineP(x)) : null;
+    return `<span class="num">קוד ${esc(c.plu)}</span> · ${pp.price > 0 ? `<span class="num">₪${(pp.price / 100).toFixed(2)}</span> ${pp.weighable ? "לק\"ג" : "ליחידה"}` : `<span class="ev-noprice">בלי מחיר בקופה</span>`}${!pp.weighable && kg ? ` · <span class="num">₪${kg.toFixed(1)}</span> לק"ג לפי המשקל` : ""}`;
+  }
+  function posSource(exceptId) {
+    const used = new Set(EV.rows.filter(r => r.id !== exceptId && r.plu).map(r => String(r.plu)));
+    return (EV.posList || []).filter(p => !used.has(String(p.plu))).map(p => ({label: pname(p), sub: `קוד ${p.plu}${p.pos && p.pos.price > 0 ? ` · ₪${(p.pos.price / 100).toFixed(2)}${p.pos.weighable ? " לק\"ג" : ""}` : ""}`, value: pname(p), data: p}));
+  }
+  /** בחירת מוצר מכל רשימת הקופה → טופס ההגדרות. done(id) אחרי שמירה. */
+  function pickFromPos(grps, done) {
+    openSheet(`<div class="ev-pf"><h3>מוצר מהקופה</h3>
+      <label>חיפוש בכל מוצרי הקופה<input id="evPosQ" placeholder="שם או קוד" autocomplete="off"></label>
+      <p class="mut ev-small">מוצר שכבר במחשבון לא מופיע. אחרי הבחירה – הגדרות החישוב (משקל מנה, מגש, חיתוך, יחידה).</p>
+      <div id="evPosL" class="ev-posl"></div>
+      <button class="btn ghost" type="button" onclick="closeSheet()">ביטול</button></div>`);
+    const src = posSource(null), q = $("#evPosQ");
+    const go = p => { closeSheet(); setTimeout(() => editProduct(null, grps, done, p), 50); };
+    if (window.UISearch) UISearch.combo(q, {source: src, max: 40, keepText: true, onPick: it => go(it.data)});
+    else {   // בלי הרכיב (בדיקה מקומית) – רשימה פשוטה
+      const draw = () => { const s = q.value.trim(); $("#evPosL").innerHTML = src.filter(o => !s || o.label.includes(s) || String(o.data.plu).startsWith(s)).slice(0, 40)
+        .map((o, i) => `<button class="row" data-i="${src.indexOf(o)}"><span><b>${esc(o.label)}</b><br><small class="mut num">${esc(o.sub)}</small></span></button>`).join("");
+        $$("#evPosL [data-i]").forEach(b => b.onclick = () => go(src[+b.dataset.i].data)); };
+      q.oninput = draw; draw();
+    }
+    setTimeout(() => q.focus(), 60);
+  }
+
+  function editProduct(x, grps, done, fromPos) {
     const n = !x;
-    x = x || {name: "", grp: "", kind: "fresh", unit_g: 100, per_tray: 0, trays_only: false, serve: "weight", cuttable: false, price_kg: null, plu: "", order_unit: "auto", active: true, sort: (EV.rows.length + 1) * 10};
+    x = x || {name: "", grp: "", kind: "fresh", unit_g: 100, per_tray: 0, trays_only: false, serve: "weight", cuttable: false, plu: "", order_unit: "auto", active: true, sort: (EV.rows.length + 1) * 10};
+    if (fromPos) {
+      x = Object.assign({}, x, {name: pname(fromPos), plu: String(fromPos.plu)});
+      if (/קפוא/.test((fromPos.store || {}).storage || "") || /קפוא/.test(x.name)) Object.assign(x, {kind: "frozen", trays_only: true});
+    }
     const seg = (name, opts, cur) => `<div class="ev-seg" data-seg="${name}">${opts.map(([k, l]) => `<button type="button" data-v="${k}" class="${String(cur) === String(k) ? "on" : ""}">${l}</button>`).join("")}</div>`;
     openSheet(`<form id="evPF" class="ev-pf">
-      <h3>${n ? "מוצר חדש" : "עריכת מוצר"}</h3>
-      <label>שם<input name="name" required list="evPfPos" value="${esc(x.name)}" autocomplete="off"><small class="mut">אפשר לבחור מוצר מהקופה – הקוד והמחיר יתמלאו</small></label>
-      <datalist id="evPfPos">${(EV.posList || []).map(p => `<option value="${esc(pname(p))}">`).join("")}</datalist>
+      <h3>${n ? "מוצר חדש במחשבון" : "עריכת מוצר"}</h3>
+      <label>המוצר בקופה<input name="posq" value="${esc(posOf(x.plu) ? pname(posOf(x.plu)) : "")}" placeholder="חיפוש בכל מוצרי הקופה" autocomplete="off"></label>
+      <small class="mut ev-posinfo" id="evPfPos">${posLine(posOf(x.plu), x)}</small>
+      <input type="hidden" name="plu" value="${esc(x.plu || "")}">
+      <label>שם במחשבון ובהזמנה<input name="name" required value="${esc(x.name)}" autocomplete="off"></label>
       <label>קבוצה<input name="grp" list="evPfG" value="${esc(x.grp)}" autocomplete="off"></label>
       <datalist id="evPfG">${grps.map(g => `<option value="${esc(g)}">`).join("")}</datalist>
       <span class="ev-l">טרי או קפוא</span>${seg("kind", [["fresh", "טרי"], ["frozen", "קפוא"]], x.kind)}
@@ -461,36 +530,50 @@
         <label>כמות במגש<input name="per_tray" type="number" min="0" step="1" inputmode="numeric" class="num" value="${x.per_tray || 0}"></label></div>
       <span class="ev-l">ברירת מחדל בחישוב</span>${seg("serve", Object.entries(SERVE), x.serve)}
       <label class="ev-tog"><input type="checkbox" name="cuttable" ${x.cuttable ? "checked" : ""}> אפשר לחתוך ל-2</label>
-      <div class="ev-2"><label>מחיר לק"ג ₪<input name="price_kg" type="number" min="0" step="0.1" inputmode="decimal" class="num" value="${x.price_kg ?? ""}"><small class="mut">אם המוצר שקיל בקופה – המחיר מהקופה</small></label>
-        <label>קוד בקופה<input name="plu" inputmode="numeric" class="num" value="${esc(x.plu || "")}"></label></div>
+      <label>אפשרויות הכנה (בחירה מהירה בהזמנה)<input name="prep_options" value="${esc(Array.isArray(x.prep_options) ? (x.prep_options.length ? x.prep_options.join(", ") : "-") : "")}"
+        placeholder="${esc(EV.mod.prepChoices(engineP(x)).join(", ") || "ללא")}" autocomplete="off">
+        <small class="mut">מופרדות בפסיק. ריק = לפי סוג המוצר (מה שמופיע באפור). "-" = בלי בחירה מהירה. "סטייקים" מוסיף בחירת משקל/עובי.</small></label>
       <label>יחידה בהזמנה למלקט<select name="order_unit">${Object.entries(OUNIT).map(([k, l]) => `<option value="${k}" ${x.order_unit === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="ev-tog"><input type="checkbox" name="active" ${x.active ? "checked" : ""}> מופיע במחשבון</label>
+      <p class="mut ev-small">המחיר תמיד מהקופה ומתעדכן לבד.</p>
       <p class="ev-msg bad" id="evPfE"></p>
       <button class="btn amber" type="submit">שמירה</button>
       ${n ? "" : `<button class="btn ghost" type="button" id="evPfDel">מחיקה</button>`}
       <button class="btn ghost" type="button" onclick="closeSheet()">ביטול</button></form>`);
     const F = $("#evPF"), val = {kind: x.kind, trays_only: String(x.trays_only), serve: x.serve};
+    const cur = () => Object.assign({}, x, {kind: val.kind, trays_only: val.trays_only === "true", serve: val.serve, unit_g: num(F.unit_g.value), per_tray: Math.round(num(F.per_tray.value)), plu: F.plu.value});
+    const info = () => { $("#evPfPos").innerHTML = posLine(posOf(F.plu.value), cur()); };
     $$("#evPF [data-seg]").forEach(sg => sg.querySelectorAll("button").forEach(b => b.onclick = () => {
       val[sg.dataset.seg] = b.dataset.v; sg.querySelectorAll("button").forEach(y => y.classList.toggle("on", y === b));
       if (sg.dataset.seg === "kind" && n) { const t = $(`#evPF [data-seg="trays_only"] [data-v="${b.dataset.v === "frozen"}"]`); if (t) t.click(); }
+      info();
     }));
-    F.name.onchange = () => {
-      const p = (EV.posList || []).find(y => pname(y) === F.name.value);
-      if (!p) return;
-      F.plu.value = p.plu; if (p.pos && p.pos.price > 0 && p.pos.weighable) F.price_kg.value = (p.pos.price / 100).toFixed(1);
-      const st = p.store || {}; if (/קפוא/.test(st.storage || "")) $(`#evPF [data-seg="kind"] [data-v="frozen"]`).click();
+    F.unit_g.oninput = info; F.per_tray.oninput = info;
+    const setPos = p => {
+      const was = posOf(F.plu.value);
+      F.plu.value = p.plu; F.posq.value = pname(p);
+      if (!F.name.value.trim() || (was && F.name.value === pname(was))) F.name.value = pname(p);
+      if (n && /קפוא/.test((p.store || {}).storage || "")) $(`#evPF [data-seg="kind"] [data-v="frozen"]`).click();
+      info();
     };
+    if (window.UISearch) UISearch.combo(F.posq, {source: () => posSource(x.id), max: 40, onPick: it => setPos(it.data)});
+    else F.posq.onchange = () => { const p = (EV.posList || []).find(y => pname(y) === F.posq.value || String(y.plu) === F.posq.value.trim()); if (p) setPos(p); };
     F.onsubmit = async e => {
       e.preventDefault();
       const row = {tenant_id: STORE.tenant_id, name: F.name.value.trim(), grp: F.grp.value.trim() || "אחר", kind: val.kind, trays_only: val.trays_only === "true",
         serve: val.serve, unit_g: num(F.unit_g.value), per_tray: Math.round(num(F.per_tray.value)), cuttable: F.cuttable.checked,
-        price_kg: F.price_kg.value === "" ? null : num(F.price_kg.value), plu: F.plu.value.trim() || null, order_unit: F.order_unit.value, active: F.active.checked};
-      const err = !row.name ? "חסר שם" : !(row.unit_g > 0) ? "משקל מנה חייב להיות יותר מ-0" : row.trays_only && !(row.per_tray > 0) ? "במכירה במגשים שלמים – כמה יחידות במגש?" : "";
+        plu: F.plu.value.trim() || null, order_unit: F.order_unit.value, active: F.active.checked};
+      const po = F.prep_options.value.trim();
+      const prepOpts = !po ? null : /^(-|ללא)$/.test(po) ? [] : po.split(/[,،]/).map(s => s.trim()).filter(Boolean);
+      if (prepOpts !== null || "prep_options" in x) row.prep_options = prepOpts;   // לפני 0161 העמודה לא קיימת – לא שולחים אותה אם לא נגעו
+      const dup = row.plu && EV.rows.find(r => r.id !== x.id && String(r.plu) === row.plu);
+      const err = !row.plu ? "בחרו את המוצר מרשימת הקופה" : !posOf(row.plu) ? `קוד ${row.plu} לא נמצא בקופה – בחרו מוצר מהרשימה` : dup ? `המוצר הזה כבר במחשבון ("${dup.name}")`
+        : !row.name ? "חסר שם" : !(row.unit_g > 0) ? "משקל מנה חייב להיות יותר מ-0" : row.trays_only && !(row.per_tray > 0) ? "במכירה במגשים שלמים – כמה יחידות במגש?" : "";
       if (err) { $("#evPfE").textContent = err; return; }
-      const q = n ? sb.from("event_products").insert(Object.assign(row, {sort: x.sort})) : sb.from("event_products").update(row).eq("id", x.id);
-      const {error} = await q;
+      const q = n ? sb.from("event_products").insert(Object.assign(row, {sort: x.sort})).select("id").single() : sb.from("event_products").update(row).eq("id", x.id).select("id").single();
+      const {data, error} = await q;
       if (error) { $("#evPfE").textContent = /duplicate|unique/.test(error.message) ? "כבר יש מוצר בשם הזה" : "לא נשמר: " + error.message; return; }
-      closeSheet(); toast("נשמר"); EV.loadedAt = 0; done();
+      closeSheet(); toast("נשמר"); EV.loadedAt = 0; done(data && data.id);
     };
     const del = $("#evPfDel");
     if (del) del.onclick = async () => {
@@ -500,7 +583,6 @@
       closeSheet(); toast("נמחק"); EV.loadedAt = 0; done();
     };
   }
-
   registerModule({key: "events", title: "מחשבון לאירוע", desc: "כמויות בשר לאירוע ומיקס גריל: סועדים, מוצרים, הזמנה ללקוח ושליחה למלקט בוואטסאפ.",
     view: async arg => {
       const a = String(arg || "");
