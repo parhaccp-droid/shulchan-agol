@@ -37,6 +37,40 @@
     batches_open: "אצוות לא סגורות", receiving_open: "קבלת סחורה לא סגורה", alerts_open: "התראות פתוחות",
     low_stock: "מלאי נמוך", devices: "מכשירים וגיבוי", pending: "ממתין לאישור", tomorrow: "מחר – ייצור והזמנות" };
   T.MONEY_SECTIONS = ["profit"];
+  // הרשאות לפי נושא (0180): ללא / רואה / מציע / קובע
+  T.ACCESS = [["none", "ללא"], ["view", "רואה"], ["propose", "מציע"], ["set", "קובע"]];
+  T.ACCESS_WORD = Object.fromEntries(T.ACCESS);
+  T.ACCESS_NOTE = { view: "צפייה בלבד – אין כאן שינויים.", propose: "שינוי שתעשה כאן נשלח לבעלים לאישור, ונכנס רק אחרי שאישר." };
+  // מה השתנה (רק נושאים שהרמה שלהם זזה)
+  T.accessDiff = (before, want) => Object.fromEntries(Object.entries(want || {}).filter(([k, v]) => (before || {})[k] !== v));
+  // אזהרות לפני שמירה: מידע של בעלים
+  T.accessWarn = ch => {
+    const w = [];
+    if (["view", "propose", "set"].includes(ch.sales)) w.push("מכירות – מידע של הבעלים. לוודא שזה מכוון.");
+    if (["view", "propose", "set"].includes(ch.profit)) w.push("רווחיות ועלויות – מידע של הבעלים. לוודא שזה מכוון.");
+    if (["propose", "set"].includes(ch.team)) w.push("צוות – מי שקובע כאן מנהל עובדים (קוד, משמרות).");
+    return w;
+  };
+  // ערך בכרטיס "מה ישתנה": אובייקט (למשל שדות מוצר) → "כשרות: חלק; אחסון: טרי"
+  T.FIELD_HE = { kosher: "כשרות", storage: "אחסון", prep: "סוג מוצר", ingredients: "רכיבים", allergens: "אלרגנים",
+    nutrition: "ערכים תזונתיים", origin: "ארץ מקור", manufacturer: "יצרן", description: "תיאור", notes: "הערות",
+    name: "שם", price: "מחיר", qty: "כמות", kg: "ק״ג", status: "מצב", active: "פעיל", title: "כותרת" };
+  T.changeValue = x => {
+    if (x == null || x === "") return "—";
+    if (typeof x === "boolean") return x ? "כן" : "לא";
+    if (Array.isArray(x)) return x.map(T.changeValue).join(", ") || "—";
+    if (typeof x === "object") return Object.entries(x).map(([k, v]) => `${T.FIELD_HE[k] || k}: ${T.changeValue(v)}`).join("; ") || "—";
+    return String(x);
+  };
+  // הנושא של המסך הפתוח: #production:grind → production.grind; #p:16 → products
+  T.routeTopic = (hash, acc) => {
+    const [r, arg] = String(hash || "").replace(/^#/, "").split(":");
+    if (!acc || !r) return null;
+    if (r === "p") return "products";
+    const sub = arg ? `${r}.${String(arg).split(/[-_]/)[0]}` : null;
+    if (sub && sub in acc) return sub;
+    return r in acc ? r : null;
+  };
   T.LEVEL = { fail: { cls: "bad", word: "תקלה" }, warn: { cls: "wait", word: "לתשומת לב" }, info: { cls: "info", word: "לידיעה" } };
   T.STATUS = { open: "פתוח", acked: "בטיפול", closed: "טופל" };
   T.URGENCY = { now: "מיידי", today: "היום", summary: "בסיכום היום" };
@@ -216,7 +250,7 @@
   }
 
   function nav(on) {
-    const items = [["alerts", "התראות"], ["reminders", "תזכורות"], isMgr() && ["people", "צוות"], isMgr() && ["rules", "כללים"], ["summary", "סיכום יום"], ["me", "הטלפון שלי"]].filter(Boolean);
+    const items = [["alerts", "התראות"], isOwner() && ["approvals", "לאישור"], ["reminders", "תזכורות"], isMgr() && ["people", "צוות"], isMgr() && ["rules", "כללים"], ["summary", "סיכום יום"], ["me", "הטלפון שלי"]].filter(Boolean);
     return `<h2>צוות והתראות</h2><nav class="tm-nav" aria-label="צוות והתראות">${items.map(([k, t]) => `<a href="#team:${k}" class="${k === on ? "on" : ""}">${t}</a>`).join("")}</nav>`;
   }
 
@@ -241,8 +275,96 @@
     if (arg.startsWith("rule-")) return ruleEdit(arg.slice(5));
     if (arg.startsWith("summary-")) return summaryOne(+arg.slice(8));
     if (arg === "reminder-new") return reminderNew();
-    return ({ alerts: () => alerts(), reminders: () => reminders(), people, rules, summary, me: () => mePage(false), kiosk: () => kiosk() }[arg] || (() => alerts()))();
+    return ({ alerts: () => alerts(), approvals, reminders: () => reminders(), people, rules, summary, me: () => mePage(false), kiosk: () => kiosk() }[arg] || (() => alerts()))();
   }
+
+  // ---------------------------------------------------------------- לאישור (בעלים): הצעות מהחבר ומעובדים ברמת "מציע"
+  async function approvals() {
+    if (!isOwner()) return alerts();
+    const v = $("#v");
+    v.innerHTML = nav("approvals") + `<div class="empty">טוען…</div>`;
+    let rows;
+    try { rows = await rpc("team_approvals", { p_tenant: tid() }); }
+    catch (e) { v.innerHTML = nav("approvals") + `<p class="state bad">${esc(e.message)}</p><p class="mut">אם זה מופיע מיד אחרי עדכון – ההרשאות לפי נושא עוד לא הותקנו בענן (0180).</p>`; return; }
+    const val = T.changeValue;
+    v.innerHTML = nav("approvals") + `<p class="mut">שינויים שעובד הציע (או החבר הכין) ומחכים לאחד הבעלים. אישור מבצע את השינוי מיד; דחייה – לא משנה כלום.</p>
+      <div class="tm-list" id="tmAp">${rows.length ? rows.map(a => `<article class="tm-al wait">
+        <div class="tm-al-h"><span class="tm-lv">${esc(a.by || "החבר")}</span><span class="num mut">${when(a.created_at)}</span></div>
+        <p class="tm-al-d">${esc(a.title)}</p>
+        ${a.summary ? `<div class="tm-al-to">${esc(a.summary)}</div>` : ""}
+        ${(a.changes || []).length ? `<div class="what"><ul>${a.changes.slice(0, 12).map(c => `<li><b>${esc(c.where || "")}${c.field ? " · " + esc(c.field) : ""}:</b> ${esc(val(c.from))} ← ${esc(val(c.to))}</li>`).join("")}</ul></div>` : ""}
+        <div class="tm-al-b"><button type="button" class="btn amber" data-ok="${a.id}">אישור</button><button type="button" class="btn" data-no="${a.id}">דחייה</button></div>
+      </article>`).join("") : `<div class="empty">אין שינויים שמחכים לאישור.</div>`}</div>`;
+    $("#tmAp").onclick = async ev => {
+      const b = ev.target.closest("button[data-ok],button[data-no]"); if (!b) return;
+      const ok = !!b.dataset.ok, id = b.dataset.ok || b.dataset.no;
+      b.disabled = true;
+      try {
+        const r = await rpc("friend_decide", { p_action: id, p_approve: ok, p_note: null });
+        say(r && r.status === "applied" ? "אושר ובוצע" : r && r.status === "failed" ? "לא בוצע: " + (r.error || "") : ok ? "אושר" : "נדחה");
+        approvals();
+      } catch (e) { b.disabled = false; fail(e); }
+    };
+  }
+
+  // ---------------------------------------------------------------- הרשאות לפי נושא בכרטיס העובד (בעלים)
+  async function accessBlock(e, role, effS) {
+    const box = $("#tmAcc"); if (!box) return;
+    let a;
+    try { a = await rpc("team_access_of", { p_employee: e.id }); }
+    catch (_) {                                   // 0180 עוד לא בענן – התצוגה הישנה (מסכים בלבד)
+      box.innerHTML = `<fieldset class="tm-fs"><legend>מה רואה בתפריט (מעל התבנית של ${esc(role.title)})</legend>
+        ${T.SCREEN_GROUPS.map(([g, items]) => `<div class="tm-sg"><b class="tm-sg-h">${esc(g)}</b><div class="tm-checks">${Object.entries(items).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-scr="${k}" ${effS.includes("*") || effS.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</div></div>`).join("")}</fieldset>`;
+      return;
+    }
+    const groups = [];
+    for (const t of a.topics) { let g = groups.find(x => x[0] === t.group); if (!g) groups.push(g = [t.group, []]); g[1].push(t); }
+    box.innerHTML = `<fieldset class="tm-fs"><legend>הרשאות לפי נושא</legend>
+      <p class="mut tm-note" style="margin:0 0 6px">רואה = צפייה בלבד · מציע = השינוי נשלח לבעלים לאישור · קובע = משנה בעצמו. מתכון – תמיד אחד הבעלים מאשר.</p>
+      ${groups.map(([g, ts]) => `<div class="tm-sg"><b class="tm-sg-h">${esc(g)}</b>${ts.map(t => `<div class="tm-acc"><span>${esc(t.title)}${a.overrides[t.key] ? "" : ` <i class="tm-chip">כמו בתבנית</i>`}</span>
+        <div class="seg tm-lv4" data-topic="${esc(t.key)}" role="radiogroup" aria-label="${esc(t.title)}">${T.ACCESS.map(([k, n]) => `<button type="button" data-v="${k}" class="${a.levels[t.key] === k ? "on" : ""}" aria-pressed="${a.levels[t.key] === k}">${n}</button>`).join("")}</div></div>`).join("")}</div>`).join("")}
+      <div class="tm-actions"><button class="btn amber" type="button" id="tmAccSave">שמירת הרשאות</button></div></fieldset>`;
+    box.querySelectorAll(".tm-lv4").forEach(g => g.onclick = ev => {
+      const b = ev.target.closest("button"); if (!b) return;
+      g.querySelectorAll("button").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    });
+    $("#tmAccSave").onclick = () => {
+      const want = {};
+      box.querySelectorAll(".tm-lv4").forEach(g => { const on = g.querySelector(".on"); if (on) want[g.dataset.topic] = on.dataset.v; });
+      const ch = T.accessDiff(a.levels, want);
+      if (!Object.keys(ch).length) return say("אין שינוי");
+      const title = k => (a.topics.find(t => t.key === k) || {}).title || k;
+      openSheet(`<h3>מה ישתנה – ${esc(e.name)}</h3><div class="what"><ul>${Object.entries(ch).map(([k, v]) => `<li><b>${esc(title(k))}:</b> ${T.ACCESS_WORD[a.levels[k]] || "ללא"} ← ${T.ACCESS_WORD[v]}</li>`).join("")}</ul></div>
+        ${T.accessWarn(ch).map(w => `<p class="mob-note">${esc(w)}</p>`).join("")}
+        <button class="btn amber mob-big" id="tmOk" type="button">אישור ושמירה</button><button class="btn mob-big" type="button" onclick="closeSheet()">ביטול</button>`);
+      $("#tmOk").onclick = async () => {
+        try { await rpc("team_access_set", { p_employee: e.id, p_levels: ch }); closeSheet(); say("ההרשאות נשמרו"); EMPS = null; empCard(e.id); }
+        catch (x) { fail(x); }
+      };
+    };
+  }
+
+  // ---------------------------------------------------------------- מצב "רואה" / "מציע" בכל המסכים
+  // השרת חוסם בכל מקרה (0180). כאן רק הממשק: כפתורי שינוי נעלמים, ופס שמסביר.
+  let ACC = null;
+  async function loadAccess() {
+    try { ACC = await rpc("team_my_access", { p_tenant: tid() }); } catch (_) { ACC = null; }
+    applyAccessMode();
+  }
+  function applyAccessMode() {
+    const ownerHere = isOwner() && !K.emp;
+    const t = ownerHere ? null : T.routeTopic(location.hash, ACC);
+    const lvl = t && t !== "team" && ACC ? ACC[t] : null;
+    document.body.classList.toggle("tm-ro", lvl === "view");
+    document.body.classList.toggle("tm-prop", lvl === "propose");
+    let bar = $("#tmAccBar");
+    if (lvl === "view" || lvl === "propose") {
+      if (!bar) { bar = document.createElement("div"); bar.id = "tmAccBar"; bar.className = "tm-accbar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+      bar.textContent = T.ACCESS_NOTE[lvl];
+      bar.classList.toggle("prop", lvl === "propose");
+    } else if (bar) bar.remove();
+  }
+  window.addEventListener("hashchange", applyAccessMode);
 
   // ---------------------------------------------------------------- מרכז התראות
   let ALERT_ST = "open";
@@ -574,9 +696,7 @@
         <label class="tm-f">טלפון (לא חובה)<input name="phone" value="${esc(e.phone || "")}" dir="ltr" inputmode="tel" maxlength="30" ${dis}></label>
         ${isDev ? "" : `<fieldset class="tm-fs"><legend>משמרות – התראות "מיידי" מגיעות רק במשמרת (ריק בכל הימים = תמיד)</legend>
           <div class="tm-days">${T.DAYS.map((d, i) => { const r = (sh[i] || [])[0] || ["", ""]; return `<span class="tm-day">${d}</span><input type="time" data-d="${i}" data-k="from" value="${esc(r[0])}" ${dis} aria-label="${d} מ־"><input type="time" data-d="${i}" data-k="to" value="${esc(r[1])}" ${dis} aria-label="${d} עד">`; }).join("")}</div></fieldset>`}
-        ${own && !isDev ? `<fieldset class="tm-fs"><legend>מה רואה בתפריט (${role.screens.includes("*") ? "בעלים רואה הכול" : "מעל התבנית של " + esc(role.title)})</legend>
-          <p class="mut tm-note" style="margin:0 0 6px">לשונית מופיעה רק אם סימנת בה לפחות דבר אחד.</p>
-          ${T.SCREEN_GROUPS.map(([g, items]) => `<div class="tm-sg"><b class="tm-sg-h">${esc(g)}</b><div class="tm-checks">${Object.entries(items).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-scr="${k}" ${effS.includes("*") || effS.includes(k) ? "checked" : ""} ${role.screens.includes("*") ? "disabled" : ""}> ${esc(n)}</label>`).join("")}</div></div>`).join("")}</fieldset>
+        ${own && !isDev ? `<div id="tmAcc">${role.screens.includes("*") ? `<p class="mut tm-note">בעלים – רואה וקובע הכול.</p>` : `<div class="empty">טוען הרשאות…</div>`}</div>
           <fieldset class="tm-fs"><legend>הרשאות פעולה (לראות ≠ לערוך)</legend>
           <div class="tm-checks">${Object.entries(T.PERMS).map(([k, n]) => `<label class="tm-chk"><input type="checkbox" data-perm="${k}" ${effP.includes("*") || effP.includes(k) ? "checked" : ""} ${role.perms.includes("*") ? "disabled" : ""}> ${n}</label>`).join("")}</div></fieldset>` : ""}
         <p class="mut tm-note">${effP.includes("*") || effP.includes("cost.raw") ? "רואה עלות חומר גלם." : "לא רואה עלויות."} ${effP.includes("*") || effP.includes("cost.product") ? "רואה רווחיות." : ""}</p>
@@ -590,6 +710,7 @@
         ${canEdit && e.id !== ME.employee_id ? `<button class="btn ${e.active ? "danger" : ""}" type="button" id="tmAct">${e.active ? (isDev ? "ניתוק המכשיר" : "העובד עזב") : "החזרה לצוות"}</button>` : ""}
       </div>
       <p class="mut tm-note">${e.active ? "" : `לא פעיל מ־${when(e.left_at)}. ההיסטוריה נשמרת.`}</p>`;
+    if (own && !isDev && !role.screens.includes("*")) accessBlock(e, role, effS);
     if (!canEdit) return;
     if ($("#tmJoin")) $("#tmJoin").onclick = () => joinLinkSheet(e);
     if ($("#tmReset")) $("#tmReset").onclick = () => resetLinkSheet(e);
@@ -601,13 +722,15 @@
         shared_device: f.shared_device ? f.shared_device.checked : e.shared_device };
       if (!isDev) out.shifts = T.shiftsFromRows(T.DAYS.map((_, i) => ({ from: f.querySelector(`[data-d="${i}"][data-k=from]`).value, to: f.querySelector(`[data-d="${i}"][data-k=to]`).value })), e.shifts);
       if (own && !isDev) {
-        const ws = [...f.querySelectorAll("[data-scr]")].filter(x => x.checked).map(x => x.dataset.scr);
+        const scrBoxes = [...f.querySelectorAll("[data-scr]")];      // רק בתצוגה הישנה (לפני 0180) – אחרת המסכים נקבעים ברמות
+        const ws = scrBoxes.filter(x => x.checked).map(x => x.dataset.scr);
         const wp = [...f.querySelectorAll("[data-perm]")].filter(x => x.checked).map(x => x.dataset.perm);
         // תפקיד שהשתנה → מתחילים מהתבנית החדשה (בלי תוספות ישנות), אחרת – מה שסומן
         if (rk !== e.role_key) { out.screens_add = []; out.screens_remove = []; out.perms_add = []; out.perms_remove = []; }
         else {
-          const ds = T.diffFromRole(nr.screens, ws), dp = T.diffFromRole(nr.perms, wp);
-          out.screens_add = ds.add; out.screens_remove = ds.remove; out.perms_add = dp.add; out.perms_remove = dp.remove;
+          const dp = T.diffFromRole(nr.perms, wp);
+          out.perms_add = dp.add; out.perms_remove = dp.remove;
+          if (scrBoxes.length) { const ds = T.diffFromRole(nr.screens, ws); out.screens_add = ds.add; out.screens_remove = ds.remove; }
         }
       }
       return out;
@@ -929,6 +1052,7 @@
     if (K.timer) { clearInterval(K.timer); K.timer = null; }
     const had = !!K.token;
     K.token = null; K.emp = null;
+    setTimeout(loadAccess, 0);
     setKioskToken(null);
     const bar = $("#tmKbar"); if (bar) bar.remove();
     if (had) { try { await rpc("team_kiosk_logout", { p_tenant: tid() }); } catch (_) { /* הסשן יפוג לבד */ } }
@@ -974,6 +1098,7 @@
   function kioskIn(r) {
     K.token = r.token; K.emp = r.employee; K.idle = r.idle_sec || K.idle; K.last = Date.now(); K.touched = Date.now();
     setKioskToken(r.token);
+    loadAccess();                                  // ההרשאות של העובד שנכנס (לא של המכשיר)
     if (K.timer) clearInterval(K.timer);
     K.timer = setInterval(kioskTick, 1000);
     kioskBar();
@@ -1049,6 +1174,11 @@
     kiosk: () => !!K.emp,
     // מסכים של העובד שנכנס במכשיר המשותף (null = לא במצב מכשיר משותף). index.html מסנן לפיהם.
     kioskScreens: () => (K.emp ? (K.emp.screens || []) : null),
+    // הרשאות לפי נושא (0180): level('recipes') → none/view/propose/set; canWrite('recipes') → רק "קובע".
+    // null = עוד לא נטען / 0180 לא בענן → המודול מתנהג כמו קודם (השרת עדיין חוסם).
+    level: topic => (isOwner() && !K.emp ? "set" : ACC ? (ACC[topic] || "none") : null),
+    canWrite: topic => (isOwner() && !K.emp) || !ACC || ACC[topic] === "set",
+    access: () => ACC,
   };
 
   // manifest – נדרש להוספה למסך הבית (ולפוש באייפון). עדיף שיהיה גם ב-index.html.
@@ -1085,7 +1215,8 @@
       if (ME && ME.is_device && !location.hash.startsWith("#team")) location.hash = "#team:kiosk";
       resyncPush(false);
       startBell();
+      loadAccess();
     } catch (_) { /* המודול עוד לא מותקן בענן – שקט */ }
   }, 500);
-  if (sb && sb.auth) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") { ME = null; EMPS = null; BELL_SEEN = null; const bl = $("#tmBell"); if (bl) bl.remove(); kioskLogout(true); document.body.classList.remove("tm-kiosk-on"); } });
+  if (sb && sb.auth) sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") { ME = null; EMPS = null; ACC = null; applyAccessMode(); BELL_SEEN = null; const bl = $("#tmBell"); if (bl) bl.remove(); kioskLogout(true); document.body.classList.remove("tm-kiosk-on"); } });
 })();
