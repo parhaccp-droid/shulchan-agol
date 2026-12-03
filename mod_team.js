@@ -18,10 +18,11 @@
     ["חנות", { sales: "מכירות", tags: "תגים", profit: "רווחיות", events: "מחשבון אירוע ומיקס גריל" }],
     ["מלאי", { receiving: "קבלת סחורה", inventory: "ניתוח מלאי (כולל ספירה)", "inventory.count": "ספירת מלאי בלבד", "inventory.orders": "ספקים והזמנות" }],
     ["HACCP", { safety: "טפסי HACCP" }],
-    ["ייצור", { "production.plan": "תכנון ייצור", "production.run": "ייצור – כל העמדות", "production.spices": "תחנת תבלינים",
-      "production.grind": "עמדת טחינה/חיתוך", "production.mix": "עמדת עירבול", "production.pack": "עמדת עיצוב ואריזה",
-      "production.scan": "סריקת פלסטונים (עופות)", "production.thaw": "הוצאת בשר להפשרה", "production.quarters": "פירוק רבעים",
-      recipes: "מתכונים", production: "מסך הייצור (כניסה בלבד)" }],
+    // לפי סדר הכפתורים במסך הייצור (אפי 03/12): ניהול ייצור → טחונים (הוצאת בשר ותחנות) → עופות → רבעים.
+    ["ייצור", { production: "מסך הייצור (כניסה בלבד)", "production.plan": "תכנון ייצור", recipes: "מתכונים",
+      "production.thaw": "הוצאת בשר לייצור", "production.spices": "תחנת תבלינים", "production.grind": "עמדת טחינה/חיתוך",
+      "production.mix": "עמדת עירבול", "production.pack": "עמדת עיצוב ואריזה", "production.run": "כל העמדות",
+      "production.scan": "סריקה (פירוק ואריזת עופות)", "production.quarters": "פירוק רבעי עגל וטלה" }],
     ["אקסטרות", { products: "כרטיס מוצר", catalog: "קטלוג מכירה", team: "צוות והתראות" }],
   ];
   T.SCREENS = Object.assign({}, ...T.SCREEN_GROUPS.map(g => g[1]));
