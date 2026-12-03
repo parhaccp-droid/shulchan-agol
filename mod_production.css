@@ -68,6 +68,10 @@
 #t2card.err{border-color:var(--bad);border-width:2px}
 .fp-rows{display:grid;gap:6px}
 .fp-r{display:grid;grid-template-columns:2fr 1fr;gap:6px}
+.fp-r3{grid-template-columns:2fr 1fr 1.2fr}
+.fp-r select{min-height:48px;font:inherit;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:6px}
+.bt-prep{display:grid;gap:4px;padding:10px 12px;border-inline-start:4px solid var(--ink);background:var(--card);border-radius:var(--r)}
+.bt-prep p{margin:0}
 
 /* ---------- תכנון ייצור ---------- */
 .pm-cal{background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px}
