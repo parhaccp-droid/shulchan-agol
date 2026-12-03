@@ -1411,9 +1411,22 @@ if (typeof registerModule === "function") (function () {
       lsSet("open_" + planId + "_" + n, {at: Date.now(), b});
     }
     BT = {plan: planId, n, st, it, ref: b.client_id || b.id, checks: Object.assign({}, b.checks), temp: b.temp, temp2: b.temp2, info: b.info || it.info, status: b.status, draft: {}};
+    // פרטי המתכון לייצור (0137/0145): תחנות, הוראות לכל תחנה, שיטת עיצוב, מכונת אריזה – מהזיכרון מיד, ומהשרת ברקע
+    const rid = BT.info && BT.info.recipe_id;
+    BT.extra = rid ? lsGet("rx_" + rid, null) : null;
     guard(true);
     renderBatch();
+    if (rid) rpc("prodx_recipe_extra", {p_recipe: rid}).then(x => {
+      if (!x || !BT || (BT.info && BT.info.recipe_id) !== rid) return;
+      const changed = JSON.stringify(x) !== JSON.stringify(BT.extra);
+      BT.extra = x; lsSet("rx_" + rid, x);
+      if (changed && document.getElementById("pl-batch")) renderBatch();
+    }).catch(() => {});
   }
+  /* המסלול של המנה: רק מה שנקבע במתכון (recipes.route); בלי – כמו קודם (לפי הרכיבים) */
+  const btRoute = () => (BT.extra && Array.isArray(BT.extra.route) && BT.extra.route.length) ? BT.extra.route : null;
+  const FG = {former: "מעצבת", flat: "משטחת", manual: "עיצוב ידני"};
+  const SHAPING_G = {former: ["former"], former_flat: ["former", "flat"], manual: ["manual"], none: []};
   function localStorageDays() { const o = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(`sa_pl_c_day_`) && k.endsWith(STORE.id)) o[k] = JSON.parse(localStorage.getItem(k)).items; } } catch {} return o; }
 
   function row(key, name, sub, q) {
@@ -1424,21 +1437,27 @@ if (typeof registerModule === "function") (function () {
     const {it, n, st, info} = BT, S = PC.sections(info), show = s => !st || st === s;
     const sp = info.spec;
     const tray = info.tray_net_kg && (info.pack || []).some(x => /סקין/.test(x)) && !/תערובת|טחון|נקניק|מרגז|צ'וריסוס/.test(info.name || "") ? Math.ceil(info.batch_kg / info.tray_net_kg) : 0;
-    const temp = BT.temp, hasMeat = S.grind.length > 0;
+    const rt = btRoute(), X = BT.extra || {};
+    const hasGrind = !rt || rt.includes("grind"), hasMix = rt ? rt.includes("mix") : !!info.has_spices;
+    const temp = BT.temp, hasMeat = hasGrind && S.grind.length > 0;
     let h = `<div id="pl-batch">`;
+    // הוראות קצרות לתחנה (recipe_prep) – בעמדה: רק של העמדה; במסך המלא: הכול
+    const steps = ((X.prep && X.prep.steps) || []).filter(s => !st || s.station === (st === "pack" ? "form" : st));
+    if (steps.length) h += `<div class="bt-prep">${steps.map(s => `<p><b>${esc(s.title)}</b> ${esc(s.text)}</p>`).join("")}</div>`;
     if (tray && st !== "pack") h += `<p class="pl-skin">🧺 להכין מראש: <b class="num">${tray}</b> מגשי סקין (<span class="num">${Math.ceil(tray / 4)}</span> פלסטונים) – למנה ${n}</p>`;
     if (sp) h += `<p class="pl-spec">לקוח: ${esc(specText(sp))}</p>`;
     h += `<div class="bt-pct"><span>משקל המנה <b class="num">${qn(info.batch_kg)} ק"ג</b></span><span>אחוז המנה <b class="num">${qn(info.pct_of_full)}%</b></span></div>`;
-    if (show("grind")) {
+    if (show("grind") && hasGrind) {
       h += `<div class="bt-sec"><h3>${st ? "" : "1. "}טמפרטורת הבשר לפני טחינה</h3>${temp != null ? `<span class="tag ok">נרשם ${qn(temp)}°</span>` : ""}
         <div class="bt-temp"><input id="bttemp" inputmode="decimal" placeholder="°C" value="${temp ?? ""}"><button class="btn" id="pm1">+/−</button><button class="btn amber" id="tsave">שמירה</button></div></div>`;
       h += `<div class="bt-sec"><h3>${st ? "" : "2. "}${S.cut ? "טחינה / חיתוך" : "טחינה"} – מנה ${n}</h3><span class="bt-tot num">${qn(S.groundKg)} ק"ג</span>
         ${S.grind.map(p => row("w:" + p.id, p.name, p.cut ? "בשר – לחיתוך במכונת השווארמה (לא לטחון)" : p.kind === "meat" ? (/שומן/.test(p.name) ? "שומן" : "בשר") : "ירק – נטחן עם הבשר", kg(p.kg))).join("") || `<p class="mut">אין רכיבים לטחינה במוצר הזה</p>`}</div>`;
     }
-    if (show("mix") && (info.has_spices || !st)) {
+    if (show("mix") && (hasMix || (!st && !rt))) {
       const secs = info.mix_seconds;
       h += `<div class="bt-sec"><h3>${st ? "" : "3. "}ערבול</h3><span class="bt-tot">${esc(info.mix_machine || "מכונה לא הוגדרה")}</span>
-        ${row("m:meat", "תערובת טחונה לתוך המערבל", "", kg(S.groundKg))}
+        ${hasGrind ? row("m:meat", "תערובת טחונה לתוך המערבל", "", kg(S.groundKg))
+          : S.grind.map(p => row("w:" + p.id, p.name, p.kind === "meat" ? "בשר – ישר למערבל (בלי טחינה)" : "ישר למערבל", kg(p.kg))).join("")}
         ${S.mixVeg.map(p => row("w:" + p.id, p.name, "ירק", kg(p.kg))).join("")}
         ${row("m:start", "הפעלת המערבל", secs ? `מפעיל טיימר של ${PC.mmss(secs)}` : "צריך להגדיר זמן ערבול", null)}
         <div class="bt-timer num" id="bttimer">${PC.mmss(BT.left != null ? BT.left : secs)}</div>
@@ -1458,15 +1477,16 @@ if (typeof registerModule === "function") (function () {
         ${S.shape.length ? `<p class="bt-sub">נכנס בשלב העיצוב:</p>${S.shape.map(p => row("w:" + p.id, p.name, "נכנס בעיצוב – לא מתערבל", kg(p.kg))).join("")}` : ""}
         ${S.casing.map((c, i) => row("w:cas" + i, c.name, "מעיים", qn(c.q))).join("")}
         ${row("f:check", "בדקתי משקל וקוטר מול הדרישה", "", null)}${row("f:pack", "מגש, כמות במגש ואריזה נכונים", "", null)}
-        <div class="bt-fp"><b>פרמטרים במעצבת</b>${(info.former_params || []).length ? `<table class="bt-fpt">${info.former_params.map(x => `<tr><td>${esc(x.k)}</td><td class="num">${esc(x.v)}</td></tr>`).join("")}</table>` : `<p class="mut">עוד לא הוזנו פרמטרים למוצר הזה</p>`}
-          ${info.former_photo ? `<img class="bt-fpimg" src="${esc(info.former_photo)}" alt="צילום הלוח">` : ""}
-          ${ME.plan || ME.recipes ? `<button class="btn" id="fpedit">עדכון פרמטרים</button>` : ""}</div></div>`;
+        ${formerBox(info, X)}
+        ${X.pack_machine || X.pack_program || Object.keys(X.pack_params || {}).length ? `<div class="bt-fp"><b>מכונת אריזה${X.pack_machine ? ": " + esc(X.pack_machine) : ""}</b>
+          ${X.pack_program ? `<p>תוכנית במכונה: <b class="num">${esc(X.pack_program)}</b></p>` : ""}
+          ${Object.keys(X.pack_params || {}).length ? `<table class="bt-fpt">${Object.entries(X.pack_params).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${esc(v)}</td></tr>`).join("")}</table>` : ""}</div>` : ""}</div>`;
     }
     const notes = [sp ? `לקוח: ${specText(sp)}` : "", it.notes || "", info.instructions || ""].filter(Boolean);
     if (notes.length) h += `<div class="bt-sec"><h3>הערות והוראות</h3>${notes.map(x => `<p>${esc(x)}</p>`).join("")}</div>`;
     const needT2 = hasMeat && BT.temp2 == null && st !== "mix";
     if (needT2) h += `<div class="bt-sec" id="t2card"><h3>טמפרטורה אחרי טחינה</h3><div class="bt-temp"><input id="bttemp2" inputmode="decimal" placeholder="°C"><button class="btn" id="pm2">+/−</button></div></div>`;
-    const fin = st === "grind" ? (info.has_spices ? "סיום טחינה – להעביר לעירבול" : "סיום טחינה – להעביר לעיצוב ואריזה")
+    const fin = st === "grind" ? (hasMix ? "סיום טחינה – להעביר לעירבול" : "סיום טחינה – להעביר לעיצוב ואריזה")
       : st === "mix" ? "סיום עירבול – להעביר לעיצוב ואריזה" : "סיום המנה";
     h += BT.status === "closed" ? `<p class="ok-msg">המנה הסתיימה ✓</p>` : `<button class="btn amber mob-big pl-fin" id="btfin">${fin}</button>`;
     h += `</div>`;
@@ -1539,21 +1559,37 @@ if (typeof registerModule === "function") (function () {
     const p = {}; if (t2 != null) p.temp2 = t2;
     if (st) p.stage = st; else p.done = true;
     bg("prod_batch_step", {p_store: STORE.id, p_batch: BT.ref, p}, st ? `סיום ${ST_SHORT[st]}` : "סיום המנה");
-    const pend = lsGet("pend", {}); const k = `${BT.plan},${BT.n}`; pend[k] = Object.assign(pend[k] || {}, st === "grind" ? {grind: true, mix: !info.has_spices} : st === "mix" ? {mix: true} : {status: "הסתיימה"}, st ? {[st]: true} : {});
+    const rt = btRoute(), hasMix = rt ? rt.includes("mix") : !!info.has_spices;
+    const pend = lsGet("pend", {}); const k = `${BT.plan},${BT.n}`; pend[k] = Object.assign(pend[k] || {}, st === "grind" ? {grind: true, mix: !hasMix} : st === "mix" ? {mix: true} : {status: "הסתיימה"}, st ? {[st]: true} : {});
     lsSet("pend", pend); localStorage.removeItem(LSK("open_" + BT.plan + "_" + BT.n));
     toast(st && st !== "pack" ? "נשמר – המנה עוברת לעמדה הבאה" : "המנה הסתיימה");
     guard(false); location.hash = st ? `#production:st=${st}` : "#production:plan";
   }
+  /* פרמטרים לעיצוב לפי השיטה במתכון (recipes.shaping): מעצבת / מעצבת + משטחת / ידני / בלי עיצוב. g חסר = מעצבת (פורמט ישן) */
+  function formerBox(info, X) {
+    const sh = X.shaping || null, groups = sh && SHAPING_G[sh] ? SHAPING_G[sh] : ["former", "flat", "manual"];
+    if (sh === "none") return `<p class="mut">בלי עיצוב (לפי המתכון)</p>`;
+    const all = info.former_params || [], gOf = x => x.g || "former";
+    const parts = groups.map(g => [g, all.filter(x => gOf(x) === g && String(x.v ?? "") !== "")]).filter(([g, l]) => l.length || (sh && g === groups[0]));
+    const title = sh ? (sh === "manual" ? "עיצוב ידני" : sh === "former_flat" ? "מעצבת ומשטחת" : "פרמטרים במעצבת") : "פרמטרים במעצבת";
+    return `<div class="bt-fp"><b>${title}</b>${parts.some(([, l]) => l.length) ? parts.map(([g, l]) => l.length ? `${parts.length > 1 ? `<p class="bt-sub">${FG[g]}</p>` : ""}<table class="bt-fpt">${l.map(x => `<tr><td>${esc(x.k)}</td><td class="num">${esc(x.v)}</td></tr>`).join("")}</table>` : "").join("")
+        : `<p class="mut">עוד לא הוזנו פרמטרים למוצר הזה</p>`}
+      ${info.former_photo ? `<img class="bt-fpimg" src="${esc(info.former_photo)}" alt="צילום הלוח">` : ""}
+      ${ME.plan || ME.recipes ? `<button class="btn" id="fpedit">עדכון פרמטרים</button>` : ""}</div>`;
+  }
   function formerSheet() {
-    const rows = (BT.info.former_params || []).map(x => ({k: x.k, v: x.v}));
+    // שומרים את הקבוצה (g) של כל פרמטר – מסך המתכונים מחלק לפיה (מעצבת / משטחת / ידני)
+    const sh = (BT.extra || {}).shaping, defG = sh === "manual" ? "manual" : "former";
+    const rows = (BT.info.former_params || []).map(x => ({k: x.k, v: x.v, g: x.g || "former"}));
+    const gSel = (i, g) => `<select data-i="${i}" data-f="g" aria-label="קבוצה">${Object.entries(FG).map(([k, n]) => `<option value="${k}" ${k === g ? "selected" : ""}>${n}</option>`).join("")}</select>`;
     const draw = () => {
-      openSheet(`<h3>פרמטרים במעצבת – ${esc(BT.info.name)}</h3><p class="mut">שם הפרמטר (כמו על הלוח) והערך</p>
-        <div class="fp-rows">${rows.map((r, i) => `<div class="fp-r"><input data-i="${i}" data-f="k" placeholder="למשל cm³ (נפח מנה)" value="${esc(r.k)}"><input data-i="${i}" data-f="v" placeholder="ערך" value="${esc(r.v)}"></div>`).join("")}</div>
+      openSheet(`<h3>פרמטרים לעיצוב – ${esc(BT.info.name)}</h3><p class="mut">שם הפרמטר (כמו על הלוח), הערך, ולאיזו מכונה</p>
+        <div class="fp-rows">${rows.map((r, i) => `<div class="fp-r fp-r3"><input data-i="${i}" data-f="k" placeholder="למשל cm³ (נפח מנה)" value="${esc(r.k)}"><input data-i="${i}" data-f="v" placeholder="ערך" value="${esc(r.v)}">${gSel(i, r.g)}</div>`).join("")}</div>
         <button class="btn" id="fpadd">+ עוד פרמטר</button><button class="btn amber mob-big" id="fpsave">שמירה</button><button class="btn ghost" onclick="closeSheet()">ביטול</button>`);
-      $$(".fp-r input").forEach(i => i.oninput = () => { rows[+i.dataset.i][i.dataset.f] = i.value; });
-      $("#fpadd").onclick = () => { rows.push({k: "", v: ""}); draw(); };
+      $$(".fp-r input, .fp-r select").forEach(i => (i.tagName === "SELECT" ? i.onchange = () => { rows[+i.dataset.i].g = i.value; } : i.oninput = () => { rows[+i.dataset.i][i.dataset.f] = i.value; }));
+      $("#fpadd").onclick = () => { rows.push({k: "", v: "", g: defG}); draw(); };
       $("#fpsave").onclick = async () => {
-        const list = rows.filter(r => r.k.trim()).map(r => ({k: r.k.trim(), v: r.v.trim()}));
+        const list = rows.filter(r => r.k.trim()).map(r => ({k: r.k.trim(), v: r.v.trim(), g: r.g || "former"}));
         try { await rpc("prod_former_params", {p_family: BT.it.family_id, p_spec: BT.info.spec ? BT.info.spec.id : null, p_params: list});
           BT.info = Object.assign({}, BT.info, {former_params: list}); saveLocal(); closeSheet(); renderBatch(); toast("נשמר"); }
         catch (e) { toast(e.message); }
