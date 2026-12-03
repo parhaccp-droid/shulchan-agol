@@ -20,10 +20,17 @@ h1{font:700 52px/.95 var(--f-d);margin:8px 0}
 .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0 16px}
 .btn{border:1.5px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:var(--r);padding:10px 18px;min-height:48px;font:600 15px var(--f-b);cursor:pointer}
 input{font:inherit;min-height:48px;padding:10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink);flex:1;min-width:0}
-article{background:var(--card);border:1px solid var(--rule);border-top:4px solid var(--ink);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;break-inside:avoid}
+html,body{overflow-x:hidden}
+h1{overflow-wrap:anywhere}
+.bar .btn{flex:none}
+article{background:var(--card);border:1px solid var(--rule);border-top:4px solid var(--ink);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;break-inside:avoid;min-width:0}
 article.dev{border-top-color:var(--amber)}
-.h{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-pre{white-space:pre-wrap;font:14px/1.6 var(--f-b);margin:8px 0 0}
+.h{display:flex;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.h b{overflow-wrap:anywhere;min-width:0}
+.who{display:grid;gap:0;font-size:13px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;font:14px/1.6 var(--f-b);margin:8px 0 0}
+pre a{color:inherit;font-weight:600}
+@media (max-width:480px){main{padding:12px}h1{font-size:42px}.bar input{flex-basis:100%}.bar .btn{width:100%}}
 .err{color:var(--bad);font-weight:700}
 @media print{.bar{display:none}body{background:#fff;color:#000}article{border:0;border-top:1px solid #000}}
 </style>
@@ -45,11 +52,17 @@ const dt = iso => iso ? new Date(iso).toLocaleString("he-IL", {day: "2-digit", m
   if (!tok) { m.innerHTML = `<h1>טפסים חתומים</h1><p class="err">חסר קוד בקישור. בקשו מהעסק את הקישור המלא.</p>`; return; }
   const {data, error} = await sb.rpc("safety_audit_view", {p_token: tok});
   if (error) { m.innerHTML = `<h1>טפסים חתומים</h1><p class="err">${esc(/בתוקף/.test(error.message) ? error.message : "הקישור לא בתוקף. בקשו מהעסק קישור חדש.")}</p>`; return; }
+  // קישורים ארוכים (תמונות מהאפליקציה הישנה) → "תמונה N", כדי שלא ימתחו את המסך בטלפון
+  const textHtml = s => { let n = 0; return String(s ?? "").split(/(https?:\/\/[^\s"'<>\],]+)/g)
+    .map((p, i) => i % 2 ? `<a href="${esc(p)}" target="_blank" rel="noopener noreferrer">תמונה ${++n}</a>` : esc(p)).join(""); };
+  // מהחדש לישן
+  const all = [...data.entries].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
+    String(b.filled_at || "").localeCompare(String(a.filled_at || "")) || ((b.no || 0) - (a.no || 0)));
   const draw = q => {
-    const rows = data.entries.filter(e => !q || (e.title + " " + e.text).includes(q));
+    const rows = all.filter(e => !q || (e.title + " " + e.text).includes(q));
     document.getElementById("l").innerHTML = rows.map(e => `<article class="${e.deviation ? "dev" : ""}"><div class="h"><b>${esc(e.title)}</b><span class="num">מס' ${esc(e.no)} · ${dmy(e.date)}</span></div>
-      <div class="mut">מילא: ${esc(e.filled_by || "—")} · ${dt(e.filled_at)} · חתם: ${esc(e.signed_by || "—")} · ${dt(e.signed_at)}</div>
-      <pre>${esc(e.text)}</pre></article>`).join("") || `<p class="mut">אין טפסים${q ? " שמתאימים לחיפוש" : " חתומים בתקופה"}.</p>`;
+      <div class="mut who"><span>מילא: ${esc(e.filled_by || "—")} · <span class="num">${dt(e.filled_at)}</span></span><span>חתם: ${esc(e.signed_by || "—")} · <span class="num">${dt(e.signed_at)}</span></span></div>
+      <pre>${textHtml(e.text)}</pre></article>`).join("") || `<p class="mut">אין טפסים${q ? " שמתאימים לחיפוש" : " חתומים בתקופה"}.</p>`;
   };
   m.innerHTML = `<h1>${esc(data.store)}</h1>
     <p class="mut">טפסים חתומים · <span class="num">${dmy(data.from)}–${dmy(data.to)}</span> · <span class="num">${data.entries.length}</span> טפסים${data.label ? " · " + esc(data.label) : ""}<br>הקישור בתוקף עד ${dt(data.expires)}. צפייה בלבד.</p>
