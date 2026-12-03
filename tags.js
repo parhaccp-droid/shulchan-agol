@@ -285,17 +285,17 @@ function camBox(el, onCode, hint) {
     onCode(v);
   };
   man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v); };
-  const cam = {stop() { alive = false; if (stream) stream.getTracks().forEach(t => t.stop()); }, learn: null, onRaw: null};
+  const cam = {stop() { alive = false; const s = cam.stream || stream; if (s) s.getTracks().forEach(t => t.stop()); }, learn: null, onRaw: null, stream: null};
   CAM = cam;
   nfcButton(el, cam, t => { last = ""; hit(t); }, r => cam.onRaw && cam.onRaw(r));
   const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
   if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
-  if (!("BarcodeDetector" in window)) { off("הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
+  if (!("BarcodeDetector" in window)) { off(notChrome() ? "הדפדפן הזה לא סורק. לפתוח את האפליקציה בכרום. אפשר להקליד מספר" : "הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
+  if (notChrome()) q1(".cam", el).insertAdjacentHTML("afterend", `<p class="cam-note">מומלץ לפתוח את האפליקציה בכרום – שם הסריקה הכי טובה</p>`);
   (async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment", width: {ideal: 1280}}, audio: false});
-      if (!alive) return stream.getTracks().forEach(t => t.stop());
-      video.srcObject = stream; await video.play();
+      stream = await camOpen(video, () => alive, cam, el);
+      if (!stream) return;
       const det = new BarcodeDetector({formats: await BarcodeDetector.getSupportedFormats()});
       const cv = document.createElement("canvas"), cx = cv.getContext("2d", {willReadFrequently: true});
       const loop = async () => {
@@ -321,6 +321,94 @@ function camBox(el, onCode, hint) {
   return cam;
 }
 const tagIdOf = c => { const t = String(c).replace(/\D/g, ""); return t.length === 9 ? t : t.length === 12 ? t.slice(-9) : ""; };
+
+/* ---------- מצלמה לסריקה (אפי 03/12: "לא מצליח לעשות זום ולהתמקד על הברקוד") ----------
+   משותף לכל מי שקורא ל-camBox (תגים, קבלה, ייצור, מלאי, בטיחות).
+   * מצלמה אחורית ראשית: בטלפונים עם כמה מצלמות כרום לפעמים בוחר את הרחבה/מאקרו, שלא מתמקדות מקרוב.
+     מעדיפים "camera2 0, facing back" (הראשית בכרום באנדרואיד), וכפתור "מצלמה" עובר בין האחוריות. הבחירה נזכרת.
+   * רזולוציה 1920 כשאפשר, פוקוס רציף, זום התחלתי 2x (זום של המצלמה; אם אין – זום תצוגה, והחיתוך לזיהוי זז איתו).
+   * 1x/2x/3x, פנס כשיש, והקשה על התמונה = פוקוס בנקודה. */
+const notChrome = () => { const u = navigator.userAgent || ""; return /Android/i.test(u) && (!/Chrome\//.test(u) || /SamsungBrowser|MiuiBrowser|HuaweiBrowser|HeyTapBrowser|OPR\/|EdgA|YaBrowser|UCBrowser|; wv\)/.test(u)); };
+const camPref = {get(k) { try { return localStorage.getItem("sa_cam_" + k); } catch (_) { return null; } },
+                 set(k, v) { try { localStorage.setItem("sa_cam_" + k, v); } catch (_) {} }};
+async function camBacks() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && !/front|user|קדמי/i.test(d.label || "")); }
+  catch (_) { return []; }
+}
+async function camGet(deviceId) {
+  const v = {width: {ideal: 1920}, height: {ideal: 1080}};
+  if (deviceId) v.deviceId = {exact: deviceId}; else v.facingMode = {ideal: "environment"};
+  return navigator.mediaDevices.getUserMedia({video: v, audio: false});
+}
+async function camOpen(video, alive, cam, el, deviceId) {
+  let s;
+  const want = deviceId || camPref.get("dev");
+  try { s = await camGet(want); } catch (e) { if (!want) throw e; s = await camGet(null); }
+  if (!alive()) { s.getTracks().forEach(t => t.stop()); return null; }
+  // בפעם הראשונה (בלי בחירה שמורה): אם נפתחה אחורית שאינה הראשית – עוברים לראשית
+  if (!want) {
+    const backs = await camBacks(), cur = s.getVideoTracks()[0], lab = (cur && cur.label) || "";
+    const main = backs.find(d => /camera2 0\b|camera 0\b/i.test(d.label || ""));
+    if (main && !/camera2 0\b|camera 0\b/i.test(lab) && /back|environment|אחורי/i.test(lab + " " + (main.label || ""))) {
+      s.getTracks().forEach(t => t.stop());
+      try { s = await camGet(main.deviceId); } catch (_) { s = await camGet(null); }
+      if (!alive()) { s.getTracks().forEach(t => t.stop()); return null; }
+    }
+  }
+  if (cam.stream && cam.stream !== s) cam.stream.getTracks().forEach(t => t.stop());
+  cam.stream = s;
+  video.srcObject = s; await video.play();
+  await camTune(s.getVideoTracks()[0], video, cam, el);
+  return s;
+}
+/* פוקוס, זום, פנס וכפתורים – לפי מה שהמצלמה מאפשרת */
+async function camTune(track, video, cam, el) {
+  const caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
+  const set = async c => { try { await track.applyConstraints({advanced: [c]}); return true; } catch (_) { return false; } };
+  const fm = caps.focusMode || [];
+  if (fm.includes("continuous")) await set({focusMode: "continuous"});
+  const hw = caps.zoom && caps.zoom.max > caps.zoom.min ? caps.zoom : null;
+  const zmax = hw ? Math.min(hw.max, 4) : 3;
+  const levels = [1, 2, 3].filter(z => z <= zmax + 0.01 && (!hw || z >= hw.min - 0.01));
+  const zoom = async z => {
+    z = Math.max(1, Math.min(z, zmax));
+    if (hw) { video.style.transform = ""; await set({zoom: Math.max(hw.min, z)}); }
+    else video.style.transform = z > 1 ? `scale(${z})` : "";      // זום תצוגה: החיתוך לזיהוי (getBoundingClientRect) זז איתו
+    cam.zoom = z; camPref.set("zoom", String(z));
+    qa(".cam-ctl [data-z]", el).forEach(b => b.classList.toggle("on", +b.dataset.z === z));
+  };
+  const backs = (await camBacks()).filter(d => d.deviceId);
+  const torch = !!caps.torch;
+  const box = q1(".cam", el);
+  let ctl = q1(".cam-ctl", el);
+  if (!ctl) { box.insertAdjacentHTML("afterend", `<div class="cam-ctl" role="group" aria-label="מצלמה"></div>`); ctl = q1(".cam-ctl", el); }
+  ctl.innerHTML = levels.map(z => `<button type="button" class="btn" data-z="${z}" aria-label="זום ${z}">${z}x</button>`).join("")
+    + (torch ? `<button type="button" class="btn" data-torch aria-pressed="false">פנס</button>` : "")
+    + (backs.length > 1 ? `<button type="button" class="btn" data-sw>מצלמה ${backs.findIndex(d => d.deviceId === (track.getSettings && track.getSettings().deviceId)) + 1 || 1}/${backs.length}</button>` : "");
+  qa("[data-z]", ctl).forEach(b => b.onclick = () => zoom(+b.dataset.z));
+  const tb = q1("[data-torch]", ctl);
+  if (tb) tb.onclick = async () => { const on = tb.getAttribute("aria-pressed") !== "true"; if (await set({torch: on})) { tb.setAttribute("aria-pressed", String(on)); tb.classList.toggle("on", on); } };
+  const sw = q1("[data-sw]", ctl);
+  if (sw) sw.onclick = async () => {
+    const cur = track.getSettings ? track.getSettings().deviceId : "", i = backs.findIndex(d => d.deviceId === cur);
+    const next = backs[(i + 1) % backs.length];
+    camPref.set("dev", next.deviceId);
+    sw.disabled = true;
+    try { await camOpen(video, () => CAM === cam, cam, el, next.deviceId); } catch (_) { sw.disabled = false; }
+  };
+  // הקשה על התמונה: פוקוס בנקודה (אם נתמך), ואחר כך חזרה לרציף
+  box.onclick = async e => {
+    const r = box.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    const ring = document.createElement("span"); ring.className = "cam-tap"; ring.style.left = (x * 100) + "%"; ring.style.top = (y * 100) + "%";
+    box.appendChild(ring); setTimeout(() => ring.remove(), 900);
+    const c = {};
+    if (caps.pointsOfInterest || "pointsOfInterest" in (track.getSettings ? track.getSettings() : {})) c.pointsOfInterest = [{x, y}];
+    if (fm.includes("single-shot")) c.focusMode = "single-shot"; else if (fm.includes("manual") && fm.includes("continuous")) c.focusMode = "continuous";
+    if (Object.keys(c).length) { await set(c); if (fm.includes("continuous")) setTimeout(() => set({focusMode: "continuous"}), 1500); }
+  };
+  const saved = +camPref.get("zoom");
+  await zoom(saved >= 1 && saved <= zmax ? saved : Math.min(2, zmax));
+}
 function invertCanvas(cv, cx) {
   const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data;
   for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; }
