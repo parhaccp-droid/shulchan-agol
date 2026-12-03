@@ -441,6 +441,13 @@ if (typeof registerModule === "function") (function () {
     catch (e) { if (!c) throw e; toast("אין חיבור – מוצג מהטלפון"); return c; }
   }
   async function me() { if (!ME) ME = await rpc("prodx_me", {p_store: STORE.id}).catch(() => rpc("prod_me", {p_store: STORE.id})).catch(() => lsGet("me", null)); if (ME) lsSet("me", ME); return ME || {}; }
+  // מכשיר משותף: עובד נכנס/יצא (mod_team שולח "team-actor") – שוכחים את ההרשאות וההגדרות של העובד הקודם
+  window.addEventListener("team-actor", () => {
+    ME = null;
+    try { localStorage.removeItem(LSK("me")); localStorage.removeItem(`sa_pl_pscan_cfg_${STORE.id}`); } catch { /* מצב פרטי */ }
+    if (typeof SC !== "undefined") SC.cfg = null;
+    ROUTES = {}; ROUTES_DAY = "";
+  });
 
   /* ---------- מסך דלוק + הסתרה אחרי 4 דקות (batchGuard) ---------- */
   let wake = null, idleT = null, timerOn = false;
