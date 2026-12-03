@@ -132,3 +132,20 @@ body.tm-kiosk-on .tm-bell{display:none}
   .tm-kgrid{grid-template-columns:repeat(2,1fr)}
   .tm-al-b .btn{flex:1 1 100%}
 }
+/* ככה העובד יראה (0181) */
+.tm-sees{border:1px solid var(--rule);border-inline-start:3px solid currentColor;border-radius:2px;padding:10px 12px;margin:10px 0;font-size:14px;line-height:1.6;background:var(--card)}
+.tm-sees .mob-note{margin:8px 0 0}
+/* טבלת הרשאות (0182): צפייה · כתיבה · בלי אישור – נוחה ב־375px */
+.tm-tpl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px}
+.tm-tpl .btn{min-height:40px;padding:6px 12px;font-size:14px}
+.tm-at{width:100%;border-collapse:collapse;font-size:15px}
+.tm-at thead th{position:sticky;top:0;z-index:2;background:var(--card,#fff);font-size:13px;font-weight:600;padding:8px 2px;border-bottom:1px solid var(--ink,#111)}
+.tm-at thead th:first-child{text-align:start}
+.tm-at th[scope=row]{text-align:start;font-weight:400;padding:8px 4px 8px 0;line-height:1.3}
+.tm-at td{text-align:center;width:58px;padding:0}
+.tm-at tbody tr+tr th,.tm-at tbody tr+tr td{border-top:1px solid var(--rule,#ddd)}
+.tm-at tr.tm-at-g th{padding:14px 0 4px;font-weight:700;text-align:start;border-top:none}
+.tm-at input[type=checkbox]{width:26px;height:26px;margin:8px 0;accent-color:var(--ink,#111);cursor:pointer}
+.tm-at input[type=checkbox]:disabled{opacity:.25;cursor:not-allowed}
+.tm-sees-g{display:block}
+@media (max-width:420px){.tm-at td{width:50px}.tm-at thead th{font-size:12px}}
