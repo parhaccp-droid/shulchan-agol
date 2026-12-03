@@ -39,14 +39,32 @@
   /* ---------- עיצוב טקסט: הדגשה, רשימות, שורות. קודם escape – אין HTML מהמודל ---------- */
   function fmt(t) {
     const lines = esc(t || "").split("\n");
-    let html = "", list = false;
+    let html = "", list = false, block = null;
+    // ``` … ``` = טקסט להעתקה (הזמנה לוואטסאפ, 0160): כמו שהוא, עם "העתק" ו"שלח בוואטסאפ"
+    const flush = () => { if (block) html += `<div class="fr-copy"><pre>${block.join("\n")}</pre><div class="fr-copy-b">` +
+      `<button type="button" class="btn sm" data-frcopy="copy">העתק</button><button type="button" class="btn ghost sm" data-frcopy="wa">שלח בוואטסאפ</button></div></div>`; block = null; };
     for (const ln of lines) {
+      if (/^\s*```/.test(ln)) { if (block) flush(); else { if (list) { html += "</ul>"; list = false; } block = []; } continue; }
+      if (block) { block.push(ln); continue; }
       const m = ln.match(/^\s*(?:[-•*]|\d+\.)\s+(.*)$/);
       if (m) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(m[1])}</li>`; continue; }
       if (list) { html += "</ul>"; list = false; }
       html += ln.trim() ? `<p>${inline(ln)}</p>` : "";
     }
+    flush();   // בלוק שעוד לא נסגר (בזמן ההקלדה) – מוצג כבר כבלוק
     return html + (list ? "</ul>" : "");
+  }
+  // העתקה / וואטסאפ מבלוק ``` – האזנה אחת לכל המסך (גם בבועות שנבנות מחדש)
+  if (!window.__frCopy) {
+    window.__frCopy = true;
+    document.addEventListener("click", async (e) => {
+      const b = e.target.closest && e.target.closest("[data-frcopy]");
+      if (!b) return;
+      const pre = b.closest(".fr-copy").querySelector("pre"), t = pre.textContent.replace(/\s+$/, "");
+      if (b.dataset.frcopy === "wa") { window.open("https://wa.me/?text=" + encodeURIComponent(t), "_blank", "noopener"); return; }
+      try { await navigator.clipboard.writeText(t); b.textContent = "הועתק ✓"; setTimeout(() => (b.textContent = "העתק"), 1800); }
+      catch (_) { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "סמנו והעתיקו"; }
+    });
   }
   const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(₪\s?[\d,.]+|[\d,.]+\s?(?:ק"ג|ק&quot;ג|%))/g, '<span class="num">$1</span>');
 
@@ -648,7 +666,11 @@
   async function call(body, raw) {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) throw new Error("צריך להתחבר");
-    const res = await fetch(FN(), { method: "POST", headers: { Authorization: `Bearer ${session.access_token}`, apikey: CFG.key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const headers = { Authorization: `Bearer ${session.access_token}`, apikey: CFG.key, "Content-Type": "application/json" };
+    // 0185: במכשיר המשותף – העובד שנכנס (כמו ב-mod_team.js), כדי שהחבר יענה לפי ההרשאות שלו
+    const kiosk = sb.rest && sb.rest.headers && sb.rest.headers["x-team-session"];
+    if (kiosk) headers["x-team-session"] = kiosk;
+    const res = await fetch(FN(), { method: "POST", headers, body: JSON.stringify(body) });
     if (raw) return res;
     if (!res.ok) throw new Error(String(res.status));
     return res.json();
