@@ -5,7 +5,9 @@
      * משקל ברירת מחדל ליחידה נשמר במוצר עצמו (במקום state.defaults בדפדפן).
      * orderLines – שורות להזמנה נטו (וואטסאפ למלקט), חדש.
    מוצר: {id, name, group, kind:"frozen"|"fresh", unitG, perTray, price (₪ לק"ג כולל מע"מ), plu, serve:"weight"|"portion"|"sliced",
-          cuttable, trays (מגשים שלמים בלבד), orderUnit:"auto"|"kg"|"unit"|"tray"}
+          cuttable, trays (מגשים שלמים בלבד), orderUnit:"auto"|"kg"|"unit"|"tray", prepOptions?:[...] (0161)}
+   שורה: it.prep – הכנה; lineNote(r) = ההערה לשורה ("חתוך לסטייקים 250 גרם מנה", "חתוך לשתיים") – רק כשיש פרט. */
+/* (המשך:)
    מצב:  {guests:{men,women,kids}, rates:{men,women,kids} (גרם גולמי לסועד), avgG (0 = לפי ההרכב), serve:"general"|"platter",
           tables, seats, items:[{pid, mode:"portion"|"weight", per, who:"all"|"adults", share, cut, locked, units, unitG?}],
           discount (%), budget (₪ לסועד, 0 = בלי)} */
@@ -60,8 +62,9 @@ export function makeCalc(products, state) {
       else finish(r, Math.ceil(per * (r.it.who === "adults" ? adults() : guestsTotal())));
     });
     const W = res.filter(r => !r.it.locked && r.it.mode === "weight");
-    const pref = W.length ? Math.exp(W.reduce((a, r) => a + Math.log(r.p.price), 0) / W.length) : 1;
-    W.forEach(r => { r.eff = (+r.it.share || 0) * Math.pow(pref / r.p.price, k); });
+    const pr = r => Math.max(+r.p.price || 0, 0.01);   // מוצר בלי מחיר בקופה – שלא יישבר החישוב (log 0)
+    const pref = W.length ? Math.exp(W.reduce((a, r) => a + Math.log(pr(r)), 0) / W.length) : 1;
+    W.forEach(r => { r.eff = (+r.it.share || 0) * Math.pow(pref / pr(r), k); });
     // רצפה: מוצר לא יורד מתחת ל-30% מהחלק שנבחר לו במקור, כדי שההתאמה לתקציב לא תעלים אותו
     { const sE = W.reduce((x, r) => x + r.eff, 0) || 1, sO = W.reduce((x, r) => x + (+r.it.share || 0), 0) || 1;
       W.forEach(r => { r.eff = Math.max(r.eff / sE, 0.3 * (+r.it.share || 0) / sO); }); }
@@ -141,6 +144,56 @@ export function whenText(dateStr, timeStr, today = new Date()) {
   return t;
 }
 const q1 = v => String(Math.round(v * 10) / 10);
+
+/* ---------- הכנה לשורה (03/12, אפי) ----------
+   לא בכל שורה. הערה נכנסת להזמנה רק כשיש למוצר פרט הכנה מהמחשבון:
+     * מוצר לסטייקים (בקר טרי): "חתוך לסטייקים 250 גרם מנה" – המשקל = משקל המנה בחישוב (r.ug), בלי להקליד.
+       בחירה אחרת (נתח שלם / קוביות / טחון…) מחליפה; "עובי 3 ס\"מ" → "חתוך לסטייקים בעובי 3 ס\"מ".
+     * חתוך ל-2 (מוצר שמותר): "חתוך לשתיים".
+     * טקסט חופשי מהשורה.
+   "2 חב קציצות ביתיות" – בלי תוספת.
+   it.prep = {k, sz (עובי בלבד), free} – או מחרוזת (מהחבר) = טקסט חופשי. */
+export const PREP_TEXT = {"סטייקים": "חתוך לסטייקים", "קוביות": "חתוך לקוביות", "רצועות": "חתוך לרצועות", "פרוס דק": "פרוס דק",
+  "טחון": "טחון", "נתח שלם": "נתח שלם", "שלם": "שלם", "שיפודים": "משופד", "פרפרים": "פתוח לפרפר", "שניצל": "פרוס לשניצל"};
+export const STEAK_GRAMS = [200, 250, 300, 350, 400];
+export const STEAK_THICK = ["עובי 2 ס\"מ", "עובי 3 ס\"מ", "עובי 4 ס\"מ"];
+/** אפשרויות ההכנה למוצר: prepOptions במוצר (רשימה; ריקה = בלי) גובר, אחרת לפי סוג המוצר. */
+export function prepChoices(p) {
+  if (Array.isArray(p.prepOptions)) return p.prepOptions.filter(Boolean);
+  const tray = p.trays != null ? !!p.trays : p.kind === "frozen";
+  if (tray || p.kind === "frozen") return [];
+  const n = String(p.name || "") + " " + String(p.group || "");
+  if (/קציצ|קבב|עראייס|המבורגר|בורגר|נקניק|מרגז|שיפוד|משופד|יקטורי|לבבות|כנפי/.test(n)) return [];
+  if (/פרגי|חזה|עוף|הודו/.test(n)) return ["שלם", "קוביות", "רצועות", "שיפודים", "פרפרים", "שניצל"];
+  if (p.serve === "sliced" || /בקר|עגל|אנטריקוט|סינטה|פילה|סטייק|פיקני|דנבר|אסאדו|מניפ|כבש|טלה/.test(n)) return ["סטייקים", "נתח שלם", "קוביות", "רצועות", "טחון"];
+  return [];
+}
+export const isSteak = p => prepChoices(p).includes("סטייקים");
+const prepObj = prep => !prep ? {} : typeof prep === "string" ? {free: prep} : prep;
+/** ההערה לשורה – ריק כשאין פרט. r = שורת חישוב ({p, it, ug, c}). */
+export function lineNote(r) {
+  const p = r.p, pp = prepObj(r.it && r.it.prep), parts = [], free = String(pp.free || "").trim();
+  if (isSteak(p) && (!pp.k || pp.k === "סטייקים") && !/סטייק/.test(free)) {   // חופשי שכבר אומר "סטייקים…" – גובר
+    parts.push(pp.sz && /^עובי/.test(pp.sz) ? "חתוך לסטייקים בעובי " + pp.sz.replace(/^עובי\s*/, "") : `חתוך לסטייקים ${Math.round(r.ug || p.unitG)} גרם מנה`);
+  } else if (pp.k) parts.push(PREP_TEXT[pp.k] || pp.k);
+  if (r.c === 2) parts.push("חתוך לשתיים");
+  if (free) parts.push(free);
+  return parts.join(", ");
+}
+/** טקסט חופשי בלבד (שורות "עוד להזמנה"). */
+export const prepText = prep => String(prepObj(prep).free || "").trim();/** מחיר לק"ג – תמיד מהקופה (אפי 03/12: "לקחת את המחירים תמיד מעודכנים"). pos = product_copy.pos של הקוד
+   (שורה אחת לקוד: הסוכן כבר הכריע בקוד כפול – הקוד הפנימי לפי הברקוד המלא, 000060 ולא 8028695000060; catalog._resolve_dupes).
+   שקיל → המחיר הוא לק"ג. לא שקיל → המחיר ליחידת מכירה: מגש (מגשים שלמים) או יחידה – מחלקים במשקל שלה.
+   אין בקופה / בלי מחיר → null (המסך מסמן "אין מחיר בקופה"). */
+export function posPriceKg(pos, p) {
+  if (!pos || !(+pos.price > 0)) return null;
+  const nis = +pos.price / 100;
+  if (pos.weighable) return nis;
+  const tray = p.trays != null ? !!p.trays : p.kind === "frozen";
+  const g = (+p.unitG || 0) * (tray ? Math.max(1, +p.perTray || 1) : 1);
+  return g > 0 ? nis * 1000 / g : null;
+}
+
 export function lineOf(r) {
   const p = r.p, cut = r.c === 2;
   if (!r.units) return null;
@@ -149,16 +202,18 @@ export function lineOf(r) {
   if (!u) u = tray ? "tray" : (r.it.mode === "portion" || cut) ? "unit" : "kg";
   let q;
   if (u === "tray") q = `${tray ? r.trays : Math.ceil(r.units / Math.max(1, +p.perTray || 1))} חב`;
-  else if (u === "unit") q = `${r.units} יח`;
+  else if (u === "unit") q = p.orderUnit === "unit" ? `${r.units} יח` : `${r.units * (cut ? 2 : 1)} מנות`;   // אוטומטי: "30 מנות פרגיות … – חתוך לשתיים"
   else q = `${q1(Math.max(r.kg, 0.1))} קג`;
-  return `${q} ${p.name}${cut ? " (חתוך ל-2)" : ""}`;
+  const note = lineNote(r);
+  return `${q} ${p.name}${note ? " – " + note : ""}`;
 }
 export function orderText(customer, res, extras = [], today = new Date()) {
   const head = [customer && customer.name, customer && customer.phone, whenText(customer && customer.date, customer && customer.time, today)]
     .map(x => String(x || "").trim()).filter(Boolean).join(" ");
   const lines = res.map(lineOf).filter(Boolean);
   (extras || []).forEach(x => { const n = String(x.name || "").trim(); if (!n || !(+x.qty > 0)) return;
-    const u = {kg: "קג", tray: "חב", unit: "יח"}[x.unit] || "יח"; lines.push(`${q1(+x.qty)} ${u} ${n}`); });
+    const u = {kg: "קג", tray: "חב", unit: "יח"}[x.unit] || "יח", pr = prepText(x.prep);   // שורה חופשית – רק מה שהוקלד
+    lines.push(`${q1(+x.qty)} ${u} ${n}${pr ? " – " + pr : ""}`); });
   if (customer && String(customer.note || "").trim()) lines.push(String(customer.note).trim());
   return [head, ...lines].filter(Boolean).join("\n");
 }
@@ -174,6 +229,7 @@ export function quoteText(calc, S, res, storeName, customer) {
     let line = r.c === 2 ? `• ${r.p.name} חתוך ל-2: ${r.needed} חצאים (${r.units} יח')` : `• ${r.p.name}: ${r.needed} יח'`;
     if (tables > 0) line += r.slicedPlate ? ` (פרוס, כ-${grams(r.kg * 1000 / tables)} לפלטה)` : ` (${r.perPlate} לפלטה)`;
     if (calc.trayOnly(r.p)) line += ` – ${r.trays} מגשים${r.reserve > 0 ? ` (+${r.reserve} רזרבה)` : ""}`;
+    const pr = lineNote(Object.assign({}, r, {c: 1})); if (pr) line += ` (${pr})`;   // "חתוך ל-2" כבר בשורה
     t += line + ` – ${kgs(r.kg)} – ${nis0(c)}\n`; });
   t += `\nסה"כ בשר: ${kgs(kg)} (כ-${N ? grams(kg * 1000 / N) : "–"} לסועד)\nסה"כ לתשלום: ${nis0(sum)} כולל מע"מ`;
   if (S.discount > 0) t += ` (כולל ${S.discount}% הנחה)`;
@@ -188,6 +244,6 @@ export function summarize(products, state) {
     guests: tt.guests, target_kg: +tt.targetKg.toFixed(2), total_kg: +tt.kg.toFixed(2), per_guest_g: Math.round(tt.perGuestG),
     total_nis: Math.round(tt.sum), per_guest_nis: +tt.perGuestNis.toFixed(1), budget_msg: sol.msg || null, status: calc.status(res).text,
     lines: res.map(r => ({name: r.p.name, mode: r.it.mode, units: r.units, needed: r.needed, trays: calc.trayOnly(r.p) ? r.trays : null,
-      reserve: r.reserve || 0, cut: r.c === 2, kg: +r.kg.toFixed(2), nis: Math.round(r.kg * r.p.price * calc.discF()), per_plate: tt.tables ? r.perPlate : null}))
+      reserve: r.reserve || 0, cut: r.c === 2, prep: lineNote(r) || null, kg: +r.kg.toFixed(2), nis: Math.round(r.kg * r.p.price * calc.discF()), per_plate: tt.tables ? r.perPlate : null}))
   };
 }
