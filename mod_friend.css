@@ -172,3 +172,9 @@ html.fr-lb-on,html.fr-lb-on body{overflow:hidden}
 .fr-lb-bar button{font-size:24px;min-width:56px;min-height:52px}
 .fr-lb-bar button[hidden]{display:none}
 .fr-lb-bar [data-z="fit"]{font-family:var(--f-n);font-size:15px;min-width:76px}
+
+/* 0160 – בלוק להעתקה (הזמנה לוואטסאפ) */
+.fr-copy{margin:6px 0;border:1px solid var(--rule);border-radius:var(--r);background:var(--paper)}
+.fr-copy pre{margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:16px;line-height:1.5;direction:rtl;text-align:right}
+.fr-copy-b{display:flex;gap:8px;padding:0 10px 10px}
+.fr-copy-b .btn{min-height:40px;flex:1}
