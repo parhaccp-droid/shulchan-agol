@@ -242,7 +242,7 @@ function myScreens() {
   return k || SCREENS;
 }
 function canSee(key) {
-  if (key === "team" || key === "mods") return true;
+  if (key === "team" || key === "mods" || key === "msg") return true;   // msg (0200) – הודעות אליי; ההגנה ב-RLS
   if (ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk())) return true;
   const s = myScreens();
   return s.includes("*") || s.includes(key) || (IMPLIED[key] || []).some(x => s.includes(x));
@@ -293,17 +293,18 @@ const MENU = [
     {k: "inventory.orders", t: "ספקים והזמנות", d: "זמני אספקה והמלצת הזמנה", href: "#inventory:rules", ico: "suppliers", mod: "inventory"}]},
   {key: "safety", label: "HACCP", title: "HACCP", ico: "haccp", href: "#safety", direct: "safety", mod: "safety", routes: ["safety"]},
   {key: "production", label: "ייצור", title: "ייצור", ico: "production", href: "#production", direct: PROD_KEYS, mod: "production", routes: ["production", "recipes"]},
-  {key: "more", label: "אקסטרות", title: "אקסטרות", ico: "more", routes: ["more", "products", "p", "catalog", "team", "mods"], items: [
+  {key: "more", label: "אקסטרות", title: "אקסטרות", ico: "more", routes: ["more", "products", "p", "catalog", "team", "msg", "mods"], items: [
     {k: "products", t: "כרטיס מוצר", d: "כל מה שכל מכשיר מקבל מכל מוצר", href: "#products", ico: "card"},
     {k: "catalog", t: "קטלוג מכירה", d: "קטלוג יפה ללקוחות ולמסעדות", href: "#catalog", ico: "catalog", mod: "catalog"},
     {k: "team", t: "צוות והתראות", d: "עובדים, הרשאות, התראות ותזכורות", href: "#team", ico: "team", mod: "team"},
+    {k: "msg", t: "הודעות והדרכות", d: "הודעות לצוות עם תיעוד, ומי אישר הדרכה", href: "#msg", ico: "friend", mod: "msg"},
     {k: "mods", t: "הגדרות", d: "המערכת – מה פועל ומה בבנייה", href: "#mods", ico: "gear"}]},
 ];
 /* קובייה גלויה? (מפתח מותר + מודול שנטען ומותר). null = לא מופיעה; "soon" = מופיעה כ"בקרוב" */
 /* "צוות והתראות" ו"הגדרות" פתוחים לכל אחד בכתובת (ההתראות שלי, המכשיר המשותף), אבל כקובייה באקסטרות –
    רק לבעלים/מנהל או למי שהמסך נפתח לו במפורש (אפי 03/12: עובד שלא סומן לו כלום מאקסטרות – לא רואה את הלשונית). */
 function menuSee(key) {
-  if (key !== "team" && key !== "mods") return canSee(key);
+  if (key !== "team" && key !== "mods" && key !== "msg") return canSee(key);
   const kiosk = window.TEAM && TEAM.kiosk && TEAM.kiosk();
   if (!kiosk && (ROLE === "owner" || ROLE === "manager")) return true;
   const s = myScreens();
