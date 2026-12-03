@@ -67,4 +67,6 @@
 .rf-num{display:grid;grid-template-columns:1fr 64px;gap:8px}.rf-num .btn{min-height:48px;font-size:22px;font-weight:700;width:100%}
 .rf-dep span{display:flex;gap:8px;align-items:baseline;font-size:16px}.rf-dep .link{margin-inline-start:auto}
 .rf-hw span{font-size:16px}
+.rf-dup{border-color:var(--bad,#D22F27);color:var(--bad,#D22F27)}
+.rf-dup span{color:var(--ink,#111)}
 .rf-ret{border-inline-start-color:var(--bad)}.rf-retline{color:var(--bad);font-size:15px}.rf-retbox{display:grid;gap:8px;padding:6px 0}
