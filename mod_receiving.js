@@ -803,13 +803,20 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const dmyS = iso => iso ? iso.split("-").reverse().join("/") : "";
   const retUnit = l => l.qty_kg != null ? "kg" : "units";
   const retText = r => r.full ? "הוחזר במלואו" : `הוחזר ${qn(r.qty)} ${r.unit === "units" ? "יח'" : "ק\"ג"}`;
+  /* 0126: התעודה כבר נקלטה? (אותו ספק + אותו מספר, גם אם נקרא עם קידומת) */
+  const dupHtml = () => F.dup && F.dup.seen ? `<div class="rf-note rf-dup"><b>התעודה הזאת כבר נקלטה</b><span>מספר ${esc(F.dup.doc_no)} · ${esc(new Date(F.dup.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}))}${F.dup.form_no ? ` · טופס ${F.dup.form_no}` : ""}. אם תשלח – הטופס יישמר, אבל הסחורה לא תיקלט שוב.</span></div>` : "";
   function flowLabels(box, qs) {
     // הצעה מהקריאה: "הוחזר" בכתב יד ליד שורה
     F.lines.forEach(l => { if (l.ret === undefined && l.returned) l.ret = {full: false, qty: l.returned, unit: retUnit(l), suggested: true}; });
+    if (F.dup === undefined && F.sup && F.doc && F.doc.doc_no) {
+      F.dup = null;
+      sb.rpc("receiving_doc_seen", {p_supplier: F.sup.id, p_doc_type: F.doc.doc_type === "invoice" ? "invoice" : "delivery", p_doc_no: F.doc.doc_no})
+        .then(({data}) => { if (data && data.seen) { F.dup = data; const b = $("#fdup"); if (b) b.innerHTML = dupHtml(); } }, () => {});
+    }
     let open = null;
     const draw = () => {
       const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id))).length;
-      box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}${handHtml()}
+      box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}<div id="fdup">${dupHtml()}</div>${handHtml()}
         ${unk ? `<p class="mut" style="margin:0">ליד מוצר שעוד לא מכירים את המדבקה שלו – צלם קרטון אחד. בפעם הבאה לא נבקש.</p>` : ""}
         <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
           return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
