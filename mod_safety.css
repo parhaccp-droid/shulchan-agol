@@ -18,6 +18,20 @@
 .sf-cube b{font-size:17px;line-height:1.25}
 .sf-cube span.mst{font-size:13px}
 
+/* טיוטות – טופס שלא הסתיים (אפי 03/12) */
+#sf-drafts{display:grid;gap:8px;margin:4px 0 12px}
+#sf-drafts:empty{display:none}
+.sf-dr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;background:var(--card);border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);padding:10px 12px}
+.sf-dr b{overflow-wrap:anywhere}
+.sf-dr-acts{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sf-dr-acts .btn{min-height:46px;padding:6px 8px;font-size:14px;display:grid;place-items:center;text-align:center}
+.sf-dr-del{color:var(--bad)!important;border-color:var(--bad)!important}
+.sf-dr-sheet{display:grid;gap:10px}
+.sf-dr-acts a.btn{text-decoration:none}
+.sf-dr-sheet h3{margin:0;font-size:20px;color:var(--ink);letter-spacing:0}
+.sf-dr-sheet p{margin:0}
+.sf-dr-sheet .btn{width:100%}
+
 /* מילוי */
 .sf-form{padding-bottom:8px}
 .sf-sec{margin:18px 0 0;color:var(--ink);font-size:15px;border-bottom:1px solid var(--rule);padding-bottom:4px}
@@ -48,20 +62,26 @@
 
 /* טופס שמולא */
 .sf-entry{display:grid;gap:10px}
-.sf-text{white-space:pre-wrap;font:14px/1.6 var(--f-b);background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;margin:0;max-height:none}
+.sf-text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-width:0;max-width:100%;font:14px/1.6 var(--f-b);background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px;margin:0;max-height:none}
+.sf-text a{color:inherit;font-weight:600}
 .sf-signbox{display:grid;gap:6px;border-top:1px solid var(--rule);padding-top:10px}
 .sf-kpis{margin:10px 0}
 .sf-range{margin-bottom:4px}
 
 /* למבקר */
-.sf-period{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin:8px 0}
-.sf-period label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.sf-period{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;margin:8px 0}
+.sf-period label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}
+.sf-period input{min-width:0;width:100%;font-family:var(--f-n)}
 .sf-period .btn{min-height:48px}
-.sf-report{display:grid;gap:10px;margin-top:12px}
-.sf-rep-h{font-size:15px;padding:8px 0;border-bottom:2px solid var(--ink)}
-.sf-rep{display:grid;gap:6px;break-inside:avoid;page-break-inside:avoid}
-.sf-rep-t{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-@media (max-width:480px){.sf-period{grid-template-columns:1fr 1fr}.sf-period .btn{grid-column:1/-1}}
+.sf-report{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}
+.sf-rep-h{font-size:15px;padding:8px 0;border-bottom:2px solid var(--ink);overflow-wrap:anywhere}
+.sf-rep{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;background:var(--card);border:1px solid var(--rule);border-top:4px solid var(--ink);border-radius:var(--r);padding:10px 12px;break-inside:avoid;page-break-inside:avoid}
+.sf-rep.dev{border-top-color:var(--amber)}
+.sf-rep .sf-text{border:0;padding:0;background:none}
+.sf-rep-t{display:flex;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;min-width:0}
+.sf-rep-t b{overflow-wrap:anywhere;min-width:0}
+#sfa-r .tag.warn{justify-self:start}
+@media (max-width:480px){.sf-period{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sf-period .btn{grid-column:1/-1}}
 
 /* עקיבות */
 .sf-chain{display:grid;gap:8px}
