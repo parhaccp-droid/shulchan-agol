@@ -329,6 +329,54 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const tplOf = code => (D.tpls || []).find(t => t.code === code);
   const formsOf = s => (s.recv_forms || []).filter(c => tplOf(c));
   const step = (n, title) => `<div class="rf-step"><span class="num">${n}/5</span> ${esc(title)}</div>`;
+  const qsOf = () => (((F.form || {}).definition || {}).fields || []).filter(f => f.type !== "supplier" && f.type !== "photos");
+
+  /* ---------- טיוטה (0127, אפי 03/12): כל שלב נשמר (בענן לפי העובד + עותק בטלפון). בכניסה הבאה – כרטיס
+     "יש קבלה שלא הסתיימה": המשך עכשיו / השאר להמשך / מחק והתחל חדש. צילומים = הנתיב שכבר הועלה, משימת הפענוח = ה-id שלה ---------- */
+  const STAGE = {docs: [1, "צילום התעודה"], sup: [2, "בחירת ספק"], supplier: [3, "הודעות על הספק"], questions: [4, "בדיקת הסחורה"], labels: [5, "המוצרים בתעודה"]};
+  let draftsP = null;
+  const draftsLib = () => window.DRAFTS ? Promise.resolve(window.DRAFTS) : draftsP || (draftsP = new Promise(ok => {
+    const s = document.createElement("script"); s.src = "ui_drafts.js?v=" + encodeURIComponent(window.SA_VERSION || "");
+    s.onload = () => ok(window.DRAFTS || null); s.onerror = () => { draftsP = null; ok(null); }; document.head.appendChild(s);
+  }));
+  const snap = () => ({v: 1, stage: F.stage || "docs", client_id: F.client_id, sup: F.sup ? F.sup.id : null, form: F.form ? F.form.code : null,
+    pages: F.pages.filter(p => p.path).map(p => ({path: p.path, media: p.media})),
+    job: F.job || null, jobAt: F.jobAt || null, jobDone: F.jobDone || null, jobSecs: F.jobSecs == null ? null : F.jobSecs,
+    doc: F.doc || null, lines: F.lines, cartons: F.cartons, answers: F.answers, regions: F.regions.map(({cropUrl, ...r}) => r),
+    fe: F.fe || null, attached: !!F.attached, rid: F.rid || null});
+  function keep(stage) {
+    try {
+      if (!F) return; if (stage) F.stage = stage;
+      if (!F.pages.length && !F.sup) return;                 // עוד אין מה לשמור
+      if (!window.DRAFTS) { draftsLib(); return; }
+      const [n, name] = STAGE[F.stage || "docs"] || [1, ""];
+      DRAFTS.save("receiving", F.client_id, {title: (F.sup ? F.sup.name : "ספק עוד לא נבחר") + (F.doc && F.doc.doc_no ? " · תעודה " + F.doc.doc_no : ""),
+        step: n, stepName: name, data: snap()});
+    } catch (e) { /* טיוטה לא נשמרה – הקבלה ממשיכה */ }
+  }
+  const dropDraft = id => { if (window.DRAFTS && id) DRAFTS.remove("receiving", id).catch(() => {}); };
+  async function signed(paths) {
+    if (!paths.length) return [];
+    const {data} = await sb.storage.from("safety").createSignedUrls(paths, 3600).catch(() => ({data: null}));
+    return paths.map((p, i) => (data && data[i] && data[i].signedUrl) || "");
+  }
+  async function resume(box, d) {
+    const s = d.data || {};
+    await recvTemplates();
+    F = Object.assign(newF(), {client_id: s.client_id || d.key, stage: s.stage || "docs", job: s.job || null, jobAt: s.jobAt || null,
+      jobDone: s.jobDone || null, jobSecs: s.jobSecs, doc: s.doc || null, lines: s.lines || [], cartons: s.cartons || [], answers: s.answers || {},
+      regions: s.regions || [], fe: s.fe || null, attached: !!s.attached, rid: s.rid || null});
+    F.sup = s.sup ? (D.sup.find(x => x.id === s.sup) || null) : null;
+    F.form = s.form ? (tplOf(s.form) || null) : null;
+    F.pages = (s.pages || []).map(p => ({path: p.path, media: p.media, data: null, url: ""}));
+    const urls = await signed(F.pages.map(p => p.path)); F.pages.forEach((p, i) => p.url = urls[i]);
+    const cr = F.regions.filter(r => r.crop), cu = await signed(cr.map(r => r.crop)); cr.forEach((r, i) => r.cropUrl = cu[i]);
+    if (F.sup && F.form && F.stage === "labels" && F.jobDone === "done") return flowLabels(box, qsOf());
+    if (F.sup && F.form && (F.stage === "questions" || F.stage === "labels")) return flowQuestions(box);
+    if (F.sup && F.stage !== "docs" && F.stage !== "sup") return flowSupplier(box, F.sup);
+    if (F.pages.length && F.stage !== "docs") return flowPickSupplier(box);
+    return flowDocs(box);
+  }
   const rfBack = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "← " + label; b.onclick = fn; return b; };
 
   /* ---------- 1. צילום התעודה – הצעד הראשון, הקריאה מתחילה מיד ---------- */
@@ -336,8 +384,14 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   async function flowStart(box) {
     box = box || $(".rcv");
     await recvTemplates();
-    F = newF();
+    const mine = F = newF();
     flowDocs(box);
+    // קבלות שלא הסתיימו (של העובד הזה) – כרטיס מעל הצילום. "השאר להמשך" רק מסתיר; קבלה חדשה ממשיכה כרגיל
+    const lib = await draftsLib(); if (!lib) return;
+    const list = await lib.list("receiving").catch(() => []);
+    if (!list.length || F !== mine || !document.body.contains(box) || mine.pages.length) return;
+    const h = box.querySelector("h2"), cards = lib.card(list, {module: "receiving", noun: "קבלה", onResume: d => resume(box, d)});
+    if (h) h.after(cards); else box.prepend(cards);
   }
   /* ---------- 2. בחירת ספק (מה שהקריאה זיהתה – בראש הרשימה) ---------- */
   async function flowPickSupplier(box) {
@@ -356,7 +410,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <a href="#receiving:labels" class="${labelsN ? "rf-warn" : ""}">מדבקות${labelsN ? ` (<span class="num">${labelsN}</span>)` : ""}</a>
         <a href="#receiving:admin">ספקים</a><a href="#receiving:more">עוד</a></div>` : ""}`;
     box.prepend(rfBack("צילום", () => flowDocs(box)));
-    const kinds = s => formsOf(s).map(c => tplOf(c).short.replace(/^קבלת (סחורה )?/, "")).join(" · ") || "לבחור טופס";
+    keep("sup");
+    const kinds =s => formsOf(s).map(c => tplOf(c).short.replace(/^קבלת (סחורה )?/, "")).join(" · ") || "לבחור טופס";
     const draw = () => {
       const q = $("#fq").value.trim();
       let rows = D.sup.filter(s => s.active && (!q || s.name.includes(q)));
@@ -396,6 +451,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div id="fdep">${depositsHtml(deps)}</div>
       <div id="fk"></div>`;
     box.prepend(rfBack("ספק אחר", () => flowPickSupplier(box)));
+    keep("supplier");
     wireDeposits(sup);
     const pending = new Set((notes || []).map(n => n.id));
     $$("#fn [data-n]").forEach(el => el.querySelector("button").onclick = async ev => {
@@ -439,6 +495,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       $("#ft").innerHTML = F.pages.map((p, i) => `<span class="rf-th"><img src="${p.url}" alt="דף ${i + 1}"><b class="num">${i + 1}</b>${p.path ? "" : `<i class="rf-up">מעלה…</i>`}
         <button type="button" class="rf-x" data-x="${i}" aria-label="מחיקת דף">×</button></span>`).join("");
       $$("#ft [data-x]").forEach(b => b.onclick = () => { F.pages.splice(+b.dataset.x, 1); draw(); });
+      keep("docs");
     };
     const add = async files => {
       for (const f of [...files].slice(0, 8 - F.pages.length)) {
@@ -464,7 +521,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         F.jobP = sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, mode: "job", paths, supplier_id: F.sup ? F.sup.id : null}})
           .then(async ({data, error}) => {
             if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);
-            if (data && data.ok && data.job_id) F && (F.job = data.job_id); else toast((data && data.message) || "קריאת התעודה לא התחילה – הטופס יישלח בלי שורות");
+            if (data && data.ok && data.job_id) { if (F) { F.job = data.job_id; keep(); } } else toast((data && data.message) || "קריאת התעודה לא התחילה – הטופס יישלח בלי שורות");
           }).catch(() => toast("קריאת התעודה לא התחילה – הטופס יישלח בלי שורות"));
       }
       flowPickSupplier(box);
@@ -497,6 +554,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     }
     F.jobSecs = j.done_at ? Math.round((new Date(j.done_at) - new Date(j.created_at)) / 1000) : null;
     F.jobDone = j.status;                                     // רק אחרי שהשורות והקטעים מוכנים
+    keep();
     return F.jobDone;
     } finally { F.jobBusy = false; }
   }
@@ -545,6 +603,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     $("#fphoto").onclick = () => pickCartonItem(it => photoLabel(null, it));
     $("#fnol").onclick = () => pickCartonItem(it => noLabelCarton(it), true);
     $$("#fc [data-del]").forEach(b => b.onclick = () => { F.cartons.splice(+b.dataset.del, 1); drawCartons(); });
+    keep();
     $("#fgo4").onclick = () => { if (typeof camStop === "function") camStop(); clearInterval(F.poll); flowQuestions($(".rcv")); };
   }
   /* בחירת המוצר של הקרטון: מהשורות שנקראו + מוצרי הספק. "לא יודע" – המנהל ישייך */
@@ -645,6 +704,10 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       const r = {kind: d.kind, value: d.value || null, issuer: d.issuer || null, valid_until: d.valid_until || null, note: d.note || null, page: +d.page || 1, box: d.box || null, crop: null};
       if (pg && pg.media === "image/jpeg" && Array.isArray(d.box) && d.box.length === 4) {
         try {
+          if (!pg.data && pg.path) {                  // טיוטה שחזרה: הצילום בענן, לא בזיכרון
+            const {data: b, error: de} = await sb.storage.from("safety").download(pg.path); if (de) throw de;
+            pg.data = URL.createObjectURL(b);
+          }
           const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = pg.data; });
           const [x0, y0, x1, y1] = RCV.cropBox(d.box);
           const cv = document.createElement("canvas"), W = img.width, H = img.height;
@@ -727,6 +790,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           <button class="btn amber mob-big" type="submit" id="fqs">המשך</button>
           <button class="btn ghost" type="button" id="fskip" hidden>להמשיך בלי לחכות – הקריאה תושלם ברקע</button></form>`;
       box.prepend(rfBack("מסמכים", () => { clearInterval(F.poll); flowDocs(box); }));
+      keep("questions");
+      $("#fqf").addEventListener("input", () => setTimeout(() => keep(), 0));   // אחרי שהמאזין של הטופס עדכן את התשובה
+      $("#fqf").addEventListener("click", e => { if (e.target.closest("[data-yn],[data-neg]")) setTimeout(() => keep(), 0); });
       $("#fqf").addEventListener("click", e => {
         const ng = e.target.closest("[data-neg]");
         if (ng) { const id = ng.dataset.neg, inp = $(`#fqf [data-f="${id}"]`); let v = String(inp.value || "").trim().replace(/^[−–]/, "-");
@@ -739,7 +805,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         const key = t.dataset.ph; t.disabled = true;
         for (const f of t.files) { try { const path = photoPath(); const {error} = await sb.storage.from("safety").upload(path, await (await fetch(await shrink(f))).blob(), {contentType: "image/jpeg"});
           if (error) throw error; (A[key] = A[key] || []).push(path); } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
-        t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`;
+        t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`; keep();
       });
       $("#fqf").onsubmit = e => { e.preventDefault(); afterQuestions(box, qs); };
       $("#fskip").onclick = () => { if (!checkAnswers(qs)) return; clearInterval(F.poll); flowSubmit(box, qs); };
@@ -829,6 +895,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
       box.prepend(rfBack("שאלות", () => flowQuestions(box)));
+      keep("labels");
       $$("[data-ph]").forEach(b => b.onclick = () => { const i = +b.dataset.ph, l = lines[i];
         photoLabel(null, itemOf(l.supplier_item_id), l.code, l.name, i, () => draw()); });
       $$("[data-ret]").forEach(b => b.onclick = () => { open = +b.dataset.ret; draw(); });
@@ -864,6 +931,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           for_date: isoToday(), answers, client_id: F.client_id}).select("id,no,has_deviation,status").single();
         if (fe1 && !/duplicate|unique/i.test(fe1.message || "")) throw fe1;
         F.fe = fe0 || {id: null};
+        keep();                                  // הטופס נשמר – אם השליחה תיעצר כאן, ההמשך מהטיוטה לא ישלח אותו שוב
       }
       const fe = F.fe.id ? F.fe : null;
       // 2. הקבלה: מהמשימה – עכשיו (אם הפענוח הסתיים) או לבד בשרת כשהוא יסתיים
@@ -889,6 +957,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         : !F.job ? (F.pages.length ? "<p>התעודה לא נקראה – הצילומים נשמרו בטופס.</p>" : "") + (nc ? `<p><span class="num">${nc}</span> קרטונים נשמרו לשיוך של המנהל.</p>` : "")
         : att && att.status === "running" ? `<p>התעודה נקראת ברקע – השורות${nc ? " והקרטונים" : ""} ייקלטו לבד. אפשר לסגור.</p>`
         : att && att.error ? `<p>הקבלה לא נקלטה: ${esc(att.error)}</p>` : "";
+      dropDraft(F.client_id);                    // נשלח – הטיוטה נמחקת
       F = null; await load(true);
       box.innerHTML = `${head}${msg}</div>${rid ? `<a class="btn ghost" href="#receiving:doc~${rid}">לראות את הקבלה</a>` : ""}<a class="btn amber mob-big" href="#receiving">קבלה הבאה</a>`;
     } catch (e) {
