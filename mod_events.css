@@ -101,7 +101,20 @@
 #evExtras{display:grid;gap:6px}
 .ev-x1{display:grid;grid-template-columns:72px 70px 1fr 40px;gap:6px;align-items:center}
 .ev-x1 input,.ev-x1 select{min-height:44px;padding:6px 8px;font-size:16px}
+.ev-x1 .ev-xp{grid-column:1/-1;min-height:40px;font-size:15px}
+#evExtras .ev-x1+.ev-x1{border-top:1px dashed var(--rule);padding-top:6px}
 .ev-add{width:auto;justify-self:start}
+
+/* הכנה לכל שורה */
+.ev-prep{display:grid;gap:6px;border-top:1px dashed var(--rule);padding-top:8px}
+.ev-pk{display:flex;flex-wrap:wrap;gap:6px}
+.ev-pk>button{border:1px solid var(--ink);border-radius:var(--r);background:var(--card);padding:6px 12px;min-height:40px;font:inherit;font-weight:600;font-size:15px;color:var(--ink);cursor:pointer}
+.ev-pk>button.on{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
+.ev-pk.sz>button{font-size:14px;padding:6px 10px;min-height:36px;border-style:dashed}
+.ev-pk.sz>button.on{border-style:solid}
+.ev-prep input{min-height:42px;padding:6px 10px;font-size:16px}
+.ev-pv{font-size:13px;color:var(--ink-2,#62625E)}
+.ev-pv b{color:var(--ink)}
 .ev-note{margin-top:4px}
 
 /* סיכום */
@@ -152,3 +165,5 @@
   .ev-kpis{grid-template-columns:1fr 1fr}.ev-kpis>div:last-child{grid-column:1/-1}
   .ev-filt{grid-template-columns:1fr}
 }
+.ev-noprice{color:var(--bad,#D22F27);font-weight:600}
+.ev-cat{grid-auto-rows:max-content}.ev-p{height:auto}.ev-pn small.ev-noprice{font-size:12.5px}
