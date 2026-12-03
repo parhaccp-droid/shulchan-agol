@@ -304,39 +304,121 @@ async function mTagNfcTest(body) {
 /* ---------- מצלמה קטנה עם מסגרת: מזהים ברקוד רק בתוך המסגרת ---------- */
 let CAM = null;
 function camStop() { if (CAM) { CAM.stop(); CAM = null; } }
+
+/* ---------- סורק מובנה (מסופון; אפי 03/12: "יש סורק ברקוד מובנה וכשהמצלמה פתוחה הוא לא נותן לסרוק") ----------
+   סורק מובנה "מקליד" את הברקוד כמו מקלדת, מהר מאוד, ובסוף Enter. במצב "יש לי סורק מובנה" (נשמר במכשיר; במכשיר
+   המשותף – דלוק כברירת מחדל) המצלמה לא נפתחת לבד, כדי שלא תתפוס את הסורק, ובמקומה שדה סריקה עם פוקוס קבוע.
+   בנוסף – בכל מצב – מאזין להקלדה מהירה בכל הדף: רצף של 4+ תווים, פחות מ-50ms בין תו לתו, ואחריו Enter
+   (או 6+ תווים ושקט) = סריקה. הברקוד נקלט גם בלי פוקוס, ואם נפל לתוך שדה אחר – השדה מוחזר למה שהיה. */
+const wedgeOn = () => { const v = camPref.get("wedge"); if (v === "1") return true; if (v === "0") return false; return !!(window.TEAM && TEAM.kiosk && TEAM.kiosk()); };
+const WEDGE = {buf: "", t0: 0, last: 0, el: null, val: null, timer: 0};
+function wedgeReset() { WEDGE.buf = ""; WEDGE.el = null; WEDGE.val = null; clearTimeout(WEDGE.timer); }
+function wedgeFire() {
+  const code = WEDGE.buf, el = WEDGE.el, val = WEDGE.val;
+  wedgeReset();
+  if (el && val != null && el.value !== val) { el.value = val; el.dispatchEvent(new Event("input", {bubbles: true})); }   // לא להשאיר את הברקוד בשדה אחר
+  if (CAM && CAM.scan) CAM.scan(code, "wedge");
+}
+document.addEventListener("keydown", e => {
+  if (!CAM || !CAM.scan) return;
+  const t = e.target, now = performance.now();
+  if (t && t.classList && t.classList.contains("scan-in")) return;                 // שדה הסריקה שלנו – מטופל שם
+  if (e.key === "Enter") {
+    const n = WEDGE.buf.length, fast = n >= 4 && now - WEDGE.last < 120 && (WEDGE.last - WEDGE.t0) / Math.max(1, n - 1) < 50;
+    if (fast) { e.preventDefault(); e.stopPropagation(); wedgeFire(); } else wedgeReset();
+    return;
+  }
+  if (!e.key || e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) { if (e.key !== "Shift") wedgeReset(); return; }
+  if (!WEDGE.buf || now - WEDGE.last > 50) {                                        // רצף חדש
+    wedgeReset(); WEDGE.t0 = now;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) { WEDGE.el = t; WEDGE.val = t.value; }
+  }
+  WEDGE.buf += e.key; WEDGE.last = now;
+  clearTimeout(WEDGE.timer);
+  WEDGE.timer = setTimeout(() => {                                                    // סורק בלי Enter: 6+ תווים מהירים ושקט
+    const n = WEDGE.buf.length;
+    if (n >= 6 && (WEDGE.last - WEDGE.t0) / (n - 1) < 35) wedgeFire(); else wedgeReset();
+  }, 180);
+}, true);
+
 /* opts.nfc – כפתור "הצמד לתג" ושורת האבחון. רק במסכי התגים; בייצור/קבלה/מלאי/בטיחות – לא (אפי 03/12). */
 function camBox(host, onCode, hint, opts = {}) {
   camStop();
+  const wedge = wedgeOn();
   // הכול בתוך עטיפה אחת: מסך הייצור מעביר את ילדי המכולה למכולה חדשה בכל ציור מחדש, והעטיפה עוברת שלמה
-  host.innerHTML = `<div class="cam-wrap"><div class="cam"><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
-    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form></div>`;
+  host.innerHTML = `<div class="cam-wrap${wedge ? " wedge" : ""}">
+    ${wedge ? `<div class="scan-w"><form class="scan-f"><input class="scan-in" inputmode="none" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"
+        placeholder="סורקים בסורק של המכשיר…" aria-label="סריקה בסורק המובנה"></form>
+      <button class="btn" type="button" data-camopen>פתח מצלמה</button></div>` : ""}
+    <div class="cam"${wedge ? " hidden" : ""}><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
+    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form>
+    <label class="scan-tg"><input type="checkbox"${wedge ? " checked" : ""}> יש לי סורק ברקוד מובנה (מסופון)</label></div>`;
   const el = host.firstElementChild;
   const video = q1("video", el), frame = q1(".cam-frame", el), man = q1(".cam-man", el);
-  let stream = null, alive = true, last = "", lastAt = 0;
-  const hit = v => {
+  let stream = null, alive = true, last = "", lastAt = 0, camTok = null;
+  const hit = (v, src) => {
     v = String(v || "").trim();
-    if (!v || (v === last && Date.now() - lastAt < 2500)) return;      // אותו ברקוד שוב ושוב מהמצלמה – פעם אחת
+    if (!v) return;
+    if (src === "cam" && v === last && Date.now() - lastAt < 2500) return;          // אותו ברקוד שוב ושוב מהמצלמה – פעם אחת
     last = v; lastAt = Date.now();
     if (navigator.vibrate) navigator.vibrate(60);
     if (cam.learn && tagIdOf(v)) nfcMaybeLearn(cam, tagIdOf(v), el);   // לימוד NFC: הברקוד של התג שהוצמד
+    if (src === "cam" && wedge) camClose();                              // במצב סורק מובנה – המצלמה נסגרת אחרי סריקה
     onCode(v);
   };
-  man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v); };
-  const cam = {stop() { alive = false; camKill(cam.stream); if (stream && stream !== cam.stream) camKill(stream); }, learn: null, onRaw: null, stream: null};
+  man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v, "man"); };
+  const cam = {stop() { alive = false; camTok = null; camKill(cam.stream); if (stream && stream !== cam.stream) camKill(stream); },
+               learn: null, onRaw: null, stream: null, root: el, scan: (v, src) => hit(v, src || "wedge")};
   CAM = cam;
-  if (opts.nfc) nfcButton(el, cam, t => { last = ""; hit(t); }, r => cam.onRaw && cam.onRaw(r));
+  q1(".scan-tg input", el).onchange = e => { camPref.set("wedge", e.target.checked ? "1" : "0"); if (CAM === cam && el.parentNode) camBox(el.parentNode, onCode, hint, opts); };
+  if (opts.nfc) nfcButton(el, cam, t => { last = ""; hit(t, "nfc"); }, r => cam.onRaw && cam.onRaw(r));
+  // שדה הסריקה: פוקוס קבוע (בלי לגנוב משדה אחר שהמשתמש בחר), Enter או רצף מהיר ושקט = סריקה
+  const sin = q1(".scan-in", el);
+  if (sin) {
+    let t0 = 0, tm = 0;
+    const take = () => { clearTimeout(tm); const v = sin.value.trim(); sin.value = ""; t0 = 0; if (v) hit(v, "wedge"); };
+    q1(".scan-f", el).onsubmit = e => { e.preventDefault(); take(); };
+    sin.addEventListener("input", () => {
+      const now = performance.now(); if (!t0) t0 = now;
+      clearTimeout(tm);
+      tm = setTimeout(() => { const n = sin.value.trim().length; if (n >= 6 && (performance.now() - 180 - t0) / n < 35) take(); else if (!n) t0 = 0; }, 180);
+    });
+    const refocus = () => setTimeout(() => {
+      if (CAM !== cam || !el.isConnected) return;
+      const a = document.activeElement;
+      if (!a || a === document.body || a === sin) sin.focus({preventScroll: true});
+    }, 250);
+    sin.addEventListener("blur", refocus);
+    el.addEventListener("click", e => { if (!e.target.closest("input,button,select,textarea,label,a")) sin.focus({preventScroll: true}); });
+    setTimeout(() => { if (CAM === cam) sin.focus({preventScroll: true}); }, 50);
+  }
   const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
   if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
-  if (!("BarcodeDetector" in window)) { off(notChrome() ? "הדפדפן הזה לא סורק. לפתוח את האפליקציה בכרום. אפשר להקליד מספר" : "הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
+  if (!("BarcodeDetector" in window)) { off(notChrome() ? "הדפדפן הזה לא סורק. לפתוח את האפליקציה בכרום. אפשר להקליד מספר" : "הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); if (wedge) q1(".cam", el).hidden = true; const b = q1("[data-camopen]", el); if (b) b.hidden = true; return cam; }
   if (notChrome()) q1(".cam", el).insertAdjacentHTML("afterend", `<p class="cam-note">מומלץ לפתוח את האפליקציה בכרום – שם הסריקה הכי טובה</p>`);
+  // מצב סורק מובנה: מצלמה רק בלחיצה, ונסגרת אחרי סריקה
+  function camClose() {
+    camTok = null; camKill(cam.stream); cam.stream = null;
+    const c = q1(".cam", el); if (c) { c.hidden = true; c.classList.remove("off"); }
+    const ctl = q1(".cam-ctl", el); if (ctl) ctl.remove();
+    const b = q1("[data-camopen]", el); if (b) b.textContent = "פתח מצלמה";
+    if (sin) sin.focus({preventScroll: true});
+  }
+  const ob = q1("[data-camopen]", el);
+  if (ob) ob.onclick = () => { if (camTok) return camClose(); q1(".cam", el).hidden = false; ob.textContent = "סגור מצלמה"; startCam(); };
+  if (!wedge) startCam();
+  return cam;
+  function startCam() {
+  const tok = camTok = {};
+  const live = () => alive && camTok === tok;
   (async () => {
     try {
-      stream = await camOpen(video, () => alive, cam, el);
+      stream = await camOpen(video, live, cam, el);
       if (!stream) return;
       const det = new BarcodeDetector({formats: await BarcodeDetector.getSupportedFormats()});
       const cv = document.createElement("canvas"), cx = cv.getContext("2d", {willReadFrequently: true});
       const loop = async () => {
-        if (!alive) return;
+        if (!live()) return;
         try {
           const vw = video.videoWidth, vh = video.videoHeight;
           if (vw && vh) {
@@ -346,25 +428,25 @@ function camBox(host, onCode, hint, opts = {}) {
             cv.width = Math.max(1, Math.round(sw)); cv.height = Math.max(1, Math.round(sh));
             cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
             let r = await det.detect(cv);
-            if (!r.length && alive) { invertCanvas(cv, cx); r = await det.detect(cv); }
-            if (r.length) hit(r[0].rawValue);
+            if (!r.length && live()) { invertCanvas(cv, cx); r = await det.detect(cv); }
+            if (r.length && live()) hit(r[0].rawValue, "cam");
           }
         } catch (e) { /* פריים לא מוכן */ }
-        setTimeout(loop, 150);
+        if (live()) setTimeout(loop, 150);
       };
       loop();
     } catch (e) {
-      if (!alive) return;
+      if (!live()) return;
       const n = e && e.name;
       off(n === "NotAllowedError" ? "אין הרשאה למצלמה: בכרום ⋮ ← הגדרות ← הגדרות אתר ← מצלמה ← לאפשר. אפשר להקליד מספר"
         : n === "NotReadableError" || n === "AbortError" ? "המצלמה לא נפתחה – אולי אפליקציה אחרת משתמשת בה. לסגור אותה וללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר"
         : n === "NotFoundError" || n === "OverconstrainedError" ? "לא נמצאה מצלמה מתאימה. ללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר"
         : "אין גישה למצלמה: " + (e.message || n) + ". ללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר");
       const box = q1(".cam", el);
-      if (n !== "NotAllowedError" && box) { box.style.cursor = "pointer"; box.onclick = () => { if (CAM === cam && el.parentNode) camBox(el.parentNode, onCode, hint, opts); }; }
+      if (n !== "NotAllowedError" && box) { box.style.cursor = "pointer"; box.onclick = () => { if (CAM === cam && el.parentNode) { if (wedge) { box.onclick = null; box.classList.remove("off"); startCam(); } else camBox(el.parentNode, onCode, hint, opts); } }; }
     }
   })();
-  return cam;
+  }
 }
 const tagIdOf = c => { const t = String(c).replace(/\D/g, ""); return t.length === 9 ? t : t.length === 12 ? t.slice(-9) : ""; };
 
