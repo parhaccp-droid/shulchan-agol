@@ -287,7 +287,7 @@ async function mTagNfcTest(body) {
       <span>רשומות NDEF: <b class="num">${r.recs.length}</b></span>
       ${r.recs.map((x, i) => `<pre class="nfc-pre" dir="ltr">${esc(JSON.stringify(Object.assign({n: i + 1}, x), null, 1))}</pre>`).join("")}</div>`);
   };
-  const cam = camBox($("#nfcam"), c => { const t = tagIdOf(c); if (t) toast(`ברקוד תג ${t}`); }, "לימוד: מכוונים את הברקוד של התג לתוך המסגרת");
+  const cam = camBox($("#nfcam"), c => { const t = tagIdOf(c); if (t) toast(`ברקוד תג ${t}`); }, "לימוד: מכוונים את הברקוד של התג לתוך המסגרת", {nfc: true});
   const orig = cam.onRaw;
   cam.onRaw = async r => {
     const ua = navigator.userAgent.slice(0, 200);
@@ -304,10 +304,13 @@ async function mTagNfcTest(body) {
 /* ---------- מצלמה קטנה עם מסגרת: מזהים ברקוד רק בתוך המסגרת ---------- */
 let CAM = null;
 function camStop() { if (CAM) { CAM.stop(); CAM = null; } }
-function camBox(el, onCode, hint) {
+/* opts.nfc – כפתור "הצמד לתג" ושורת האבחון. רק במסכי התגים; בייצור/קבלה/מלאי/בטיחות – לא (אפי 03/12). */
+function camBox(host, onCode, hint, opts = {}) {
   camStop();
-  el.innerHTML = `<div class="cam"><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
-    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form>`;
+  // הכול בתוך עטיפה אחת: מסך הייצור מעביר את ילדי המכולה למכולה חדשה בכל ציור מחדש, והעטיפה עוברת שלמה
+  host.innerHTML = `<div class="cam-wrap"><div class="cam"><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
+    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form></div>`;
+  const el = host.firstElementChild;
   const video = q1("video", el), frame = q1(".cam-frame", el), man = q1(".cam-man", el);
   let stream = null, alive = true, last = "", lastAt = 0;
   const hit = v => {
@@ -319,9 +322,9 @@ function camBox(el, onCode, hint) {
     onCode(v);
   };
   man.onsubmit = e => { e.preventDefault(); const i = q1("input", man); const v = i.value.trim(); i.value = ""; last = ""; if (v) hit(v); };
-  const cam = {stop() { alive = false; const s = cam.stream || stream; if (s) s.getTracks().forEach(t => t.stop()); }, learn: null, onRaw: null, stream: null};
+  const cam = {stop() { alive = false; camKill(cam.stream); if (stream && stream !== cam.stream) camKill(stream); }, learn: null, onRaw: null, stream: null};
   CAM = cam;
-  nfcButton(el, cam, t => { last = ""; hit(t); }, r => cam.onRaw && cam.onRaw(r));
+  if (opts.nfc) nfcButton(el, cam, t => { last = ""; hit(t); }, r => cam.onRaw && cam.onRaw(r));
   const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
   if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
   if (!("BarcodeDetector" in window)) { off(notChrome() ? "הדפדפן הזה לא סורק. לפתוח את האפליקציה בכרום. אפשר להקליד מספר" : "הדפדפן הזה לא סורק (באנדרואיד – כרום). אפשר להקליד מספר"); return cam; }
@@ -350,7 +353,16 @@ function camBox(el, onCode, hint) {
         setTimeout(loop, 150);
       };
       loop();
-    } catch (e) { off("אין גישה למצלמה: " + (e.message || e.name) + ". אפשר להקליד מספר"); }
+    } catch (e) {
+      if (!alive) return;
+      const n = e && e.name;
+      off(n === "NotAllowedError" ? "אין הרשאה למצלמה: בכרום ⋮ ← הגדרות ← הגדרות אתר ← מצלמה ← לאפשר. אפשר להקליד מספר"
+        : n === "NotReadableError" || n === "AbortError" ? "המצלמה לא נפתחה – אולי אפליקציה אחרת משתמשת בה. לסגור אותה וללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר"
+        : n === "NotFoundError" || n === "OverconstrainedError" ? "לא נמצאה מצלמה מתאימה. ללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר"
+        : "אין גישה למצלמה: " + (e.message || n) + ". ללחוץ כאן כדי לנסות שוב. אפשר להקליד מספר");
+      const box = q1(".cam", el);
+      if (n !== "NotAllowedError" && box) { box.style.cursor = "pointer"; box.onclick = () => { if (CAM === cam && el.parentNode) camBox(el.parentNode, onCode, hint, opts); }; }
+    }
   })();
   return cam;
 }
@@ -369,27 +381,63 @@ async function camBacks() {
   try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && !/front|user|קדמי/i.test(d.label || "")); }
   catch (_) { return []; }
 }
-async function camGet(deviceId) {
-  const v = {width: {ideal: 1920}, height: {ideal: 1080}};
-  if (deviceId) v.deviceId = {exact: deviceId}; else v.facingMode = {ideal: "environment"};
-  return navigator.mediaDevices.getUserMedia({video: v, audio: false});
-}
-async function camOpen(video, alive, cam, el, deviceId) {
-  let s;
-  const want = deviceId || camPref.get("dev");
-  try { s = await camGet(want); } catch (e) { if (!want) throw e; s = await camGet(null); }
-  if (!alive()) { s.getTracks().forEach(t => t.stop()); return null; }
-  // בפעם הראשונה (בלי בחירה שמורה): אם נפתחה אחורית שאינה הראשית – עוברים לראשית
-  if (!want) {
-    const backs = await camBacks(), cur = s.getVideoTracks()[0], lab = (cur && cur.label) || "";
-    const main = backs.find(d => /camera2 0\b|camera 0\b/i.test(d.label || ""));
-    if (main && !/camera2 0\b|camera 0\b/i.test(lab) && /back|environment|אחורי/i.test(lab + " " + (main.label || ""))) {
-      s.getTracks().forEach(t => t.stop());
-      try { s = await camGet(main.deviceId); } catch (_) { s = await camGet(null); }
-      if (!alive()) { s.getTracks().forEach(t => t.stop()); return null; }
+/* פתיחה עמידה (אפי 03/12 13:35: "Could not start video source" במסך הייצור אחרי .10):
+   * פתיחה אחת בכל פעם (CAMQ), וכל זרם שנשאר פתוח ממסך קודם נסגר לפני שפותחים חדש (CAMLIVE).
+   * נסיגה מדורגת: מצלמה שמורה → אחורית 1920 → אחורית 1280 → אחורית בלי גודל → כל מצלמה. בין ניסיונות – הפסקה,
+     כי טלפונים משחררים את המצלמה באיחור. "אין הרשאה" לא מנסים שוב.
+   * פוקוס וזום רק אחרי שנפתחה (camTune → applyConstraints), אף פעם לא בבקשת הפתיחה. */
+const CAMLIVE = new Set();
+let CAMQ = Promise.resolve();
+const camWait = ms => new Promise(r => setTimeout(r, ms));
+const camKill = s => { if (s) { s.getTracks().forEach(t => t.stop()); CAMLIVE.delete(s); } };
+async function camTry(list) {
+  let err = null;
+  for (let i = 0; i < list.length; i++) {
+    try { const s = await navigator.mediaDevices.getUserMedia({video: list[i], audio: false}); CAMLIVE.add(s); return s; }
+    catch (e) {
+      err = e;
+      if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) throw e;
+      await camWait(350);
     }
   }
-  if (cam.stream && cam.stream !== s) cam.stream.getTracks().forEach(t => t.stop());
+  throw err || new Error("camera");
+}
+const camLadder = deviceId => [
+  ...(deviceId ? [{deviceId: {exact: deviceId}, width: {ideal: 1920}, height: {ideal: 1080}}, {deviceId: {exact: deviceId}}] : []),
+  {facingMode: {ideal: "environment"}, width: {ideal: 1920}, height: {ideal: 1080}},
+  {facingMode: {ideal: "environment"}, width: {ideal: 1280}},
+  {facingMode: "environment"},
+  true
+];
+function camOpen(video, alive, cam, el, deviceId) {
+  const run = CAMQ.then(() => camOpen1(video, alive, cam, el, deviceId));
+  CAMQ = run.catch(() => {});
+  return run;
+}
+async function camOpen1(video, alive, cam, el, deviceId) {
+  if (!alive()) return null;
+  // זרמים שנשארו ממסך קודם (או מהמצלמה הקודמת במעבר) – לסגור ולחכות שהטלפון ישחרר
+  const old = [...CAMLIVE];
+  if (old.length) { old.forEach(camKill); cam.stream = null; await camWait(300); }
+  const saved = deviceId || camPref.get("dev");
+  let s;
+  try { s = await camTry(camLadder(saved)); }
+  catch (e) { if (saved && !deviceId) camPref.set("dev", ""); throw e; }
+  if (!alive()) { camKill(s); return null; }
+  const lab0 = (s.getVideoTracks()[0] || {}).label || "";
+  if (saved && s.getVideoTracks()[0] && s.getVideoTracks()[0].getSettings && s.getVideoTracks()[0].getSettings().deviceId !== saved && !deviceId) camPref.set("dev", "");
+  // בפעם הראשונה (בלי בחירה שמורה): אם נפתחה אחורית שאינה הראשית – מנסים לעבור לראשית. לא הצליח → חוזרים למה שעבד.
+  if (!saved) {
+    const backs = await camBacks();
+    const main = backs.find(d => /camera2 0\b|camera 0\b/i.test(d.label || ""));
+    if (main && main.deviceId && !/camera2 0\b|camera 0\b/i.test(lab0) && /back|environment|אחורי/i.test(lab0 + " " + (main.label || ""))) {
+      camKill(s); await camWait(300);
+      try { s = await camTry([{deviceId: {exact: main.deviceId}, width: {ideal: 1920}, height: {ideal: 1080}}, {deviceId: {exact: main.deviceId}}]); }
+      catch (_) { await camWait(300); s = await camTry(camLadder(null)); }
+      if (!alive()) { camKill(s); return null; }
+    }
+  }
+  if (cam.stream && cam.stream !== s) camKill(cam.stream);
   cam.stream = s;
   video.srcObject = s; await video.play();
   await camTune(s.getVideoTracks()[0], video, cam, el);
@@ -540,7 +588,7 @@ async function mTagProd(body) {
     if (!p) return toast(`לא נמצא מוצר לברקוד ${c}`);
     S.p = p; draw();
   };
-  camBox($("#tcam"), onCode, "מכוונים את הברקוד לתוך המסגרת");
+  camBox($("#tcam"), onCode, "מכוונים את הברקוד לתוך המסגרת", {nfc: true});
   $("#tfin").onclick = () => { location.hash = "#tags"; };
   $("#tok").onclick = () => {
     const t = S.info && tagNowText(S.info);
@@ -649,7 +697,7 @@ function mPromoScan(body, st, p, mode) {
     S = {tag: t, info, loc: (known && known.location) || (info.promo_link && info.promo_link.location) || (p.tags[0] && p.tags[0].location) || "", busy: false};
     draw();
   };
-  camBox($("#pscam"), onCode, "מכוונים את הברקוד של התג לתוך המסגרת");
+  camBox($("#pscam"), onCode, "מכוונים את הברקוד של התג לתוך המסגרת", {nfc: true});
   $("#psback").onclick = $("#pscancel").onclick = () => backToPromos(body);
   $("#pssave").onclick = async () => {
     S.busy = true; draw();
