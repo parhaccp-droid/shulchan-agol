@@ -12,7 +12,8 @@ const SafetyLogic = (() => {
   const DAYS = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
   const ROLES = {owner: "בעלים", manager: "מנהל", worker: "עובד"};
   const FREQ = {daily: "כל יום", weekly: "פעם בשבוע", on_demand: "לפי הצורך"};
-  const STATE = {done: ["ok", "מולא"], open: ["wait", "למלא עכשיו"], later: ["", "מאוחר יותר"], missed: ["bad", "לא מולא בזמן"]};
+  const STATE = {done: ["ok", "מולא"], open: ["wait", "למלא עכשיו"], later: ["", "מאוחר יותר"], missed: ["bad", "לא מולא בזמן"],
+    started: ["wait", "התחיל ולא סיים"], unfinished: ["bad", "התחיל ולא סיים בזמן"]};
   const MOVES = {receive: "קבלה", issue: "הוצאה לייצור", wip_in: "נכנס לתהליך", wip_out: "יצא מתהליך", pack: "אריזה",
                  sale: "מכירה", freeze: "הקפאה", count: "ספירה", adjust: "תיקון"};
 
@@ -150,7 +151,18 @@ const SafetyLogic = (() => {
       ${bats ? `<h3>${res.direction === "back" ? "האצווה ומה נכנס אליה" : "לאן זה הלך"}</h3><div class="sf-chain">${bats}</div>` : ""}`;
   }
 
-  return {h, DAYS, ROLES, FREQ, STATE, MOVES, evaluate, dueState, daysLabel, useUntil, groupTemplates, photoPath, dmy, photoPaths, traceHtml, isYes, isNo};
+  /* טקסט טופס לתצוגה: קישורים ארוכים (תמונות מהאפליקציה הישנה) → "תמונה N" קצר, כדי שלא ימתחו את המסך */
+  function textHtml(s) {
+    let n = 0;
+    return String(s == null ? "" : s).split(/(https?:\/\/[^\s"'<>\],]+)/g)
+      .map((p, i) => i % 2 ? `<a href="${h(p)}" target="_blank" rel="noopener noreferrer">תמונה ${++n}</a>` : h(p)).join("");
+  }
+  /* למבקר: מהחדש לישן – לפי תאריך הטופס, ואז לפי שעת המילוי */
+  const newestFirst = rows => [...(rows || [])].sort((a, b) =>
+    String(b.for_date || b.date || "").localeCompare(String(a.for_date || a.date || "")) ||
+    String(b.filled_at || "").localeCompare(String(a.filled_at || "")) || ((b.no || 0) - (a.no || 0)));
+
+  return {textHtml, newestFirst, h, DAYS, ROLES, FREQ, STATE, MOVES, evaluate, dueState, daysLabel, useUntil, groupTemplates, photoPath, dmy, photoPaths, traceHtml, isYes, isNo};
 })();
 
 if (typeof module !== "undefined" && module.exports) { module.exports = SafetyLogic; return; }
@@ -169,6 +181,93 @@ const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || "null");
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* פרטי/חסום – בלי טיוטה */ } };
 const stopCam = () => { if (typeof camStop === "function") camStop(); };
 window.addEventListener("hashchange", stopCam);
+
+/* ---------- טיוטות (אפי 03/12) ----------
+   טופס שהתחילו ולא שלחו נשמר: במכשיר מיד (גם בלי רשת), ובענן אחרי 1.5 שנ' שקט – טבלת ui_drafts (0127),
+   module 'safety', key = קוד הטופס, לפי העובד (במכשיר משותף – העובד שנכנס) → אפשר להמשיך מטלפון אחר.
+   data = {answers, client_id, for_date, corrective}. צילומים – רק הנתיב בדלי (הקובץ כבר הועלה). */
+const DR = {t: {}, uid: ""};
+const drWho = () => { let k = null; try { k = sb.rest.headers["x-team-session"]; } catch (e) { /* אין */ } return k ? "k" + String(k).slice(0, 12) : "u" + DR.uid; };
+const drKey = code => `sf-draft2:${STORE.id}:${drWho()}:${code}`;
+async function drUid() { if (DR.uid) return; try { const r = await sb.auth.getSession(); DR.uid = (r.data.session && r.data.session.user.id) || ""; } catch (e) { /* */ } }
+async function drPush(code) {
+  const v = lsGet(drKey(code)); if (!v || v.synced) return;
+  const {data, error} = await sb.rpc("ui_draft_save", {p_store: STORE.id, p_module: "safety", p_key: code, p_title: v.title || code, p_step: null, p_data: v.data});
+  if (error) return;                                     // בלי רשת – נשאר במכשיר, נשלח כשתחזור
+  const now = lsGet(drKey(code));
+  if (now && now.local_at === v.local_at) { now.synced = true; now.updated_at = (data && data.updated_at) || now.updated_at; lsSet(drKey(code), now); }
+}
+function drSave(code, title, data) {
+  const t = new Date().toISOString();
+  lsSet(drKey(code), {code, title, data, updated_at: t, local_at: t, synced: false});
+  clearTimeout(DR.t[code]); DR.t[code] = setTimeout(() => { delete DR.t[code]; drPush(code); }, 1500);
+}
+function drFlush() {
+  Object.keys(DR.t).forEach(c => { clearTimeout(DR.t[c]); delete DR.t[c]; drPush(c); });
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), pre = `sf-draft2:${STORE.id}:${drWho()}:`;
+    if (k && k.startsWith(pre)) { const v = lsGet(k); if (v && !v.synced) drPush(v.code); } } } catch (e) { /* */ }
+}
+window.addEventListener("hashchange", drFlush);
+window.addEventListener("online", drFlush);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") drFlush(); });
+/* כל הטיוטות שלי (מהמכשיר ומהענן – החדשה מביניהן), החדשה ראשונה */
+async function drList() {
+  await drUid();
+  const map = {}, pre = `sf-draft2:${STORE.id}:${drWho()}:`;
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(pre)) { const v = lsGet(k); if (v && v.code) map[v.code] = v; } } } catch (e) { /* */ }
+  try {
+    const {data, error} = await sb.rpc("ui_draft_list", {p_store: STORE.id, p_module: "safety"});
+    if (!error) (data || []).forEach(c => {
+      const m = map[c.key];
+      if (!m || (m.synced && String(c.updated_at) > String(m.updated_at))) {
+        map[c.key] = {code: c.key, title: c.title, data: c.data || {}, updated_at: c.updated_at, local_at: c.updated_at, synced: true};
+        lsSet(drKey(c.key), map[c.key]);
+      }
+    });
+  } catch (e) { /* בלי רשת – רק מהמכשיר */ }
+  return Object.values(map).filter(v => v.data && Object.keys((v.data || {}).answers || {}).length)
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+async function drDelete(code) {
+  clearTimeout(DR.t[code]); delete DR.t[code];
+  lsSet(drKey(code), null);
+  try { await sb.rpc("ui_draft_delete", {p_store: STORE.id, p_module: "safety", p_key: code}); } catch (e) { /* השרת מוחק גם כשהטופס נשלח */ }
+}
+const drWhen = iso => {
+  if (!iso) return "";
+  const d = new Date(iso), p = x => String(x).padStart(2, "0"), hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const n = Math.round((day(new Date()) - day(d)) / 864e5);
+  return n === 0 ? `היום ${hm}` : n === 1 ? `אתמול ${hm}` : `${p(d.getDate())}/${p(d.getMonth() + 1)} ${hm}`;
+};
+/* "יש טופס שלא הסתיים" → "continue" | "later" | "discard" (מחיקה רק אחרי אישור; סגירה ברקע = "later") */
+function drAsk(d, name) {
+  return new Promise(resolve => {
+    let done = false;
+    const sheet = document.getElementById("sheet");
+    const mo = sheet && window.MutationObserver ? new MutationObserver(() => { if (sheet.hidden && !done) { done = true; mo.disconnect(); resolve("later"); } }) : null;
+    const finish = v => { if (done) return; done = true; if (mo) mo.disconnect(); closeSheet(); resolve(v); };
+    const other = d.data && d.data.for_date && d.data.for_date !== todayISO() ? ` · טופס של <span class="num">${L.dmy(d.data.for_date)}</span>` : "";
+    const bind = () => document.querySelectorAll("#sheetIn [data-a]").forEach(b => b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === "discard") return confirmDel();
+      if (a === "back") return main();
+      finish(a === "yes" ? "discard" : a);
+    });
+    const main = () => { openSheet(`<div class="sf-dr-sheet" role="dialog" aria-label="טופס שלא הסתיים">
+        <h3>יש טופס שלא הסתיים</h3>
+        <p><b>${h(name)}</b><br><span class="mut num">${h(drWhen(d.updated_at))}</span>${other}</p>
+        <button type="button" class="btn amber mob-big" data-a="continue">המשך עכשיו</button>
+        <button type="button" class="btn ghost mob-big" data-a="later">השאר להמשך</button>
+        <button type="button" class="btn ghost mob-big sf-dr-del" data-a="discard">מחק והתחל חדש</button></div>`); bind(); };
+    const confirmDel = () => { openSheet(`<div class="sf-dr-sheet" role="alertdialog" aria-label="מחיקת טיוטה">
+        <h3>למחוק את הטיוטה?</h3><p>כל מה שמולא ב"${h(name)}" יימחק ואי אפשר להחזיר.</p>
+        <button type="button" class="btn ghost mob-big sf-dr-del" data-a="yes">כן, למחוק ולהתחיל חדש</button>
+        <button type="button" class="btn ghost mob-big" data-a="back">חזרה</button></div>`); bind(); };
+    main();
+    if (mo) mo.observe(sheet, {attributes: true, attributeFilter: ["hidden"]});
+  });
+}
 
 async function templates(force) {
   if (SF.tpl && !force) return SF.tpl;
@@ -195,7 +294,7 @@ async function today() {
     MGR() ? sb.from("form_entries").select("id,has_deviation", {count: "exact"}).eq("store_id", STORE.id).eq("status", "submitted").limit(200) : Promise.resolve({data: []})]);
   if (due.error) throw new Error(errText(due.error));
   const rows = (due.data || []).filter(r => MGR() || r.mine || r.state === "done");
-  rows.sort((a, b) => (b.mine - a.mine) || ({missed: 0, open: 1, later: 2, done: 3}[a.state] - {missed: 0, open: 1, later: 2, done: 3}[b.state]));
+  rows.sort((a, b) => (b.mine - a.mine) || ((ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)));
   const pending = (pend.data || []).length, pendDev = (pend.data || []).filter(x => x.has_deviation).length;
   /* אפי 02/12: כל טפסי הביקורת כקוביות (כמו שיוך תגים), בלי קבלת סחורה והוצאה להפשרה – הם במסך הקבלה ובייצור */
   const inMenu = t => !OUT_OF_MENU(t);
@@ -216,26 +315,65 @@ async function today() {
     return `<a class="sf-due ${cls}" href="${go}"><span><b>${h(r.short)}</b><br><span class="mut sf-small">${h(r.group_title)} · עד <span class="num">${h(String(r.until_time).slice(0, 5))}</span> · ${h(L.ROLES[r.role] || "")}</span></span><span class="mst ${cls}">${txt}</span></a>`;
   };
   v.innerHTML = `${navHtml("")}<h2>HACCP</h2>
+    <div id="sf-drafts"></div>
     ${MGR() && pending ? `<a class="sf-alert ${pendDev ? "bad" : ""}" href="#safety:sign"><b class="num">${pending}</b> טפסים ממתינים לחתימה${pendDev ? ` · <b class="num">${pendDev}</b> עם חריגה` : ""}</a>` : ""}
     ${forms.map(g => `<h3>${h(g.title)}</h3><div class="cubes sf-cubes">${g.items.map(cube).join("")}</div>`).join("")
       || `<div class="empty">אין טפסים פתוחים לתפקיד שלך${MGR() ? ` – אפשר להגדיר ב<a href="#safety:setup">טפסים ותזמון</a>` : ""}.</div>`}
     ${others.length ? `<h3>להיום – של אחרים</h3><div class="mob-list">${others.map(card).join("")}</div>` : ""}`;
+  draftsBar(tpl);
 }
-const ORDER = {missed: 0, open: 1, later: 2, done: 3};
+
+/* "יש טופס שלא הסתיים – [שם], [שעה]" עם המשך / השאר / מחק */
+async function draftsBar(tpl) {
+  const el = $("#sf-drafts"); if (!el) return;
+  const name = c => { const t = tpl.find(x => x.code === c && x.status === "active"); return t ? t.short : null; };
+  const rows = (await drList()).filter(d => name(d.code) && canFill(tpl.find(x => x.code === d.code && x.status === "active")));
+  if (!$("#sf-drafts")) return;
+  el.innerHTML = rows.map(d => `<div class="sf-dr" data-c="${h(d.code)}">
+      <span>יש טופס שלא הסתיים – <b>${h(name(d.code))}</b></span><span class="num mut sf-small">${h(drWhen(d.updated_at))}</span>
+      <span class="sf-dr-acts"><a class="btn amber" href="#safety:fill.${h(d.code)}.go">המשך עכשיו</a>
+        <button type="button" class="btn ghost" data-a="later">השאר להמשך</button>
+        <button type="button" class="btn ghost sf-dr-del" data-a="del">מחק</button></span></div>`).join("");
+  el.querySelectorAll(".sf-dr").forEach(row => {
+    const c = row.dataset.c;
+    row.querySelector('[data-a="later"]').onclick = () => row.remove();
+    row.querySelector('[data-a="del"]').onclick = () => {
+      openSheet(`<div class="sf-dr-sheet" role="alertdialog" aria-label="מחיקת טיוטה"><h3>למחוק את הטיוטה?</h3>
+        <p>כל מה שמולא ב"${h(name(c))}" יימחק ואי אפשר להחזיר.</p>
+        <button type="button" class="btn ghost mob-big sf-dr-del" data-a="yes">כן, למחוק</button>
+        <button type="button" class="btn ghost mob-big" data-a="no">חזרה</button></div>`);
+      $('#sheetIn [data-a="yes"]').onclick = async () => { closeSheet(); await drDelete(c); row.remove(); say("הטיוטה נמחקה"); };
+      $('#sheetIn [data-a="no"]').onclick = closeSheet;
+    };
+  });
+}
+const ORDER = {missed: 0, unfinished: 0, started: 1, open: 1, later: 2, done: 3};
 const OUT_OF_MENU = t => t.group_code === "receive" || /^(recv_|thaw)/.test(String(t.code || ""));
 const ICON_FORM = `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="10" width="36" height="46" rx="1"/><path d="M24 10V6h16v4"/><path d="M22 26h20M22 36h20M22 46h12"/></g><path d="M37 45l4 4 8-9" fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /* ---------- מילוי טופס ---------- */
-async function fill(code) {
+async function fill(arg) {
   const v = $("#v");
+  const resume = /\.go$/.test(arg), code = arg.replace(/\.go$/, "");     // ".go" = "המשך עכשיו" מהפס – בלי לשאול שוב
   const tpl = (await templates()).find(t => t.code === code && t.status === "active");
   if (!tpl) { v.innerHTML = `${navHtml("")}<p class="state bad">הטופס לא נמצא או לא פעיל.</p>`; return; }
   if (!canFill(tpl)) { v.innerHTML = `${navHtml("")}<p class="state bad">לתפקיד שלך אין הרשאה למלא את "${h(tpl.short)}". פנה למנהל.</p>`; return; }
   const def = tpl.definition || {fields: []};
-  const day = todayISO();
-  const dkey = `sf-draft:${STORE.id}:${code}:${day}`;
-  const st = {answers: (lsGet(dkey) || {}).answers || {}, uploads: 0, client_id: (lsGet(dkey) || {}).client_id || uuid()};
-  const save = () => lsSet(dkey, {answers: st.answers, client_id: st.client_id});
+  // טיוטה: מהענן/מהמכשיר; וגם מהגרסה הקודמת (מקומית בלבד, לפי יום)
+  const oldKey = `sf-draft:${STORE.id}:${code}:${todayISO()}`, old = lsGet(oldKey);
+  if (old && old.answers && Object.keys(old.answers).length) { await drUid(); if (!lsGet(drKey(code))) drSave(code, tpl.short, {answers: old.answers, client_id: old.client_id, for_date: todayISO()}); }
+  lsSet(oldKey, null);
+  let draft = (await drList()).find(d => d.code === code) || null;
+  if (draft && !resume) {
+    const a = await drAsk(draft, tpl.short);
+    if (a === "later") { if (location.hash.startsWith("#safety:fill")) location.hash = "#safety"; return; }
+    if (a === "discard") { await drDelete(code); draft = null; }
+  }
+  const dd = (draft && draft.data) || {};
+  // טיוטה של יום קודם – נשלחת לאותו יום (השרת מקבל עד 7 ימים אחורה); ישנה יותר → היום
+  const day = dd.for_date && dd.for_date >= addDays(todayISO(), -7) ? dd.for_date : todayISO();
+  const st = {answers: dd.answers || {}, uploads: 0, client_id: dd.client_id || uuid(), dirty: false};
+  const save = () => { if (st.dirty && Object.keys(st.answers).length) drSave(code, tpl.short, {answers: st.answers, client_id: st.client_id, for_date: day, corrective: ($("#sf-cat") || {}).value || ""}); };
   const lists = await fieldLists(def);
 
   const fieldHtml = f => {
@@ -270,10 +408,11 @@ async function fill(code) {
   }
 
   v.innerHTML = `${navHtml("")}<p class="sf-small mut">${h(tpl.group_title)}</p><h2>${h(tpl.short)}</h2>
+    ${draft ? `<p class="sf-small mut">ממשיך טיוטה מ<span class="num">${h(drWhen(draft.updated_at))}</span>${day !== todayISO() ? ` · טופס של <span class="num">${L.dmy(day)}</span>` : ""}</p>` : ""}
     ${def.intro ? `<div class="mob-note">${h(def.intro)}</div>` : ""}
     <form id="sff" class="mob sf-form" novalidate>
       ${(def.fields || []).map(fieldHtml).join("")}
-      <div class="sf-q" id="sf-ca" hidden><span class="sf-lbl">פעולה מתקנת</span><span class="sf-hint">אם כבר טיפלת בליקוי – מה נעשה. אחרת המנהל ימלא בחתימה.</span><textarea id="sf-cat" rows="2"></textarea></div>
+      <div class="sf-q" id="sf-ca" hidden><span class="sf-lbl">פעולה מתקנת</span><span class="sf-hint">אם כבר טיפלת בליקוי – מה נעשה. אחרת המנהל ימלא בחתימה.</span><textarea id="sf-cat" rows="2">${h(dd.corrective || "")}</textarea></div>
       <div id="sf-live" aria-live="polite"></div>
       <div class="sf-bar"><button class="btn amber mob-big" type="submit" id="sfs">שליחה</button></div>
     </form>
@@ -281,7 +420,8 @@ async function fill(code) {
     <datalist id="sf-bat">${lists.batches.map(s => `<option value="${h(s)}">`).join("")}</datalist>`;
 
   const form = $("#sff");
-  const live = () => {
+  const live = (user = true) => {
+    if (user) st.dirty = true;
     const ev = L.evaluate(def, st.answers);
     $("#sf-ca").hidden = !ev.deviations.length;
     $("#sf-live").innerHTML = ev.deviations.length ? `<div class="sf-devs"><b>חריגה – תישלח התראה למנהל</b><ul>${ev.deviations.map(d => `<li>${h(d.label)} – ${h(d.why)}</li>`).join("")}</ul></div>` : "";
@@ -348,7 +488,7 @@ async function fill(code) {
     const {data, error} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: tpl.id, for_date: day,
       answers: st.answers, corrective_action: ($("#sf-cat").value || "").trim() || null, client_id: st.client_id}).select("id,no,has_deviation,status").single();
     if (error && !/duplicate|unique/i.test(error.message || "")) { $("#sfs").disabled = false; $("#sfs").textContent = "שליחה"; $("#sf-live").innerHTML = `<p class="tag-err">${h(errText(error))}</p>`; return; }
-    lsSet(dkey, null);
+    drDelete(code);
     v.innerHTML = `${navHtml("")}<div class="mob sf-done"><h2>נשלח</h2>
       <p class="ok-msg">"${h(tpl.short)}" נשמר${data ? ` · מספר <span class="num">${data.no}</span>` : ""}.</p>
       ${data && data.has_deviation ? `<div class="sf-devs"><b>נרשמה חריגה ונשלחה התראה למנהל.</b></div>` : ""}
@@ -357,7 +497,7 @@ async function fill(code) {
   });
   // תמונות שכבר בטיוטה
   form.querySelectorAll(".sf-ph").forEach(box => { const n = (st.answers[box.dataset.ph] || []).length; if (n) box.querySelector(".sf-phn").innerHTML = `<span class="num">${n}</span> תמונות (מהטיוטה)`; });
-  live();
+  live(false);
 }
 
 async function fieldLists(def) {
@@ -403,7 +543,7 @@ async function entryView(id, back) {
   openSheet(`<div class="sf-entry"><div class="card-h"><div><span class="mut sf-small">${h(e.template_snapshot.group_title || "")} · מספר <span class="num">${e.no}</span></span><h2>${h(e.template_snapshot.short || e.template_code)}</h2></div>
       <span class="mst ${e.status === "signed" ? "ok" : e.status === "rejected" ? "bad" : "wait"}">${{signed: "נחתם", rejected: "נדחה", submitted: "ממתין לחתימה"}[e.status]}</span></div>
     ${e.has_deviation ? `<div class="sf-devs"><b>חריגות</b><ul>${(e.deviations || []).map(d => `<li>${h(d.label)} – ${h(d.why)}</li>`).join("")}</ul></div>` : ""}
-    <pre class="sf-text">${h(e.text_render)}</pre>
+    <pre class="sf-text">${L.textHtml(e.text_render)}</pre>
     ${paths.length ? `<div class="sf-thumbs big" id="sf-ph"><span class="mut">טוען ${paths.length} תמונות…</span></div>` : ""}
     ${canSign ? `<div class="sf-signbox">
       ${e.has_deviation && !e.corrective_action ? `<label class="sf-lbl" for="sf-cor">פעולה מתקנת (חובה לפני חתימה)</label><textarea id="sf-cor" rows="2"></textarea>` : ""}
@@ -481,9 +621,9 @@ async function audit() {
     $("#sfa-r").innerHTML = `<div class="empty">טוען…</div>`;
     const {data, error} = await sb.rpc("safety_audit_entries", {p_store: STORE.id, p_from: f, p_to: t});
     if (error) { $("#sfa-r").innerHTML = `<p class="tag-err">${h(errText(error))}</p>`; return; }
-    $("#sfa-r").innerHTML = `<header class="sf-rep-h"><b>${h(STORE.name)}</b> · טפסים חתומים <span class="num">${L.dmy(f)}–${L.dmy(t)}</span> · <span class="num">${(data || []).length}</span> טפסים</header>
-      ${(data || []).map(e => `<article class="sf-rep"><div class="sf-rep-t"><b>${h(e.template_snapshot.title || e.template_snapshot.short)}</b><span class="num">מס' ${e.no} · ${L.dmy(e.for_date)}</span></div>
-        <pre class="sf-text">${h(e.text_render)}</pre>${e.has_deviation ? `<span class="tag warn">היתה חריגה</span>` : ""}</article>`).join("") || `<div class="empty">אין טפסים חתומים בתקופה.</div>`}`;
+    $("#sfa-r").innerHTML = `<header class="sf-rep-h"><b>${h(STORE.name)}</b> · טפסים חתומים <span class="num" style="white-space:nowrap">${L.dmy(f)}–${L.dmy(t)}</span> · <span class="num">${(data || []).length}</span> טפסים</header>
+      ${L.newestFirst(data).map(e => `<article class="sf-rep${e.has_deviation ? " dev" : ""}"><div class="sf-rep-t"><b>${h(e.template_snapshot.title || e.template_snapshot.short)}</b><span class="num">מס' ${e.no} · ${L.dmy(e.for_date)}</span></div>
+        <pre class="sf-text">${L.textHtml(e.text_render)}</pre>${e.has_deviation ? `<span class="tag warn">היתה חריגה</span>` : ""}</article>`).join("") || `<div class="empty">אין טפסים חתומים בתקופה.</div>`}`;
   };
   const links = async () => {
     const {data} = await sb.rpc("safety_audit_links", {p_store: STORE.id});
