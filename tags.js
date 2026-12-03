@@ -344,17 +344,14 @@ document.addEventListener("keydown", e => {
 /* opts.nfc – כפתור "הצמד לתג" ושורת האבחון. רק במסכי התגים; בייצור/קבלה/מלאי/בטיחות – לא (אפי 03/12). */
 function camBox(host, onCode, hint, opts = {}) {
   camStop();
-  const wedge = wedgeOn(), kbd = camPref.get("kbd") === "1";
+  const wedge = wedgeOn();
   // הכול בתוך עטיפה אחת: מסך הייצור מעביר את ילדי המכולה למכולה חדשה בכל ציור מחדש, והעטיפה עוברת שלמה
-  // אפי 03/12 (.15): במסופון הסריקה לא נקלטה, אבל בשדה שנגעו בו – כן. סורקים באנדרואיד מכניסים את הטקסט דרך המקלדת
-  // של המכשיר, רק לשדה עם פוקוס. לכן: שורת מצב שמראה אם השדה מוכן, נגיעה בכל מקום מחזירה אליו, וכפתור "מקלדת".
+  // אפי 03/12 (.15, .17): במסופון הסריקה נקלטת רק בשורת ההקלדה הרגילה כשהסמן בה; בשדה מיוחד (inputmode=none) – לא.
+  // לכן במצב סורק מובנה: שדה אחד – שורת ההקלדה – עם הסמן בה תמיד, ו"פתח מצלמה" לידה. המצלמה לא נפתחת לבד.
   host.innerHTML = `<div class="cam-wrap${wedge ? " wedge" : ""}">
-    ${wedge ? `<div class="scan-w"><form class="scan-f"><input class="scan-in" inputmode="${kbd ? "text" : "none"}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
-        placeholder="סורקים בסורק של המכשיר…" aria-label="סריקה בסורק המובנה"></form>
-      <button class="btn" type="button" data-camopen>פתח מצלמה</button></div>
-      <div class="scan-st"><span class="scan-s"></span><button class="btn scan-kb${kbd ? " on" : ""}" type="button" data-kbd>מקלדת</button></div>` : ""}
     <div class="cam"${wedge ? " hidden" : ""}><video playsinline muted></video><div class="cam-frame"></div><div class="cam-hint">${esc(hint)}</div></div>
-    <form class="cam-man"><input inputmode="numeric" autocomplete="off" placeholder="או להקליד מספר" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button></form>
+    <form class="cam-man"><input class="${wedge ? "scan-in" : ""}" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
+      placeholder="${wedge ? "סורקים או מקלידים" : "או להקליד מספר"}" aria-label="הקלדה ידנית של ברקוד"><button class="btn" type="submit">הוספה</button>${wedge ? `<button class="btn" type="button" data-camopen>פתח מצלמה</button>` : ""}</form>
     <label class="scan-tg"><input type="checkbox"${wedge ? " checked" : ""}> יש לי סורק ברקוד מובנה (מסופון)</label></div>`;
   const el = host.firstElementChild;
   const video = q1("video", el), frame = q1(".cam-frame", el), man = q1(".cam-man", el);
@@ -375,46 +372,30 @@ function camBox(host, onCode, hint, opts = {}) {
   CAM = cam;
   q1(".scan-tg input", el).onchange = e => { camPref.set("wedge", e.target.checked ? "1" : "0"); if (CAM === cam && el.parentNode) camBox(el.parentNode, onCode, hint, opts); };
   if (opts.nfc) nfcButton(el, cam, t => { last = ""; hit(t, "nfc"); }, r => cam.onRaw && cam.onRaw(r));
-  // שדה הסריקה: פוקוס קבוע (בלי לגנוב משדה אחר שהמשתמש בחר), Enter או רצף מהיר ושקט = סריקה
+  // מצב סורק מובנה: שורת ההקלדה היא שדה הסריקה – הסמן בה תמיד (בלי לגנוב משדה אחר שהמשתמש בחר).
+  // Enter (מהסורק) = "הוספה" הרגיל; סורק בלי Enter: רצף מהיר ושקט = סריקה.
   const sin = q1(".scan-in", el);
   if (sin) {
     let t0 = 0, tm = 0;
-    const take = () => { clearTimeout(tm); const v = sin.value.trim(); sin.value = ""; t0 = 0; if (v) hit(v, "wedge"); };
-    q1(".scan-f", el).onsubmit = e => { e.preventDefault(); take(); };
     sin.addEventListener("input", () => {
       const now = performance.now(); if (!t0) t0 = now;
       clearTimeout(tm);
-      tm = setTimeout(() => { const n = sin.value.trim().length; if (n >= 6 && (performance.now() - 180 - t0) / n < 35) take(); else if (!n) t0 = 0; }, 180);
+      tm = setTimeout(() => { const n = sin.value.trim().length; if (n >= 6 && (performance.now() - 180 - t0) / n < 35) man.requestSubmit ? man.requestSubmit() : man.onsubmit(new Event("submit")); t0 = 0; }, 180);
     });
-    const st = q1(".scan-s", el), stw = q1(".scan-st", el);
-    const show = () => {                                                               // שורת מצב: מוכן / לגעת בשדה
-      const ok = document.activeElement === sin;
-      stw.classList.toggle("ok", ok);
-      st.textContent = ok ? "✓ מוכן – סורקים בכפתור של הסורק" : "לגעת בשדה הכתום ואז לסרוק";
-    };
-    const grab = () => { if (CAM === cam && el.isConnected) { sin.focus({preventScroll: true}); show(); } };
+    const grab = () => { if (CAM === cam && el.isConnected) sin.focus({preventScroll: true}); };
     const refocus = () => setTimeout(() => {
       if (CAM !== cam || !el.isConnected) return;
       const a = document.activeElement;
-      if (!a || a === document.body || a === sin) grab(); else show();
+      if (!a || a === document.body || a === sin) grab();
     }, 250);
-    sin.addEventListener("blur", () => { show(); refocus(); });
-    sin.addEventListener("focus", show);
+    sin.addEventListener("blur", refocus);
+    man.addEventListener("submit", () => setTimeout(grab, 0));                         // אחרי כל סריקה – הסמן נשאר בשורה
     el.addEventListener("click", e => { if (!e.target.closest("input,button,select,textarea,label,a")) grab(); });
-    stw.addEventListener("click", e => { if (!e.target.closest("[data-kbd]")) grab(); });
-    // חזרה למסך / לאפליקציה – הפוקוס חוזר לשדה (אם לא נבחר שדה אחר)
+    // חזרה למסך / לאפליקציה – הסמן חוזר לשורה (אם לא נבחר שדה אחר)
     const back = () => { if (CAM !== cam || !el.isConnected) return removeEventListener("focus", back), document.removeEventListener("visibilitychange", back);
                          if (!document.hidden) refocus(); };
     addEventListener("focus", back); document.addEventListener("visibilitychange", back);
-    // "מקלדת": inputmode רגיל, למקרה שהסורק של המכשיר לא כותב לשדה בלי מקלדת, או כדי להקליד ביד. נשמר במכשיר.
-    q1("[data-kbd]", el).onclick = e => {
-      const on = sin.getAttribute("inputmode") === "none";
-      sin.setAttribute("inputmode", on ? "text" : "none"); camPref.set("kbd", on ? "1" : "0");
-      e.currentTarget.classList.toggle("on", on);
-      sin.blur(); sin.focus({preventScroll: true}); show();                            // בתוך הלחיצה – כך המקלדת נפתחת/נסגרת
-    };
     setTimeout(grab, 50);
-    show();
   }
   const off = msg => { q1(".cam", el).classList.add("off"); q1(".cam-hint", el).textContent = msg; };
   if (!window.isSecureContext) { off("המצלמה עובדת רק בחיבור המאובטח (https). אפשר להקליד מספר"); return cam; }
