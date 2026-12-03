@@ -42,7 +42,8 @@
     let html = "", list = false, block = null;
     // ``` … ``` = טקסט להעתקה (הזמנה לוואטסאפ, 0160): כמו שהוא, עם "העתק" ו"שלח בוואטסאפ"
     const flush = () => { if (block) html += `<div class="fr-copy"><pre>${block.join("\n")}</pre><div class="fr-copy-b">` +
-      `<button type="button" class="btn sm" data-frcopy="copy">העתק</button><button type="button" class="btn ghost sm" data-frcopy="wa">שלח בוואטסאפ</button></div></div>`; block = null; };
+      `<button type="button" class="btn sm" data-frcopy="copy">העתק</button><button type="button" class="btn ghost sm" data-frcopy="print">הדפס</button>` +
+      `<button type="button" class="btn ghost sm" data-frcopy="wa">שלח בוואטסאפ</button></div></div>`; block = null; };
     for (const ln of lines) {
       if (/^\s*```/.test(ln)) { if (block) flush(); else { if (list) { html += "</ul>"; list = false; } block = []; } continue; }
       if (block) { block.push(ln); continue; }
@@ -54,6 +55,28 @@
     flush();   // בלוק שעוד לא נסגר (בזמן ההקלדה) – מוצג כבר כבלוק
     return html + (list ? "</ul>" : "");
   }
+  // "הדפס" – עמוד נקי: שורה ראשונה = כותרת, שאר השורות = רשימה ממוספרת (אפי 03/12 – רשימת מוצרים להדפסה)
+  function printList(t) {
+    const rows = t.split("\n").map((s) => s.trim()).filter(Boolean);
+    const e = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const title = rows.length > 1 ? rows.shift() : "";
+    const day = new Date().toLocaleDateString("he-IL");
+    const html = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>${e(title || "רשימה")}</title>` +
+      `<style>@page{margin:14mm}body{font-family:"IBM Plex Sans Hebrew",Arial,sans-serif;color:#111;margin:0;font-size:12.5pt}` +
+      `h1{font-size:17pt;margin:0 0 2mm}.d{color:#62625E;font-size:10pt;margin-bottom:5mm}` +
+      `ol{margin:0;padding-inline-start:9mm;columns:2;column-gap:10mm}li{break-inside:avoid;padding:1.2mm 0;border-bottom:.2mm solid #ddd}` +
+      `@media (max-width:500px){ol{columns:1}}</style></head><body>` +
+      (title ? `<h1>${e(title)}</h1>` : "") + `<div class="d">${e(day)}</div><ol>${rows.map((r) => `<li>${e(r)}</li>`).join("")}</ol>` +
+      `<script>window.onload=()=>{setTimeout(()=>window.print(),150)}<\/script></body></html>`;
+    const w = window.open("", "_blank");
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); return; }
+    // חלון נחסם – הדפסה דרך מסגרת נסתרת
+    const f = document.createElement("iframe");
+    f.style.cssText = "position:fixed;width:0;height:0;border:0;left:0;bottom:0";
+    document.body.appendChild(f);
+    f.contentDocument.open(); f.contentDocument.write(html.replace(/<script>[\s\S]*<\/script>/, "")); f.contentDocument.close();
+    setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 2000); }, 200);
+  }
   // העתקה / וואטסאפ מבלוק ``` – האזנה אחת לכל המסך (גם בבועות שנבנות מחדש)
   if (!window.__frCopy) {
     window.__frCopy = true;
@@ -62,6 +85,7 @@
       if (!b) return;
       const pre = b.closest(".fr-copy").querySelector("pre"), t = pre.textContent.replace(/\s+$/, "");
       if (b.dataset.frcopy === "wa") { window.open("https://wa.me/?text=" + encodeURIComponent(t), "_blank", "noopener"); return; }
+      if (b.dataset.frcopy === "print") { printList(t); return; }
       try { await navigator.clipboard.writeText(t); b.textContent = "הועתק ✓"; setTimeout(() => (b.textContent = "העתק"), 1800); }
       catch (_) { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "סמנו והעתיקו"; }
     });
