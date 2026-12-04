@@ -86,7 +86,16 @@
 .pm-t th{position:sticky;top:0;background:var(--card);padding:6px;border-bottom:1.5px solid var(--ink);font-weight:600;white-space:nowrap;font-size:13px}
 .pm-t td{padding:4px;border-bottom:1px solid var(--rule);vertical-align:top}
 .pm-t input,.pm-t select,.pm-t textarea{min-height:40px;padding:6px;font:inherit;font-size:14px;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);width:100%}
-.pm-t .pm-o{width:52px}.pm-t .pm-n{width:64px}
+.pm-t .pm-n{width:64px}
+/* סדר העבודה – חצים גדולים (כפפות), המספר להצגה בלבד */
+.pm-ord{white-space:nowrap}
+.pm-ord b{display:inline-block;min-width:28px;text-align:center;font-size:18px;vertical-align:middle}
+.pm-ar{width:52px;height:52px;font-size:22px;line-height:1;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);border-radius:var(--r);
+  vertical-align:middle;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+.pm-ar:disabled{opacity:.25;border-color:var(--rule);cursor:default}
+.pm-ar.hold{background:var(--amber);border-color:var(--amber)}
+.pm-t tr.pm-moved td{animation:pmMoved 1.2s ease-out}
+@keyframes pmMoved{from{background:#e8a31740}to{background:transparent}}
 .pm-prod{min-width:180px}.pm-prod select{margin-top:4px}
 .pm-t textarea{min-width:120px;resize:vertical}
 .pm-sum td{background:#e8a31726;font-weight:700}
