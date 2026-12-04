@@ -31,11 +31,11 @@
     if (!u.active) return {c: "", t: "לא במעקב"};
     if (stale) return {c: "bad", t: "לא עונה"};
     if (u.alarm_text) return {c: "bad", t: u.alarm_text};
+    if (L.defrost) return {c: "wait", t: "הפשרה"};      // בהפשרה החום צפוי – גם השרת לא סופר אותו
     if (L.t1 != null && L.t1 > u.hi) {
       const mins = u.hot_since ? Math.round((Date.now() - new Date(u.hot_since)) / 60000) : 0;
       return mins >= u.delay_min ? {c: "bad", t: `חם ${mins} דק׳`} : {c: "wait", t: `מעל הסף ${mins} דק׳`};
     }
-    if (L.defrost) return {c: "wait", t: "הפשרה"};
     return {c: "ok", t: "תקין"};
   }
 
@@ -76,7 +76,6 @@
     try { await load(); }
     catch (e) { if (!quiet) v.innerHTML = `<h2>${esc(T("קירור"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
     if (!/^#cooling$/.test(location.hash)) return;
-    if (quiet && C.edit) { const lb = $("#coolLive"); if (lb) lb.innerHTML = liveBadge(); return; }   // לא לדרוס עריכת שמות
     const us = C.data.units || [];
     if (!us.length) {
       v.innerHTML = `<h2>${esc(T("קירור"))}</h2><p class="mut">${esc(T("עוד לא הגיעו קריאות מהמחשב בחנות. החבילה \"קירור\" בסוכן צריכה להיות דלוקה."))}</p>`;
@@ -87,45 +86,17 @@
     const sum = nBad ? `<b class="cool-sum bad">${nBad} ${esc(T(nBad === 1 ? "חדר דורש טיפול" : "חדרים דורשים טיפול"))}</b>`
               : `<b class="cool-sum ok">${esc(T("כל החדרים תקינים"))}</b>`;
     const open = (C.data.alerts || []).filter(a => a.status !== "closed");
-    v.innerHTML = `<div class="cool-head"><h2>${esc(T("קירור"))}</h2>
-        ${C.data.manage ? `<button class="btn ghost" id="coolNames">${esc(T(C.edit ? "סיום" : "שמות החדרים"))}</button>` : ""}</div>
-      <p class="cool-top">${sum}<span class="mut">${us.length} ${esc(T("חדרים"))}${nWait ? " · " + nWait + " " + esc(T("בהמתנה")) : ""}</span><span id="coolLive" class="cool-livebox">${liveBadge()}</span></p>
-      ${C.edit ? `<p class="cool-note">${esc(T("כתבו לכל בקר את שם המקרר. נשמר מיד כשיוצאים מהתיבה."))}</p>` : ""}
-      ${open.length && !C.edit ? `<div class="cool-alerts">${open.map(a => `<div class="cool-al ${a.level === "fail" ? "bad" : "wait"}"><b>${esc(a.detail)}</b><span class="mut num">${esc(hm(a.at))}</span></div>`).join("")}</div>` : ""}
-      <div class="cool-grid${C.edit ? " editing" : ""}">${us.map((u, i) => card(u, st[i])).join("")}</div>
+    v.innerHTML = `<div class="cool-head"><h2>${esc(T("קירור"))}</h2></div>
+      <p class="cool-top">${sum}<span class="mut">${us.length} ${esc(T("חדרים"))}${nWait ? " · " + esc(T("בהמתנה")) + ": " + us.map((u, i) => st[i].c === "wait" ? esc(u.name) + " (" + esc(T(st[i].t)) + ")" : "").filter(Boolean).join(", ") : ""}</span><span id="coolLive" class="cool-livebox">${liveBadge()}</span></p>
+      ${open.length ? `<div class="cool-alerts">${open.map(a => `<div class="cool-al ${a.level === "fail" ? "bad" : "wait"}"><b>${esc(a.detail)}</b><span class="mut num">${esc(hm(a.at))}</span></div>`).join("")}</div>` : ""}
+      <div class="cool-grid">${us.map((u, i) => card(u, st[i])).join("")}</div>
       <p class="mut cool-foot">${esc(T("הנתונים מהבקרים עצמם דרך המחשב בחנות: כל דקה לשמירה, וכל כמה שניות כשהמסך פתוח. קו מקווקו = הסף שלנו להתראת חם."))}</p>`;
-    const nb = $("#coolNames");
-    if (nb) nb.onclick = () => { C.edit = !C.edit; listView(); };
-    if (C.edit) bindNames();
-  }
-
-  function bindNames() {
-    document.querySelectorAll(".cool-rename").forEach(inp => {
-      const save = async () => {
-        const n = inp.value.trim(), u = +inp.dataset.unit, old = inp.dataset.old;
-        if (!n || n === old) { inp.value = old; return; }
-        const msg = inp.parentElement.querySelector(".cool-rn-msg");
-        inp.disabled = true;
-        try {
-          await rpc("cooling_unit_rename", {p_store: STORE.id, p_unit: u, p_name: n});
-          inp.dataset.old = n; msg.textContent = T("נשמר ✓"); msg.className = "cool-rn-msg ok";
-          const x = (C.data.units || []).find(z => z.unit === u); if (x) x.name = n;
-        } catch (e) { msg.textContent = e.message; msg.className = "cool-rn-msg bad"; inp.value = old; }
-        inp.disabled = false;
-      };
-      inp.onchange = save;
-      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } };
-    });
   }
 
   function card(u, s) {
     const L = u.last || {};
     const outs = Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1));
     const door = L.inputs != null && (L.inputs >> 2 & 1);
-    if (C.edit) return `<div class="cool-card cool-editing">
-      <label class="cool-rn"><span class="mut num">${esc(T("בקר"))} ${u.unit} · ${esc(T(KIND[u.kind] || "—"))} · ${deg(L.t1)}</span>
-        <input class="cool-rename" data-unit="${u.unit}" data-old="${esc(u.name)}" value="${esc(u.name)}" maxlength="40" placeholder="${esc(T("למשל: מקרר בשר טרי"))}">
-        <span class="cool-rn-msg"></span></label></div>`;
     return `<a class="cool-card ${s.c}" href="#cooling:${u.unit}">
       <div class="cool-h"><b class="cool-name">${esc(u.name)}</b><span class="pill cool-st">${esc(T(s.t))}</span></div>
       <div class="cool-t num">${deg(L.t1)}</div>
@@ -285,7 +256,7 @@
     const a = C.data ? ageSec() : null, fresh = a != null && a <= 60;
     if (!fresh && Date.now() - (C.lastRefresh || 0) < 30000) return;
     const ae = document.activeElement;
-    if (ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && !ae.classList.contains("cool-rename")) return;   // לא לדרוס עריכה
+    if (ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;   // לא לדרוס עריכה
     C.lastRefresh = Date.now();
     const u = location.hash.split(":")[1];
     u ? oneView(u, true) : listView(true);
@@ -296,7 +267,6 @@
   }
   function view(arg) {
     stop();
-    C.edit = false;
     C.lastRefresh = Date.now();
     C.onVis = () => { if (visible() && onCooling()) { askLive(); tick(); } };
     document.addEventListener("visibilitychange", C.onVis);
