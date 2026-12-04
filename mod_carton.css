@@ -1,0 +1,96 @@
+/* שולחן עגול – עמדת שקילת קרטונים (mod_carton). מסך מגע: כפתורים 64px לפחות, מספרים גדולים, ענבר רק לפעולה הבאה. */
+.crt{display:grid;gap:12px}
+.crt h3{margin:10px 0 2px}
+.crt .btn{min-height:64px;font-size:18px}
+.crt .btn.ghost{border-color:var(--rule);border-width:1.5px}
+.crt .btn.huge{min-height:88px;font-size:26px;font-weight:700}
+.crt .btn.crt-lg{min-height:72px;font-size:20px;display:grid;place-items:center;text-decoration:none}
+.crt .btn.sq{width:64px;min-width:64px;padding:0;font-size:30px;font-family:var(--f-n)}
+.crt .btn:disabled{opacity:.35;cursor:default}
+.crt-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.crt-chip{display:flex;align-items:center;gap:8px;border:1px solid var(--rule);border-radius:var(--r);padding:8px 12px;background:var(--card);cursor:pointer;font-size:15px}
+.crt-search{display:flex;gap:8px}
+.crt-search input{font-size:22px;min-height:64px}
+.crt-search .btn{width:auto;min-width:110px}
+.crt-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
+.crt-tile{display:grid;gap:4px;align-content:start;text-align:start;min-height:96px;padding:12px 14px;background:var(--card);border:1.5px solid var(--ink);
+  border-radius:var(--r);cursor:pointer;color:inherit;font:inherit}
+.crt-tile b{font-size:18px;line-height:1.2}
+.crt-pend{font-size:14px;color:var(--ink);background:var(--amber);padding:2px 6px;justify-self:start;border-radius:var(--r)}
+.crt-today{font-size:15px}
+.crt-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px}
+.crt-prod{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.crt-prod h2{margin:0}
+.crt-step{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:700;flex-wrap:wrap}
+.crt-step>.num{display:inline-grid;place-items:center;width:40px;height:40px;background:var(--ink);color:var(--paper);border-radius:var(--r)}
+.crt-step .btn{width:auto;min-height:48px;font-size:15px}
+/* המשקל */
+.crt-w{background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.crt-wv{font-size:44px;font-weight:600;direction:ltr}
+.crt-w.crt-lg .crt-wv{font-size:min(22vw,120px);line-height:1}
+.crt-ws{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.crt-dot{width:16px;height:16px;border-radius:50%;background:var(--ink-2);display:inline-block;flex:none}
+.crt-dot.ok{background:var(--ok)}.crt-dot.wait{background:var(--wait)}.crt-dot.bad{background:var(--bad)}
+.crt-mockbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px dashed var(--rule);padding:8px;border-radius:var(--r)}
+.crt-mockbar .btn{width:auto;min-height:48px;font-size:15px}
+.crt-hint{min-height:1.4em}
+.crt-types{display:flex;flex-wrap:wrap;gap:6px}
+.crt-type{min-height:56px;padding:8px 16px;border:1.5px solid var(--rule);background:var(--card);border-radius:var(--r);cursor:pointer;font:inherit;color:inherit}
+.crt-type.on{border-color:var(--ink);background:var(--ink);color:var(--paper)}
+/* ממתין לאריזה */
+.crt-pbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;background:var(--card);border:1.5px solid var(--amber);border-inline-start:8px solid var(--amber);
+  border-radius:var(--r);padding:10px 14px;font-size:18px}
+.crt-pbar.ok{border-color:var(--ok)}
+.crt-pbar .btn{width:auto;min-height:48px;font-size:15px;margin-inline-start:auto}
+.crt-left{font-size:18px}
+/* מגשים */
+.crt-trays{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:20px}
+.crt-trays .btn{width:auto}
+.crt-n{font-size:40px;min-width:60px;text-align:center}
+.crt-trays .pill.wait{background:var(--amber);color:var(--amber-ink)}
+/* סגירה */
+.crt-net{font-size:22px}
+.crt-net b{font-size:34px}
+.crt-dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.crt-date{background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:12px;cursor:pointer;display:grid;gap:2px}
+.crt-date.need{border-color:var(--bad);border-width:3px}
+.crt-dv{font-size:44px;font-weight:600;direction:ltr;text-align:start}
+.crt-date .sm{font-size:14px}
+.crt-ok{display:flex;align-items:center;gap:14px;font-size:22px;font-weight:700;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:14px;cursor:pointer}
+.crt-ok input{width:36px;height:36px;min-height:0;accent-color:var(--ok)}
+.crt-chk{font-size:18px;font-weight:700;padding:10px 14px;border-radius:var(--r);border:1px solid var(--rule);min-height:48px}
+.crt-chk.ok{color:var(--ok);border-color:var(--ok)}.crt-chk.bad{color:var(--bad);border-color:var(--bad)}.crt-chk.wait{color:var(--ink-2)}
+.crt-dpick{display:flex;gap:8px;align-items:center}
+.crt-dpick input{font-size:24px;min-height:64px}
+.crt-quick{display:flex;flex-wrap:wrap;gap:6px}
+.crt-quick .btn{width:auto;min-width:72px}
+.state.crt-lg{font-size:24px;padding:12px;border:1.5px solid currentColor;border-radius:var(--r)}
+/* יציאת קרטון */
+.crt-ocard{gap:10px}
+.crt-oh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:22px}
+.crt-ofacts{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:18px}
+.crt-ofacts b{font-size:24px}
+.crt-obtns{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+#crt-oref{display:flex;gap:8px}#crt-oref .btn{width:auto;min-width:120px}
+.crt-tbl{width:100%;border-collapse:collapse;font-size:15px}
+.crt-tbl td{border-bottom:1px solid var(--rule);padding:6px 4px;vertical-align:middle}
+.crt-tbl.lg td{padding:10px 4px;font-size:17px}
+.crt-tbl tr.x td{color:var(--ink-2);text-decoration:line-through}
+.crt-tbl tr.tot td{font-weight:700;border-bottom:0}
+.crt-tbl .btn{width:auto;min-height:48px;font-size:15px;margin:2px}
+/* סיום אריזה */
+.crt-parts{display:grid;gap:8px}
+.crt-part{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:8px 12px;font-size:19px}
+.crt-part>span:first-child{min-width:190px;font-weight:600}
+.crt-part .btn{width:auto}
+.crt-part b{font-size:30px;min-width:48px;text-align:center}
+.crt-kg{width:120px;min-height:56px;font-size:20px}
+/* הגדרות */
+.crt-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.crt-row .btn{width:auto}
+.crt-row input{flex:1;min-width:160px}
+.crt-form{display:grid;gap:8px;margin:8px 0}
+.crt-form label{display:grid;gap:4px;font-size:14px}
+.crt-form .btn{width:auto;justify-self:start}
+.crt-form select{min-height:48px;font:inherit;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink)}
+@media (max-width:600px){.crt-dates{grid-template-columns:1fr}.crt-dv{font-size:36px}}
