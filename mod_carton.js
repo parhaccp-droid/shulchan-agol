@@ -34,11 +34,10 @@ if (typeof registerModule === "function") (() => {
     },
     on(f) { this.listeners.add(f); return () => this.listeners.delete(f); },
     emit() {
+      // יציב = המשקל לא זז יותר מ-±2 ג' מהרגע שהשתנה, לפחות stable_ms
       const now = Date.now(), ms = (HOME && HOME.cfg && +HOME.cfg.stable_ms) || 1500;
-      this.hist.push([now, this.g]); this.hist = this.hist.filter(h => now - h[0] <= ms + 200);
-      const span = this.hist.length ? Math.max(...this.hist.map(h => h[1])) - Math.min(...this.hist.map(h => h[1])) : 99;
-      const old = this.hist.length && now - this.hist[0][0] >= ms - 50;
-      this.stable = this.dev !== false && old && span <= 2;
+      if (this.ref == null || Math.abs(this.g - this.ref) > 2) { this.ref = this.g; this.since = now; }
+      this.stable = this.dev !== false && now - this.since >= ms;
       this.listeners.forEach(f => { try { f(); } catch (e) { /* מסך שנסגר */ } });
     },
     set(g, devStable) { this.g = Math.round(g); this.dev = devStable; this.at = Date.now(); this.emit(); },
@@ -251,46 +250,216 @@ if (typeof registerModule === "function") (() => {
   }
 
   /* =================================================================================
-     מסך 1 – איזה מוצר?
+     מסך העמדה – הכול במסך אחד (אפי 04/12):
+     למעלה תמיד: נטו, התחתית (טרה), מגשים, צפי לאריזה. למטה: המוצר, המגש, התאריכים, הדפסה.
+     אין סוגי קרטון ואין שקילת סגירה – הנטו נקבע ברגע שמסיימים למלא.
      ================================================================================= */
-  async function homeView() {
-    const v = $("#v"); F = null;
-    v.innerHTML = `<div class="crt"><div class="crt-head"><h2>${esc(T("עמדת קרטונים"))}</h2><div id="crt-chip"></div></div><p class="state wait">${esc(T("טוען…"))}</p></div>`;
-    try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    ensureBlock(); flushQueue();
+  let OFF_TICK = null;
+  const bottom = () => LS.get("bottom", null);                // {g} – התחתית שעל המשקל (טרה), נשמרת בעמדה
+  const trayG = () => (F && F.info && F.info.tare && F.info.tare.g != null ? +F.info.tare.g : null);
+  const inCarton = () => { const b = bottom(); return b ? SC.g - b.g : null; };
+  function productNet() {
+    const c = inCarton(); if (c == null) return null;
+    const tg = trayG();
+    return c - (F && !F.no_trays && F.tray_n && tg ? F.tray_n * tg : 0);
+  }
+  function trayModel() {
+    const i = F.info, tr = i.tray || {};
+    const c = tr.cartons || {}, l = tr.labels || {};
+    let avg = null, cv = null, src = "";
+    if (c.n >= 3 && c.avg_g) { avg = +c.avg_g; cv = c.cv; src = T("מהקרטונים האחרונים"); }
+    else if (l.n >= 3 && l.avg_g) { avg = +l.avg_g; cv = l.cv; src = T("ממדבקות מכונת האריזה"); }
+    else if (tr.recipe_g) { avg = +tr.recipe_g; src = T("מהמתכון"); }
+    return {tareG: trayG(), avg, cv: cv == null ? null : +cv, src};
+  }
+  function guess(cartonG) {
+    const m = trayModel(); if (!m.avg || cartonG <= 0) return null;
+    const x = cartonG / (m.avg + (m.tareG || 0)), n = Math.max(1, Math.round(x)), frac = x - Math.floor(x);
+    return {n, alt: frac >= 0.35 && frac <= 0.65 ? (frac >= .5 ? n - 1 : n + 1) : null,
+            unsure: (m.cv != null && m.cv > 0.15) || (frac >= 0.35 && frac <= 0.65)};
+  }
+  function newF(info) {
+    return {plu: +info.plu, info, tray_n: null, tray_src: null, unsure: false, alt: null, client_id: uuid(),
+            no_trays: !!(info.settings && info.settings.no_trays), had: !!(info.pending && info.pending.mode !== "none"),
+            dates: {produced: info.dates.produced, expires: info.dates.expires, src: info.dates.source || {}, ok: false},
+            last: null, waitEmpty: false, lastNet: 0};
+  }
+
+  async function stationView(plu) {
+    const v = $("#v");
+    if (!HOME || !v.querySelector(".crt-st")) v.innerHTML = `<p class="state wait">${esc(T("טוען…"))}</p>`;
+    if (!HOME) {
+      try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+      ensureBlock(); flushQueue();
+    }
+    if (plu) {
+      let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+      if (F && F.plu === +plu) F.info = info; else F = newF(info);
+    } else F = null;
+    v.innerHTML = `<div class="crt crt-st">
+      <div class="crt-top" id="crt-top"></div>
+      <div id="crt-main" class="crt-main"></div>
+      <div class="crt-foot">
+        <a class="btn ghost" href="#carton:out">${esc(T("יציאת קרטון"))}</a>
+        <a class="btn ghost" href="#carton:day">${esc(T("קרטוני היום / הדפס שוב"))}</a>
+        ${F && F.had ? `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>` : ""}
+        <a class="btn ghost" href="#carton:set">${esc(T("ראש השקילה"))}</a></div></div>`;
+    drawTop(); drawMain();
+    if (OFF_TICK) OFF_TICK();
+    const off = OFF_TICK = SC.on(() => { if (!$("#crt-top")) { OFF_TICK = null; return off(); } tick(); });
+    tick();
+  }
+
+  // ---------- הפס העליון: נבנה פעם אחת, המספרים מתעדכנים ב-tick ----------
+  function drawTop() {
+    const top = $("#crt-top"); if (!top) return;
+    const prod = !!F, trays = prod && !F.no_trays;
+    top.innerHTML = `
+      <div class="crt-cell crt-cnet"><div class="k">${esc(prod ? T("נטו מוצר") : T("נטו בקרטון"))}</div>
+        <div class="num crt-big" id="crt-net">—</div>
+        <div class="crt-ws"><span id="crt-st" class="crt-dot"></span><span id="crt-stt"></span><span class="mut" id="crt-gr"></span></div></div>
+      <div class="crt-cell"><div class="k">${esc(T("תחתית הקרטון (טרה)"))}</div>
+        <div class="crt-cv"><b class="num" id="crt-bot">—</b><button class="btn amber" id="crt-tare">${esc(T("טרה"))}</button></div></div>
+      ${trays ? `<div class="crt-cell"><div class="k">${esc(T("מגשים"))} <span id="crt-trp"></span></div>
+        <div class="crt-cv crt-trays-row"><button class="btn ghost sq" id="crt-tm">−</button><b class="num crt-n" id="crt-trn">—</b><button class="btn ghost sq" id="crt-tp">+</button></div>
+        <div id="crt-alt"></div></div>` : ""}
+      ${prod && F.had ? `<div class="crt-cell crt-fc"><div class="k">${esc(T("צפי לאריזה"))}</div><div id="crt-fc" class="crt-fcv"></div></div>` : ""}
+      <div id="crt-mock" class="crt-mockw"></div>`;
+    const m = $("#crt-mock"); if (SC.mock) { m.innerHTML = mockHtml();
+      m.querySelectorAll("[data-mk]").forEach(b => b.onclick = () => SC.set(b.dataset.mk === "z" ? 0 : Math.max(0, SC.g + +b.dataset.mk), null)); }
+    $("#crt-tare").onclick = () => {
+      if (!SC.live() || !SC.stable) return say(T("צריך משקל יציב"));
+      if (SC.g > (+HOME.cfg.zero_max_g || 3000) && !confirm(T("{0} ג' על המשקל – זו באמת רק תחתית ריקה?", [SC.g]))) return;
+      LS.set("bottom", {g: SC.g, at: Date.now()});
+      if (F) { F.waitEmpty = false; F.tray_src = null; }
+      tick();
+    };
+    if (trays) {
+      const setN = d => { F.tray_n = Math.max(0, (F.tray_n || 0) + d); F.tray_src = "manual"; tick(); };
+      $("#crt-tm").onclick = () => setN(-1); $("#crt-tp").onclick = () => setN(1);
+    }
+  }
+  function tick() {
+    const live = SC.live(), b = bottom();
+    const st = $("#crt-st"), stt = $("#crt-stt"); if (!st) return;
+    st.className = "crt-dot " + (!live ? "bad" : SC.stable ? "ok" : "wait");
+    stt.textContent = !live ? (SC.err || T("ראש השקילה לא מחובר")) : SC.stable ? T("יציב") : T("לא יציב");
+    $("#crt-bot").textContent = b ? b.g + " " + T("ג'") : T("לא נעשתה");
+    const c = inCarton();
+    // מגשים: ניחוש מהמשקל, אלא אם העובד שינה
+    if (F && !F.no_trays && F.tray_src !== "manual") {
+      const g = c != null && c > 0 && !F.waitEmpty ? guess(c) : null;
+      F.tray_n = g ? g.n : (c != null && c <= 20 ? 0 : F.tray_n); F.tray_src = g ? "guess" : null; F.unsure = !!(g && g.unsure); F.alt = g && g.alt;
+    }
+    const net = F ? productNet() : c;
+    $("#crt-net").textContent = !live || c == null ? "—" : kg3(net);
+    $("#crt-gr").textContent = F && !F.no_trays && F.tray_n && trayG() && c != null
+      ? " · " + T("בקרטון {0} − מגשים {1}", [kg3(c), kg3(F.tray_n * trayG())]) : "";
+    if (F && !F.no_trays) {
+      $("#crt-trn").textContent = F.tray_n ?? "—";
+      $("#crt-trp").innerHTML = F.tray_src === "guess" ? `<span class="pill ${F.unsure ? "wait" : ""}">${esc(F.unsure ? T("ניחוש – לספור") : T("ניחוש"))}</span>` : "";
+      const alt = $("#crt-alt");
+      const want = F.tray_src === "guess" && F.alt ? String(F.alt) : "";
+      if (alt.dataset.v !== want) { alt.dataset.v = want;
+        alt.innerHTML = want ? `<button class="btn ghost" id="crt-altb">${esc(T("או {0}?", [want]))}</button>` : "";
+        if (want) $("#crt-altb").onclick = () => { F.tray_n = +want; F.tray_src = "manual"; tick(); }; }
+    }
+    // צפי לאריזה – מתעדכן לפי הקרטון שעל המשקל
+    const fc = $("#crt-fc");
+    if (fc && F) {
+      const p = F.info.pending || {}, packing = !F.waitEmpty && c != null && c > 20;
+      if (!p.mode || p.mode === "none") fc.innerHTML = `<b class="ok-t">${esc(T("נארז כולו ✓"))}</b>`;
+      else {
+        const nLeft = Math.max(0, p.n - (packing ? (F.tray_n || 0) : 0));
+        const kgLeft = Math.max(0, p.kg * 1000 - (packing && net > 0 ? net : 0));
+        fc.innerHTML = p.mode === "trays"
+          ? `<b class="num">${nLeft}</b> ${esc(T("מגשים"))}<div class="mut sm">${esc(T("מתוך {0}", [p.n]))}</div>`
+          : `<b class="num">${kg3(kgLeft)}</b> ${esc(T("ק\"ג"))} · <span class="num">${nLeft}</span> ${esc(T("מגשים"))}<div class="mut sm">${esc(T("מתוך {0} ק\"ג", [kg3(p.kg * 1000)]))}</div>`;
+      }
+    }
+    // אחרי הדפסה: מחכים שהקרטון יורד מהמשקל (לא להדפיס את אותו קרטון פעמיים)
+    if (F && F.waitEmpty && c != null && c < Math.max(100, F.lastNet * 0.3)) F.waitEmpty = false;
+    printState();
+  }
+  function printState() {
+    const btn = $("#crt-print-b"), h = $("#crt-ph"); if (!btn || !F) return;
+    const net = productNet(), d = F.dates;
+    const why = !SC.live() ? T("ראש השקילה לא מחובר")
+      : !bottom() ? T("שים תחתית קרטון ריקה ולחץ טרה")
+      : F.waitEmpty ? T("הודפס ✓ – הורד את הקרטון ושים תחתית חדשה")
+      : !(net > 0) ? T("מלא את הקרטון")
+      : !SC.stable ? T("מחכה למשקל יציב…")
+      : !d.produced || !d.expires ? T("חסר תאריך – לגעת בתאריך כדי לבחור")
+      : !d.ok ? T("לסמן ש\"התאריכים נכונים\"")
+      : "";
+    btn.disabled = !!why || btn.dataset.busy === "1";
+    h.textContent = why;
+  }
+
+  // ---------- החלק התחתון: מוצר / חיפוש ----------
+  function drawMain() {
+    const box = $("#crt-main"); if (!box) return;
+    if (!F) return drawPick(box);
+    const i = F.info, d = F.dates, tr = i.tare || {};
+    const trayLine = F.no_trays
+      ? `<span>${esc(T("בלי מגשים (תפזורת)"))}</span> <button class="btn ghost" id="crt-wt">${esc(T("עם מגשים"))}</button>`
+      : tr.g != null
+        ? `<span>${esc(T("מגש"))}${tr.tray_name ? `: <b data-noi18n>${esc(tr.tray_name)}</b>` : ""} · <span class="num">${+tr.g}</span> ${esc(T("ג'"))}</span>
+           <span class="mut">${esc(tr.source === "catalog" ? T("מכרטיס המוצר") : T("נשקל בעמדה"))}</span>
+           ${tr.source === "station" && HOME.admin ? `<button class="btn ghost" id="crt-tw">${esc(T("שקול שוב"))}</button>` : ""}
+           <button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`
+        : `<span class="bad-t">${esc(T("משקל מגש ריק לא ידוע"))}${tr.tray_name ? ` (<span data-noi18n>${esc(tr.tray_name)}</span>)` : ""} – ${esc(T("הנטו כולל את המגשים"))}</span>
+           <button class="btn amber" id="crt-tw">${esc(T("שקול מגש ריק"))}</button><button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`;
+    box.innerHTML = `
+      <div class="crt-prod"><h2 data-noi18n>${esc(i.name)}</h2><span class="num mut">${F.plu}</span>
+        ${i.kosher ? `<span class="pill">${esc(i.kosher)}</span>` : ""}${i.storage ? `<span class="pill">${esc(i.storage)}</span>` : ""}
+        ${i.batch ? `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(i.batch.batch_no)}</span></span>` : ""}
+        <a class="btn ghost crt-other" href="#carton">${esc(T("מוצר אחר"))}</a></div>
+      ${F.last ? `<div class="state ok crt-lastp">${esc(T("הודפס ✓ קרטון"))} <span class="num">${String(F.last.serial).padStart(8, "0")}</span> · <span class="num">${kg3(F.last.net_g)}</span> ${esc(T("ק\"ג"))}${F.last.tray_n ? ` · <span class="num">${F.last.tray_n}</span> ${esc(T("מגשים"))}` : ""}${F.last.offline ? " · " + esc(T("בלי רשת – יישלח כשהרשת תחזור")) : ""}</div>` : ""}
+      <div class="crt-tray">${trayLine}</div><div id="crt-twp"></div>
+      <div class="crt-dates">
+        <div class="crt-date" data-k="produced"><div class="mut">${esc(T("תאריך ייצור"))}</div><div class="num crt-dv">${dmy(d.produced)}</div>
+          <div class="mut sm">${esc(srcText(d.src.produced))}</div></div>
+        <div class="crt-date ${d.expires ? "" : "need"}" data-k="expires"><div class="mut">${esc(T("לשימוש עד"))}</div><div class="num crt-dv">${dmy(d.expires)}</div>
+          <div class="mut sm">${esc(d.expires ? srcText(d.src.expires) : T("חובה – אין ימי תוקף בכרטיס המוצר"))}</div></div>
+      </div>
+      <label class="crt-ok"><input type="checkbox" id="crt-dok" ${d.ok ? "checked" : ""}> ${esc(T("התאריכים נכונים"))}</label>
+      <button class="btn amber huge" id="crt-print-b" disabled>${esc(T("הדפס מדבקה"))}</button>
+      <div class="crt-hint mut" id="crt-ph"></div>`;
+    box.querySelectorAll(".crt-date").forEach(b => b.onclick = () => pickDate(b.dataset.k));
+    $("#crt-dok").onchange = e => { F.dates.ok = e.target.checked; printState(); };
+    const nt = $("#crt-nt"); if (nt) nt.onclick = () => { F.no_trays = true; F.tray_n = null; F.tray_src = "none"; drawTop(); drawMain(); tick(); };
+    const wt = $("#crt-wt"); if (wt) wt.onclick = () => { F.no_trays = false; F.tray_src = null; drawTop(); drawMain(); tick(); };
+    const tw = $("#crt-tw"); if (tw) tw.onclick = trayWeigh;
+    $("#crt-print-b").onclick = () => {
+      if (F.tray_src === "guess" && F.unsure && !confirm(T("מספר המגשים הוא ניחוש לא בטוח ({0}). ספרת? לאשר?", [F.tray_n]))) return;
+      const c = F.info.tray && F.info.tray.cartons, net = productNet();
+      if (c && c.n >= 3 && c.avg_g && F.tray_n && (net / F.tray_n > 2 * c.avg_g || net / F.tray_n < c.avg_g / 2)
+          && !confirm(T("המשקל רחוק מאוד מהרגיל למוצר הזה. בטוח?"))) return;
+      doPrint();
+    };
+    printState();
+  }
+  async function drawPick(box) {
     const q = LS.get("queue", []);
     const tile = (p, extra) => `<button class="crt-tile" data-plu="${p.plu}"><b data-noi18n>${esc(p.name || p.plu)}</b><span class="num mut">${p.plu}</span>${extra || ""}</button>`;
     const pend = HOME.pending.map(p => tile(p, `<span class="crt-pend">${esc(T("ממתין"))}: <span class="num">${p.mode === "trays" ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</span>${p.old_n ? ` · <span class="mut">${esc(T("כולל מאתמול"))}</span>` : ""}</span>`));
     const seen = new Set(HOME.pending.map(p => p.plu));
     const bat = HOME.batches.filter(b => !seen.has(b.plu) && (seen.add(b.plu), true)).map(b => tile(b, `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(b.batch_no)}</span></span>`));
     const rec = HOME.recent.filter(r => !seen.has(r.plu)).map(r => tile(r));
-    v.innerHTML = `<div class="crt">
-      <div class="crt-head"><h2>${esc(T("עמדת קרטונים"))}</h2><div class="crt-chip" id="crt-chip"></div></div>
+    box.innerHTML = `
       <form id="crt-f" class="crt-search"><input id="crt-q" autocomplete="off" placeholder="${esc(T("סרוק מגש / קוד / שם מוצר"))}"><button class="btn">${esc(T("חפש"))}</button></form>
       <div id="crt-res"></div>
       ${q.length ? `<p class="state wait">${esc(T("{0} קרטונים ממתינים לשליחה (בלי רשת)", [q.length]))} <button class="btn ghost" id="crt-fl">${esc(T("שלח עכשיו"))}</button></p>` : ""}
       ${pend.length ? `<h3>${esc(T("ממתין לאריזה"))}</h3><div class="crt-tiles">${pend.join("")}</div>` : ""}
       ${bat.length ? `<h3>${esc(T("נארזו היום"))}</h3><div class="crt-tiles">${bat.join("")}</div>` : ""}
       ${rec.length ? `<h3>${esc(T("אחרונים בעמדה"))}</h3><div class="crt-tiles">${rec.join("")}</div>` : ""}
-      <div class="crt-today mut">${esc(T("היום"))}: <span class="num">${HOME.today_n}</span> ${esc(T("קרטונים"))} · <span class="num">${kg3(HOME.today_kg * 1000)}</span> ${esc(T("ק\"ג"))}</div>
-      <div class="crt-actions">
-        <a class="btn ghost crt-lg" href="#carton:out">${esc(T("יציאת קרטון"))}</a>
-        <a class="btn ghost crt-lg" href="#carton:day">${esc(T("קרטוני היום / הדפס שוב"))}</a>
-        ${HOME.admin ? `<a class="btn ghost crt-lg" href="#carton:set">${esc(T("הגדרות העמדה"))}</a>` : ""}
-      </div></div>`;
-    chip();
-    const inp = v.querySelector("#crt-q"); setTimeout(() => inp.focus(), 50);
-    v.querySelector("#crt-f").onsubmit = async e => { e.preventDefault(); await onInput(inp.value); inp.select(); };
+      <div class="crt-today mut">${esc(T("היום"))}: <span class="num">${HOME.today_n}</span> ${esc(T("קרטונים"))} · <span class="num">${kg3(HOME.today_kg * 1000)}</span> ${esc(T("ק\"ג"))}</div>`;
+    const inp = box.querySelector("#crt-q"); setTimeout(() => inp.focus(), 50);
+    box.querySelector("#crt-f").onsubmit = async e => { e.preventDefault(); await onInput(inp.value); inp.select(); };
     inp.oninput = () => { if (!/^\d+$/.test(inp.value.trim()) && inp.value.trim().length >= 2) search(inp.value.trim()); };
-    v.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu));
-    const fl = v.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); homeView(); };
-  }
-  function chip() {
-    const c = $("#crt-chip"); if (!c) return;
-    const draw = () => { const el = $("#crt-chip"); if (!el) return off();
-      el.innerHTML = `<span class="crt-dot ${SC.live() ? (SC.stable ? "ok" : "wait") : "bad"}"></span>${SC.live() ? `<span class="num">${kg3(SC.g)}</span>` : esc(T("משקל לא מחובר"))}`; };
-    const off = SC.on(draw); draw();
-    c.onclick = () => (location.hash = "#carton:set");
+    box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu));
+    const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
   }
   async function search(q) {
     const res = $("#crt-res"); if (!res) return;
@@ -308,134 +477,34 @@ if (typeof registerModule === "function") (() => {
     if (c.q) search(c.q);
   }
 
-  /* =================================================================================
-     מוצר: טעינה ומסך 2 – תחתית
-     ================================================================================= */
-  async function productStart(plu, keep) {
-    const v = $("#v");
-    v.innerHTML = `<p class="state wait">${esc(T("טוען…"))}</p>`;
-    if (!HOME) try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    let info;
-    try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    const old = keep && F && F.plu === +plu ? F : null;
-    const types = HOME.types || [];
-    const typeId = (old && old.type_id) || info.settings.carton_type_id || (types[0] && types[0].id) || null;
-    F = {plu: +plu, info, type_id: typeId, bottom_g: null, net_g: 0, tray_n: null, tray_src: null, client_id: uuid(),
-         dates: old ? old.dates : {produced: info.dates.produced, expires: info.dates.expires, src: info.dates.source || {}, ok: false},
-         no_trays: !!info.settings.no_trays, had: !!(info.pending && info.pending.mode !== "none")};
-    F.dates.ok = false;
-    bottomView();
-  }
-  const typeOf = id => (HOME.types || []).find(t => t.id === id) || null;
-  function pendLine(info, afterG, afterN) {
-    const p = info.pending; if (!p || p.mode === "none") return "";
-    const trays = p.mode === "trays";
-    const left = afterG != null ? `<div class="crt-left">${esc(T("יישאר"))}: <b class="num">${trays ? Math.max(0, p.n - (afterN || 0)) + " " + T("מגשים")
-                     : kg3(Math.max(0, p.kg * 1000 - afterG)) + " " + T("ק\"ג")}</b></div>` : "";
-    return `<div class="crt-pbar"><div>${esc(T("ממתין לאריזה"))}: <b class="num">${trays ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</b>
-      ${p.old_n ? `<span class="mut"> · ${esc(T("כולל {0} מאתמול", [p.old_n]))}</span>` : ""}</div>${left}
-      <a class="btn ghost" href="#carton:close=${info.plu}">${esc(T("סיום אריזה של המוצר"))}</a></div>`;
-  }
-  function prodHead() {
-    return `<div class="crt-prod"><a class="link" href="#carton">${esc(T("← מוצר אחר"))}</a>
-      <h2 data-noi18n>${esc(F.info.name)}</h2><span class="num mut">${F.plu}</span></div>`;
-  }
-  function bottomView() {
-    const v = $("#v"); const cfg = HOME.cfg; const t = typeOf(F.type_id);
-    v.innerHTML = `<div class="crt">${prodHead()}${pendLine(F.info)}
-      <div class="crt-step"><span class="num">1</span> ${esc(T("שים את תחתית הקרטון על המשקל"))}</div>
-      ${(HOME.types || []).length ? `<div class="crt-types">${HOME.types.map(x => `<button class="crt-type ${x.id === F.type_id ? "on" : ""}" data-t="${x.id}">${esc(x.name)}${x.bottom_g ? ` <span class="num mut">${x.bottom_g}${esc(T("ג'"))}</span>` : ""}</button>`).join("")}</div>` : ""}
-      ${scaleHtml()}
-      <div class="crt-hint mut" id="crt-hint">${t && t.bottom_g ? esc(T("תחתית צפויה: {0} ג'", [t.bottom_g])) : ""}</div>
-      <button class="btn amber huge" id="crt-zero" disabled>${esc(T("איפוס"))}</button></div>`;
-    v.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { F.type_id = b.dataset.t; bottomView(); });
-    let stableSince = 0;
-    bindScale(v, null, () => {
-      const btn = $("#crt-zero"); if (!btn) return;
-      const ok = SC.live() && SC.stable && SC.g >= 0 && SC.g <= (+cfg.zero_max_g || 3000);
-      btn.disabled = !ok;
-      if (ok && cfg.auto_zero) { stableSince = stableSince || Date.now(); if (Date.now() - stableSince > 2000) zero(); } else stableSince = 0;
-    });
-    const zero = () => { if (!$("#crt-zero")) return; F.bottom_g = SC.g; fillView(); };
-    $("#crt-zero").onclick = zero;
-  }
-
-  /* =================================================================================
-     מסך 3 – מילוי: נטו, ניחוש מגשים
-     ================================================================================= */
-  function trayModel() {
-    const i = F.info, tr = i.tray || {}, tare = i.tare || {};
-    const tareG = tare.learned_g ?? tare.kit_g ?? tare.product_g ?? null;
-    const c = tr.cartons || {}, l = tr.labels || {};
-    let avg = null, cv = null, src = "";
-    if (c.n >= 3 && c.avg_g) { avg = +c.avg_g; cv = c.cv; src = T("מהקרטונים האחרונים"); }
-    else if (l.n >= 3 && l.avg_g) { avg = +l.avg_g; cv = l.cv; src = T("ממדבקות מכונת האריזה"); }
-    else if (tr.recipe_g) { avg = +tr.recipe_g; src = T("מהמתכון"); }
-    return {tareG: tareG == null ? null : +tareG, avg, cv: cv == null ? null : +cv, src};
-  }
-  function guess(netG) {
-    const m = trayModel(); if (!m.avg || m.tareG == null || netG <= 0) return null;
-    const x = netG / (m.avg + m.tareG), n = Math.max(1, Math.round(x)), frac = x - Math.floor(x);
-    return {n, alt: frac >= 0.35 && frac <= 0.65 ? (n === Math.round(x) && frac >= .5 ? n - 1 : n + 1) : null,
-            unsure: (m.cv != null && m.cv > 0.15) || (frac >= 0.35 && frac <= 0.65)};
-  }
-  function fillView() {
-    const v = $("#v"); const m = trayModel();
-    v.innerHTML = `<div class="crt">${prodHead()}<div id="crt-pb">${pendLine(F.info)}</div>
-      <div class="crt-step"><span class="num">2</span> ${esc(T("מלא את הקרטון"))} <span class="mut">· ${esc(T("תחתית"))} <span class="num">${F.bottom_g}</span> ${esc(T("ג'"))}</span>
-        <button class="btn ghost" id="crt-rez">${esc(T("איפוס מחדש"))}</button></div>
-      <div class="mut">${esc(T("נטו"))}</div>${scaleHtml()}
-      <div id="crt-trays"></div>
-      <button class="btn amber huge" id="crt-done" disabled>${esc(T("סיום"))}</button></div>`;
-    $("#crt-rez").onclick = () => bottomView();
-    const drawTrays = () => {
-      const box = $("#crt-trays"); if (!box) return;
-      if (F.no_trays) { box.innerHTML = `<div class="crt-trays"><span class="mut">${esc(T("בלי מגשים (תפזורת)"))}</span>
-          <button class="btn ghost" id="crt-wt">${esc(T("עם מגשים"))}</button></div>`;
-        $("#crt-wt").onclick = () => { F.no_trays = false; F.tray_src = null; drawTrays(); }; return; }
-      const net = SC.g - F.bottom_g;
-      if (F.tray_src !== "manual") { const g = guess(net); F.tray_n = g ? g.n : null; F.tray_src = g ? "guess" : null; F.unsure = g && g.unsure; F.alt = g && g.alt; }
-      const tare = m.tareG;
-      box.innerHTML = `<div class="crt-trays">
-        <span>${esc(T("מגשים"))}:</span>
-        <button class="btn ghost sq" data-d="-1">−</button><b class="num crt-n">${F.tray_n ?? "—"}</b><button class="btn ghost sq" data-d="1">+</button>
-        ${F.tray_src === "guess" ? `<span class="pill ${F.unsure ? "wait" : ""}">${esc(F.unsure ? T("ניחוש – לא בטוח, לספור") : T("ניחוש"))}</span>` : ""}
-        ${F.tray_src === "guess" && F.alt ? `<button class="btn ghost" data-pick="${F.alt}">${esc(T("או {0}?", [F.alt]))}</button>` : ""}
-        <button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button></div>
-        ${tare == null ? `<p class="state wait">${esc(T("לא ידוע כמה שוקל מגש ריק – אין ניחוש. מנהל יכול ללמוד אותו בהגדרות."))}</p>`
-          : F.tray_n ? `<div class="mut">${esc(T("טרה מגשים"))}: <span class="num">${F.tray_n} × ${tare} = ${Math.round(F.tray_n * tare)}</span> ${esc(T("ג'"))}
-               · ${esc(T("נטו מוצר"))}: <b class="num">${kg3(net - F.tray_n * tare)}</b> ${m.src ? "· " + esc(m.src) : ""}</div>` : ""}`;
-      box.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { F.tray_n = Math.max(0, (F.tray_n || 0) + +b.dataset.d); F.tray_src = "manual"; drawTrays(); });
-      box.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => { F.tray_n = +b.dataset.pick; F.tray_src = "manual"; drawTrays(); });
-      $("#crt-nt").onclick = () => { F.no_trays = true; F.tray_n = null; F.tray_src = "none"; drawTrays(); };
-    };
-    let lastG = null;
-    bindScale(v, g => g - F.bottom_g - (F.tray_n && m.tareG ? F.tray_n * m.tareG : 0), () => {
-      if (SC.g !== lastG) { lastG = SC.g; drawTrays(); }
-      const net = productNet();
-      const pb = $("#crt-pb"); if (pb && F.info.pending && F.info.pending.mode !== "none") pb.innerHTML = pendLine(F.info, net, F.tray_n);
-      const b = $("#crt-done"); if (b) b.disabled = !(SC.live() && SC.stable && net > 0);
-    });
-    $("#crt-done").onclick = () => {
-      const net = productNet();
-      if (F.tray_src === "guess" && F.unsure && !confirm(T("מספר המגשים הוא ניחוש לא בטוח ({0}). ספרת? לאשר?", [F.tray_n]))) return;
-      const c = F.info.tray && F.info.tray.cartons;
-      if (c && c.n >= 3 && c.avg_g && F.tray_n) {
-        const per = net / F.tray_n;
-        if ((per > 2 * c.avg_g || per < c.avg_g / 2) && !confirm(T("המשקל רחוק מאוד מהרגיל למוצר הזה. בטוח?"))) return;
-      }
-      F.net_g = Math.round(net); F.gross_done = SC.g; F.tray_tare_g = m.tareG;
-      closeView();
+  // ---------- שקילת מגש ריק (כשאין משקל בכרטיס המוצר) ----------
+  function trayWeigh() {
+    const p = $("#crt-twp"); if (!p) return;
+    if (!SC.live()) return say(T("ראש השקילה לא מחובר"));
+    const base = SC.g;
+    p.innerHTML = `<div class="card crt-twbox"><b>${esc(T("שקילת מגש ריק"))}</b>
+      <p>${esc(T("הנח על המשקל מגשים ריקים (עם היריעה והמדבקה) – כמה שיותר, למשל 5 – ובחר כמה הנחת."))}</p>
+      <div class="crt-cv"><span>${esc(T("על המשקל"))}:</span> <b class="num" id="crt-twg">0</b> ${esc(T("ג'"))}</div>
+      <div class="crt-quick">${[1, 2, 3, 5, 10].map(n => `<button class="btn ghost ${n === 5 ? "on" : ""}" data-tn="${n}">${n}</button>`).join("")}</div>
+      <div class="crt-row"><button class="btn amber" id="crt-tws">${esc(T("שמור"))}</button><button class="btn ghost" id="crt-twc">${esc(T("ביטול"))}</button></div></div>`;
+    let n = 5;
+    p.querySelectorAll("[data-tn]").forEach(b => b.onclick = () => { n = +b.dataset.tn; p.querySelectorAll("[data-tn]").forEach(x => x.classList.toggle("on", x === b)); });
+    const off = SC.on(() => { const el = $("#crt-twg"); if (!el) return off(); el.textContent = SC.g - base; });
+    $("#crt-twc").onclick = () => { off(); p.innerHTML = ""; };
+    $("#crt-tws").onclick = async () => {
+      if (!SC.stable) return say(T("צריך משקל יציב"));
+      const g = Math.round((SC.g - base) / n * 10) / 10;
+      if (!(g > 0)) return say(T("לא נשקל כלום – להניח את המגשים על המשקל"));
+      if (!confirm(T("{0} מגשים = {1} ג' → מגש אחד {2} ג'. לשמור?", [n, SC.g - base, g]))) return;
+      try {
+        const r = await rpc("carton_tray_weigh", {p_store: S(), p_plu: F.plu, p_g: g});
+        const t = r.tare || {};
+        F.info.tare = {g: t.g, source: t.source, tray_id: t.tray_id, tray_name: t.name, catalog_g: t.catalog_g, station_g: t.station_g};
+        off(); say(T("נשמר – הורד את המגשים מהמשקל")); F.tray_src = null; drawMain(); tick();
+      } catch (e) { say(e.message); }
     };
   }
-  function productNet() {
-    const m = trayModel();
-    return SC.g - F.bottom_g - (F.tray_n && m.tareG ? F.tray_n * m.tareG : 0);
-  }
 
-  /* =================================================================================
-     מסך 4 – סגירה: תאריכים, בדיקת סגירה, הדפסה
-     ================================================================================= */
   function srcText(s) {
     if (!s) return T("לבחור תאריך");
     if (s.startsWith("batch:")) return T("מנה {0}", [s.slice(6)]);
@@ -444,44 +513,6 @@ if (typeof registerModule === "function") (() => {
     if (s === "today") return T("היום");
     if (s === "manual") return T("הוזן ידנית");
     return s;
-  }
-  function closeView() {
-    const v = $("#v"); const t = typeOf(F.type_id);
-    const expect = F.gross_done + (t && t.lid_g ? t.lid_g : 0), tol = +HOME.cfg.close_tol_g || 50;
-    const d = F.dates;
-    v.innerHTML = `<div class="crt">${prodHead()}
-      <div class="crt-step"><span class="num">3</span> ${esc(T("סגור את הקרטון והחזר למשקל"))}</div>
-      <div class="crt-net">${esc(T("נטו"))} <b class="num">${kg3(F.net_g)}</b> ${esc(T("ק\"ג"))}${F.tray_n ? ` · <span class="num">${F.tray_n}</span> ${esc(T("מגשים"))}` : ""}</div>
-      <div class="crt-dates">
-        <div class="crt-date" data-k="produced"><div class="mut">${esc(T("תאריך ייצור"))}</div><div class="num crt-dv">${dmy(d.produced)}</div>
-          <div class="mut sm">${esc(srcText(d.src.produced))}</div></div>
-        <div class="crt-date ${d.expires ? "" : "need"}" data-k="expires"><div class="mut">${esc(T("לשימוש עד"))}</div><div class="num crt-dv">${dmy(d.expires)}</div>
-          <div class="mut sm">${esc(d.expires ? srcText(d.src.expires) : T("חובה – אין ימי תוקף בכרטיס"))}</div></div>
-      </div>
-      <label class="crt-ok"><input type="checkbox" id="crt-dok" ${d.ok ? "checked" : ""}> ${esc(T("התאריכים נכונים"))}</label>
-      <div class="mut">${esc(T("בדיקת סגירה"))}</div>${scaleHtml(false)}
-      <div id="crt-chk" class="crt-chk"></div>
-      <button class="btn amber huge" id="crt-print-b" disabled>${esc(T("הדפסה"))}</button>
-      <button class="btn ghost" id="crt-back">${esc(T("שקול מחדש"))}</button></div>`;
-    v.querySelectorAll(".crt-date").forEach(b => b.onclick = () => pickDate(b.dataset.k));
-    $("#crt-dok").onchange = e => { F.dates.ok = e.target.checked; upd(); };
-    $("#crt-back").onclick = () => fillView();
-    const upd = () => {
-      const chk = $("#crt-chk"); if (!chk) return;
-      const live = SC.live(), diff = SC.g - expect, ok = live && SC.stable && Math.abs(diff) <= tol;
-      F.close = {g: SC.g, ok};
-      chk.className = "crt-chk " + (!live ? "" : !SC.stable ? "wait" : ok ? "ok" : "bad");
-      chk.textContent = !live ? T("ראש השקילה לא מחובר – אפשר להדפיס בלי בדיקה")
-        : !SC.stable ? T("מחכה למשקל יציב…")
-        : ok ? T("המשקל תואם ✓") + (t && t.lid_g ? "" : " " + T("(בלי משקל מכסה)"))
-        : T("המשקל השתנה מאז הסיום ({0} ג') – משהו נוסף או הוצא?", [(diff > 0 ? "+" : "") + Math.round(diff)]);
-      const b = $("#crt-print-b"); if (b) b.disabled = !(F.dates.ok && F.dates.produced && F.dates.expires);
-    };
-    bindScale(v, null, upd);
-    $("#crt-print-b").onclick = () => {
-      if (F.close && SC.live() && SC.stable && !F.close.ok && !confirm(T("המשקל לא תואם לסיום. להדפיס בכל זאת? (נרשם)"))) return;
-      doPrint();
-    };
   }
   function pickDate(k) {
     const d = F.dates, cur = d[k] || (k === "expires" ? addDays(d.produced, 1) : HOME.today);
@@ -494,50 +525,36 @@ if (typeof registerModule === "function") (() => {
     const inp = $("#crt-di");
     $$("#sheet [data-n]").forEach(b => b.onclick = () => (inp.value = addDays(inp.value || cur, +b.dataset.n)));
     $$("#sheet [data-a]").forEach(b => b.onclick = () => (inp.value = addDays(d.produced, +b.dataset.a)));
-    $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; d.ok = false; closeSheet(); closeView(); };
+    $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; d.ok = false; closeSheet(); drawMain(); tick(); };
   }
   async function doPrint() {
-    const btn = $("#crt-print-b"); if (btn) { btn.disabled = true; btn.textContent = T("מדפיס…"); }
-    const d = F.dates, info = F.info;
+    const btn = $("#crt-print-b"); if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = T("מדפיס…"); }
+    const d = F.dates, info = F.info, b = bottom(), net = Math.round(productNet());
     const label = {store: STORE.name || "", maker: "יצרן: " + (STORE.name || ""), kosher: info.kosher, storage: info.storage,
                    storage_text: info.storage_text, batch: info.batch && info.batch.batch_no};
-    const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: F.net_g, tray_n: F.no_trays ? null : F.tray_n,
-                  tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: F.bottom_g, tray_tare_g: F.tray_tare_g,
-                  lid_g: (typeOf(F.type_id) || {}).lid_g, carton_type_id: F.type_id, gross_check_g: F.close && F.close.g,
-                  close_ok: F.close && SC.live() ? F.close.ok : null, produced_on: d.produced, expires_on: d.expires,
-                  dates_source: d.src, dates_confirmed: true, batch_id: info.batch && info.batch.id, station: station(), label};
-    let res;
-    try { res = await rpc("carton_create", {p_store: S(), p_json: json}); }
-    catch (e) {
-      if (!/fetch|network|Failed|offline/i.test(e.message)) { say(e.message); if (btn) { btn.disabled = false; btn.textContent = T("הדפסה"); } return; }
+    const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
+                  tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
+                  produced_on: d.produced, expires_on: d.expires, dates_source: d.src, dates_confirmed: true,
+                  batch_id: info.batch && info.batch.id, station: station(), label};
+    let carton;
+    try {
+      const res = await rpc("carton_create", {p_store: S(), p_json: json});
+      carton = res.carton; F.info.pending = res.pending;
+    } catch (e) {
+      if (!/fetch|network|Failed|offline/i.test(e.message)) { say(e.message); if (btn) { btn.dataset.busy = ""; btn.textContent = T("הדפס מדבקה"); printState(); } return; }
       // בלי רשת: מספר מהבלוק של העמדה, הדפסה עכשיו, קליטה כשהרשת חוזרת
       const ser = takeSerial();
-      if (!ser) { say(T("אין רשת ואין מספרים שמורים לעמדה – אי אפשר להדפיס")); if (btn) btn.disabled = false; return; }
+      if (!ser) { say(T("אין רשת ואין מספרים שמורים לעמדה – אי אפשר להדפיס")); if (btn) { btn.dataset.busy = ""; btn.textContent = T("הדפס מדבקה"); printState(); } return; }
       json.serial = ser;
       const q = LS.get("queue", []); q.push({store: S(), json}); LS.set("queue", q);
-      const c = {serial: ser, plu: F.plu, name: info.name, net_g: F.net_g, tray_n: json.tray_n, produced_on: d.produced, expires_on: d.expires,
-                 barcode: localBarcode(info.settings.retail_gtin, F.plu, d.produced, d.expires, F.net_g, ser), label};
-      printLabel(labelFrom(c, info));
-      return doneView(c, null, true);
+      carton = {serial: ser, plu: F.plu, name: info.name, net_g: net, tray_n: json.tray_n, produced_on: d.produced, expires_on: d.expires,
+                barcode: localBarcode(null, F.plu, d.produced, d.expires, net, ser), label, offline: true};
     }
-    printLabel(labelFrom(res.carton, info));
-    F.info.pending = res.pending;
-    doneView(res.carton, res.pending, false);
-  }
-  function doneView(c, pend, offline) {
-    const v = $("#v"), p = pend || F.info.pending;
-    // כשהכול נארז השרת מחזיר mode "none" – לכן "נארז כולו" נקבע לפי מה שהיה ממתין כשנכנסו למוצר
-    const had = F.had || (p && p.mode !== "none");
-    const zero = had && (!p || p.mode === "none" || (p.mode === "trays" ? p.n === 0 : p.kg <= 0.05));
-    v.innerHTML = `<div class="crt">${prodHead()}
-      <div class="state ok crt-lg">${esc(T("הודפס ✓ קרטון"))} <span class="num">${String(c.serial).padStart(8, "0")}</span> · <span class="num">${kg3(c.net_g)}</span> ${esc(T("ק\"ג"))}</div>
-      ${offline ? `<p class="state wait">${esc(T("בלי רשת – הקרטון יישלח למלאי כשהרשת תחזור"))}</p>` : ""}
-      ${had ? `<div class="crt-pbar ${zero ? "ok" : ""}">${zero ? esc(T("המוצר נארז כולו ✓")) :
-         esc(T("נשארו")) + `: <b class="num">${p.mode === "trays" ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " / " + p.n + " " + T("מגשים")}</b>`}
-         ${zero ? "" : `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>`}</div>` : ""}
-      <button class="btn amber huge" id="crt-more">${esc(T("קרטון נוסף מאותו מוצר"))}</button>
-      <a class="btn ghost crt-lg" href="#carton">${esc(T("מוצר אחר"))}</a></div>`;
-    $("#crt-more").onclick = () => { const keepDates = F.dates; F.client_id = uuid(); F.bottom_g = null; F.tray_src = null; F.dates = keepDates; F.dates.ok = false; bottomView(); };
+    printLabel(labelFrom(carton, info));
+    // הקרטון הבא מאותו מוצר: אותם תאריכים (כבר אושרו), אותה תחתית
+    F.last = carton; F.lastNet = net; F.waitEmpty = true; F.client_id = uuid(); F.tray_src = null;
+    if (HOME) { HOME.today_n++; HOME.today_kg = +HOME.today_kg + net / 1000; }
+    drawMain(); tick();
   }
 
   /* =================================================================================
@@ -546,7 +563,7 @@ if (typeof registerModule === "function") (() => {
   let OUTLIST = [];
   function outView() {
     const v = $("#v");
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a><h2>${esc(T("יציאת קרטון"))}</h2></div>
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("יציאת קרטון"))}</h2></div>
       <form id="crt-of" class="crt-search"><input id="crt-oq" autocomplete="off" placeholder="${esc(T("סרוק את מדבקת הקרטון"))}"><button class="btn">${esc(T("חפש"))}</button></form>
       <div id="crt-card"></div><div id="crt-ol"></div></div>`;
     const inp = $("#crt-oq"); setTimeout(() => inp.focus(), 50);
@@ -613,7 +630,7 @@ if (typeof registerModule === "function") (() => {
      ================================================================================= */
   async function dayView() {
     const v = $("#v");
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a><h2>${esc(T("קרטוני היום"))}</h2></div><div id="crt-dl"><p class="state wait">${esc(T("טוען…"))}</p></div></div>`;
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("קרטוני היום"))}</h2></div><div id="crt-dl"><p class="state wait">${esc(T("טוען…"))}</p></div></div>`;
     if (!HOME) try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { /* */ }
     let rows; try { rows = await rpc("carton_day", {p_store: S(), p_day: null}); } catch (e) { $("#crt-dl").innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
     $("#crt-dl").innerHTML = rows.length ? `<table class="crt-tbl crt-lg">${rows.map(c => `<tr class="${c.status === "cancelled" ? "x" : ""}">
@@ -678,8 +695,8 @@ if (typeof registerModule === "function") (() => {
     const v = $("#v");
     if (!HOME) try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
     const c = SC.cfg();
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a><h2>${esc(T("הגדרות העמדה"))}</h2></div>
-      <h3>${esc(T("ראש השקילה"))}</h3>${scaleHtml(false)}
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("ראש השקילה"))}</h2></div>
+      ${scaleHtml(false)}
       <div class="crt-row"><button class="btn amber" id="crt-con">${esc(T("חבר ראש שקילה"))}</button>
         <label><input type="checkbox" id="crt-mk" ${c.mock ? "checked" : ""}> ${esc(T("משקל הדגמה (בלי ראש שקילה)"))}</label></div>
       <details><summary>${esc(T("הגדרות תקשורת (טכנאי)"))}</summary>
@@ -690,14 +707,7 @@ if (typeof registerModule === "function") (() => {
         <label>${esc(T("יחידה כשאין"))} <select id="crt-unit"><option ${c.unit === "kg" ? "selected" : ""}>kg</option><option ${c.unit === "g" ? "selected" : ""}>g</option></select></label>
         <label>${esc(T("פקודת בקשה"))} <input id="crt-poll" class="num" dir="ltr" value="${esc(c.poll)}" placeholder="W\\r\\n"></label>
         <button class="btn" id="crt-scs">${esc(T("שמור"))}</button></div></details>
-      ${HOME.admin ? `<h3>${esc(T("סוגי קרטון"))}</h3>
-      <table class="crt-tbl">${(HOME.types || []).map(t => `<tr><td>${esc(t.name)}</td><td>${esc(T("תחתית"))} <span class="num">${t.bottom_g ?? "—"}</span></td>
-        <td>${esc(T("מכסה"))} <span class="num">${t.lid_g ?? "—"}</span></td>
-        <td><button class="btn ghost" data-lb="${t.id}">${esc(T("למד תחתית"))}</button><button class="btn ghost" data-ll="${t.id}">${esc(T("למד מכסה"))}</button></td></tr>`).join("")}</table>
-      <div class="crt-row"><input id="crt-tn" placeholder="${esc(T("שם סוג קרטון חדש"))}"><button class="btn" id="crt-ta">${esc(T("הוסף"))}</button></div>
-      <h3>${esc(T("מוצר"))}</h3>
-      <div class="crt-row"><input id="crt-pp" class="num" inputmode="numeric" placeholder="${esc(T("קוד מוצר"))}"><button class="btn" id="crt-pl">${esc(T("פתח"))}</button></div>
-      <div id="crt-pset"></div>` : ""}
+      <p class="mut">${esc(T("פרטי המוצרים (מגש, משקל מגש, ימי תוקף, כשרות) – מכרטיס המוצר. אין כאן הגדרות מוצר."))}</p>
       <p class="mut">${esc(T("עמדה"))}: <span data-noi18n>${esc(station())}</span> · ${esc(T("מספרים שמורים לעבודה בלי רשת"))}: <span class="num">${(() => { const b = LS.get("block", null); return b ? Math.max(0, b.to - b.next + 1) : 0; })()}</span></p>
       </div>`;
     bindScale(v);
@@ -706,42 +716,6 @@ if (typeof registerModule === "function") (() => {
     $("#crt-mk").onchange = e => { const c2 = SC.cfg(); c2.mock = e.target.checked; LS.set("scale", c2); if (c2.mock) SC.startMock(); else SC.mock = false; setView(); };
     $("#crt-scs").onclick = () => { LS.set("scale", Object.assign(SC.cfg(), {baud: +$("#crt-baud").value || 9600, rx: $("#crt-rx").value, stableRx: $("#crt-srx").value,
       unstableRx: $("#crt-urx").value, unit: $("#crt-unit").value, poll: $("#crt-poll").value})); say(T("נשמר – לחבר מחדש")); };
-    if (!HOME.admin) return;
-    const learn = async (what, id, label) => {
-      if (!SC.live() || !SC.stable) return say(T("צריך משקל יציב"));
-      if (!confirm(T("ללמוד {0} = {1} ג'?", [label, SC.g]))) return;
-      try { await rpc("carton_learn", {p_store: S(), p_what: what, p_id: id, p_g: SC.g}); HOME = null; say(T("נשמר")); setView(); } catch (e) { say(e.message); }
-    };
-    $$("[data-lb]").forEach(b => b.onclick = () => learn("bottom", b.dataset.lb, T("תחתית")));
-    $$("[data-ll]").forEach(b => b.onclick = () => learn("lid", b.dataset.ll, T("מכסה")));
-    $("#crt-ta").onclick = async () => { const n = $("#crt-tn").value.trim(); if (!n) return;
-      try { await rpc("carton_type_save", {p_store: S(), p_json: {name: n}}); HOME = null; setView(); } catch (e) { say(e.message); } };
-    $("#crt-pl").onclick = async () => {
-      const plu = +$("#crt-pp").value; if (!plu) return;
-      let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: plu}); } catch (e) { return say(e.message); }
-      const s = info.settings, tr = info.tare;
-      $("#crt-pset").innerHTML = `<div class="card"><b data-noi18n>${esc(info.name)}</b>
-        <div class="crt-form">
-          <label>${esc(T("ברקוד קמעונאי (EAN-13) – ריק = קרטון פנימי"))} <input id="crt-gt" class="num" value="${esc(s.retail_gtin || "")}"></label>
-          <label>${esc(T("ימי תוקף לקרטון"))} <input id="crt-ud" class="num" value="${esc(s.use_days ?? "")}" placeholder="${esc(info.dates.days ?? "")}"></label>
-          <label><input type="checkbox" id="crt-nt2" ${s.no_trays ? "checked" : ""}> ${esc(T("תפזורת – בלי מגשים"))}</label>
-          <label>${esc(T("סוג קרטון"))} <select id="crt-ct"><option value="">—</option>${(HOME.types || []).map(t => `<option value="${t.id}" ${t.id === s.carton_type_id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>
-          <button class="btn" id="crt-ps">${esc(T("שמור"))}</button></div>
-        <p class="mut">${esc(T("משקל מגש ריק"))}: ${esc(T("נלמד"))} <span class="num">${tr.learned_g ?? "—"}</span> · ${esc(T("ערכה"))} <span class="num">${tr.kit_g ?? "—"}</span>${tr.kit_name ? " (" + esc(tr.kit_name) + ")" : ""} · ${esc(T("כרטיס"))} <span class="num">${tr.product_g ?? "—"}</span></p>
-        <p>${esc(T("למד משקל מגש: שים 5 ערכות ריקות (מגש + יריעה + מדבקה) על המשקל"))}</p>
-        <button class="btn ghost" id="crt-lt">${esc(T("למד – למוצר"))}</button>${tr.kit_id ? `<button class="btn ghost" id="crt-lk">${esc(T("למד – לערכה (משפיע על המתכון)"))}</button>` : ""}</div>`;
-      $("#crt-ps").onclick = async () => {
-        try { await rpc("carton_product_save", {p_store: S(), p_plu: plu, p_json: {retail_gtin: $("#crt-gt").value.trim(), use_days: $("#crt-ud").value.trim(),
-                no_trays: $("#crt-nt2").checked, carton_type_id: $("#crt-ct").value}}); say(T("נשמר")); } catch (e) { say(e.message); } };
-      const five = async (what, id) => {
-        if (!SC.live() || !SC.stable) return say(T("צריך משקל יציב"));
-        const g = Math.round(SC.g / 5 * 10) / 10;
-        if (!confirm(T("5 ערכות = {0} ג' → מגש אחד {1} ג'. לשמור?", [SC.g, g]))) return;
-        try { await rpc("carton_learn", {p_store: S(), p_what: what, p_id: String(id), p_g: g}); say(T("נשמר")); $("#crt-pl").click(); } catch (e) { say(e.message); }
-      };
-      $("#crt-lt").onclick = () => five("tray", plu);
-      const lk = $("#crt-lk"); if (lk) lk.onclick = () => five("kit", tr.kit_id);
-    };
   }
 
   /* =================================================================================
@@ -753,9 +727,9 @@ if (typeof registerModule === "function") (() => {
     if (a === "out") return outView();
     if (a === "day") return dayView();
     if (a === "set") return setView();
-    if (a.startsWith("p=")) return productStart(a.slice(2), F && String(F.plu) === a.slice(2));
+    if (a.startsWith("p=")) return stationView(a.slice(2));
     if (a.startsWith("close=")) return closeProductView(a.slice(6));
-    return homeView();
+    return stationView(null);
   }
   registerModule({key: "carton", title: "עמדת קרטונים", desc: "שקילת קרטונים, מדבקה ויציאה מהמלאי", view});
 })();
