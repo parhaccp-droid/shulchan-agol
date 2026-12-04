@@ -1,0 +1,74 @@
+/* שולחן עגול – קירור (mod_cooling). שפת "תווית": קווים דקים, בלי צללים, ספרות ב-Mono, ענבר רק למה שדורש פעולה. */
+.cool-top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:6px 0 12px}
+.cool-sum{font-size:18px}.cool-sum.ok{color:var(--ok)}.cool-sum.bad{color:var(--bad)}
+.cool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.cool-card{display:grid;gap:4px;background:var(--card);border:1px solid var(--rule);border-top:6px solid var(--st,var(--ink-2));
+  border-radius:var(--r);padding:12px 14px;text-decoration:none;color:inherit;min-width:0}
+.cool-card.ok,.cool-one.ok{--st:var(--ok)}.cool-card.wait,.cool-one.wait{--st:var(--wait)}.cool-card.bad,.cool-one.bad{--st:var(--bad)}
+.cool-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cool-h h2{margin:0}
+.cool-name{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cool-st{font-size:12px;font-weight:700;white-space:nowrap}
+.cool-card.bad .cool-st,.cool-one.bad .cool-st{background:var(--bad);color:#fff}
+.cool-card.wait .cool-st,.cool-one.wait .cool-st{background:var(--amber);color:var(--amber-ink)}
+.cool-t{font-size:46px;line-height:1.05;font-weight:600;letter-spacing:-.02em;direction:ltr;text-align:right}
+.cool-card.bad .cool-t{color:var(--bad)}
+.cool-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--ink-2)}
+.cool-spark{width:100%;height:46px;display:block;margin:2px 0}
+.cool-spark.empty{height:auto;font-size:12px}
+.cool-line{fill:none;stroke:var(--ink);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.cool-line2{fill:none;stroke:var(--ink-2);stroke-width:1.2;stroke-dasharray:1 3;vector-effect:non-scaling-stroke}
+.cool-hi{stroke:var(--bad);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.cool-foot2{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+.cool-pills{display:flex;gap:4px;flex-wrap:wrap}
+.cool-pills .pill{font-size:11px;padding:0 7px;background:var(--rule-2);color:var(--ink-2)}
+.cool-door{background:var(--amber)!important;color:var(--amber-ink)!important}
+.cool-alerts{display:grid;gap:6px;margin:0 0 12px}
+.cool-al{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--rule);
+  border-inline-start:5px solid var(--ink-2);border-radius:var(--r);padding:8px 12px}
+.cool-al.bad{border-inline-start-color:var(--bad)}.cool-al.wait{border-inline-start-color:var(--amber)}
+.cool-foot{font-size:13px;margin-top:14px}
+.cool-one{background:var(--card);border:1px solid var(--rule);border-top:6px solid var(--st,var(--ink-2));border-radius:var(--r);padding:14px;display:grid;gap:6px}
+.cool-big{font-size:64px;line-height:1;font-weight:600;direction:ltr;text-align:right}
+.cool-one.bad .cool-big{color:var(--bad)}
+.cool-dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:15px}
+.cool-dl dt{color:var(--ink-2);font-family:var(--f-b)}.cool-dl dd{margin:0}
+.cool-range{display:flex;gap:6px;margin:14px 0 8px}
+.cool-range button{border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:var(--r);padding:8px 14px;min-height:40px;font:inherit;cursor:pointer}
+.cool-range button.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:700}
+.cool-chart{background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:8px}
+.cool-svg{width:100%;height:auto;display:block}
+.cool-grid-l{stroke:var(--rule);stroke-width:1}
+.cool-ax{font:11px var(--f-n);fill:var(--ink-2);text-anchor:end}
+.cool-dfr{fill:var(--amber);opacity:.25}
+.cool-legend{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:6px 0 0}
+.cool-legend span{display:inline-block;width:18px;height:0;border-top:2px solid var(--ink);margin-inline-start:8px}
+.cool-legend .k2{border-top:2px dotted var(--ink-2)}.cool-legend .k3{border-top:1px dashed var(--bad)}
+.cool-legend .k4{height:10px;border:0;background:var(--amber);opacity:.4;width:10px}
+.cool-box{background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px 14px;margin-top:12px}
+.cool-box summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.cool-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:10px;align-items:end}
+.cool-form label{display:grid;gap:4px;font-size:14px;color:var(--ink-2)}
+.cool-form input,.cool-form select{min-height:44px;border:1px solid var(--rule);border-radius:var(--r);background:var(--paper);color:var(--ink);font:inherit;padding:0 10px}
+.cool-form .cool-chk{display:flex;align-items:center;gap:8px;min-height:44px}
+.cool-form .cool-chk input{min-height:auto;width:20px;height:20px}
+.cool-note{font-size:14px;color:var(--ink-2);border-inline-start:3px solid var(--amber);padding-inline-start:10px}
+.cool-ctl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.cool-ctl button{min-height:52px;border:1.5px solid var(--ink);background:var(--card);color:var(--ink);border-radius:var(--r);font:inherit;font-weight:600;cursor:pointer}
+.cool-ctl button.danger{border-color:var(--bad);color:var(--bad)}
+.cool-tasks{display:grid;gap:4px;margin-top:10px;font-size:14px}
+/* "חי" ושמות החדרים (04/12) */
+.cool-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.cool-head h2{margin:0}
+.cool-livebox{display:inline-flex;gap:8px;align-items:baseline;margin-inline-start:auto}
+.cool-live{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--ink-2);font-size:13px}
+.cool-live i{width:8px;height:8px;border-radius:50%;background:var(--ink-2);display:inline-block}
+.cool-live.on{color:var(--ok)}.cool-live.on i{background:var(--ok);animation:coolPulse 1.6s ease-in-out infinite}
+.cool-live.wait{color:var(--amber-ink,var(--ink))}.cool-live.wait i{background:var(--amber)}
+@keyframes coolPulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.cool-live.on i{animation:none}}
+.cool-editing{border-top-color:var(--amber)}
+.cool-rn{display:grid;gap:6px}
+.cool-rename{font:inherit;font-size:18px;font-weight:600;padding:10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--paper,#fff);color:var(--ink);min-height:44px}
+.cool-rename:focus{outline:2px solid var(--amber);outline-offset:0}
+.cool-rn-msg{font-size:12px;min-height:1em}.cool-rn-msg.ok{color:var(--ok)}.cool-rn-msg.bad{color:var(--bad)}
