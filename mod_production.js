@@ -1697,7 +1697,9 @@ if (typeof registerModule === "function") (function () {
     const [r, ids] = await Promise.all([rpc("prod_plan_get", {p_store: STORE.id, p_date: d}),
       rpc("prod_plan_ids", {p_store: STORE.id, p_date: d}).catch(() => null)]);
     PM = {date: d, rows: r.rows.map(x => Object.assign({}, x)), products: r.products, month: r.month, dirty: false,
-      cal: keepCal && PM ? PM.cal : d.slice(0, 7), sig: ids ? pmSig(ids) : null};
+      cal: keepCal && PM ? PM.cal : d.slice(0, 7), sig: ids ? pmSig(ids) : null,
+      selId: keepCal && PM && PM.sel ? PM.sel.id : null};
+    PM.sel = PM.selId ? PM.rows.find(x => x.id === PM.selId) || null : null;    // רענון מהשרת – השורה המסומנת נשארת מסומנת
     pmRender();
   }
   /* סדר העבודה: חצים בכל שורה, נשמר מיד (prod_plan_order), ומי שצופה במקביל מתעדכן (pmPoll) */
@@ -1708,10 +1710,19 @@ if (typeof registerModule === "function") (function () {
     if (to < 0 || to >= PM.rows.length || to === i) return;
     const [r] = PM.rows.splice(i, 1); PM.rows.splice(to, 0, r);
     PM.rows.forEach((x, k) => { x.order = k + 1; });
-    pmRender();
-    const tr = $$(".pm-t tbody tr")[to]; if (tr) tr.classList.add("pm-moved");
-    if (!PM.rows.some(x => x.id)) return;            // רק שורות חדשות – נשמרות עם "שמירת התוכנית"
+    PM.sel = r; pmRender();
+    const tr = $(`.pm-t tr[data-row="${to}"]`);
+    if (tr) { tr.classList.add("pm-moved"); tr.scrollIntoView({block: "nearest"}); }
+    if (!PM.rows.some(x => x.id)) return;           // רק שורות חדשות – נשמרות עם "שמירת התוכנית"
     clearTimeout(pmOT); pmOT = setTimeout(pmOrderSave, 400);   // כמה לחיצות ברצף → שמירה אחת
+  }
+  function pmSelDraw() {     // סימון השורה והמצב של החצים – בלי לצייר את הטבלה מחדש
+    const i = PM.rows.indexOf(PM.sel), up = $("#pmup"); if (!up) return;
+    $$(".pm-t tr[data-row]").forEach(tr => tr.classList.toggle("pm-sel", +tr.dataset.row === i));
+    up.disabled = i <= 0; $("#pmtop").disabled = i <= 0; $("#pmdn").disabled = i < 0 || i >= PM.rows.length - 1;
+    const p = i >= 0 ? (prodBy(PM.sel.family_id) || {name: PM.sel.product}) : null;
+    $("#pmselname").innerHTML = i < 0 ? `<span class="mut">סמן שורה בטבלה ואז הזז אותה בחצים</span>`
+      : `נבחר: <b>${esc(p.name || "שורה חדשה")}</b> · מקום <b class="num">${i + 1}</b> מתוך <b class="num">${PM.rows.length}</b>`;
   }
   async function pmOrderSave() {
     pmOT = null; const date = PM.date, ids = PM.rows.filter(x => x.id).map(x => x.id);
@@ -1747,7 +1758,7 @@ if (typeof registerModule === "function") (function () {
     const body = PM.rows.map((r, i) => {
       const p = prodBy(r.family_id), c = p ? PC.planRow(p, r) : null; if (c) { sumKg += c.tot; sumSp += c.spice; }
       const locked = r.started > 0;
-      return `<tr><td class="pm-ord"><button class="pm-ar" data-up="${i}" ${i === 0 ? "disabled" : ""} aria-label="למעלה (לחיצה ארוכה – לראש הרשימה)" title="לחיצה ארוכה – לראש הרשימה">▲</button><b class="num">${i + 1}</b><button class="pm-ar" data-dn="${i}" ${i === PM.rows.length - 1 ? "disabled" : ""} aria-label="למטה">▼</button></td>
+      return `<tr data-row="${i}" class="${r === PM.sel ? "pm-sel" : ""}"><td class="pm-ord"><b class="num">${i + 1}</b></td>
         <td class="pm-prod"><input list="pm-dl" data-i="${i}" data-f="product" value="${esc(p ? p.name : r.product || "")}" ${locked ? `disabled title="כבר התחילו לייצר"` : ""}>
           ${!p && r.product ? `<small class="tag-err">מוצר לא מוכר</small>` : ""}
           ${p && p.specs.length ? `<select data-i="${i}" data-f="spec_id" ${locked ? "disabled" : ""}><option value="">ברירת מחדל (כמו היום)</option>${p.specs.map(s => `<option value="${s.id}" ${s.id === r.spec_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : ""}</td>
@@ -1767,6 +1778,8 @@ if (typeof registerModule === "function") (function () {
     cal += `</div></div>`;
     $("#v").innerHTML = head("תכנון ייצור") + cal + `<h3>תוכנית ל${dayLong(PM.date)}</h3>${PM.dirty ? `<p class="mob-note">יש שינויים שלא נשמרו</p>` : ""}
       <datalist id="pm-dl">${PM.products.map(p => `<option value="${esc(p.name)}"></option>`).join("")}</datalist>
+      ${PM.rows.length > 1 ? `<div class="pm-move"><button class="pm-ar" id="pmup" aria-label="למעלה (לחיצה ארוכה – לראש הרשימה)">▲</button><button class="pm-ar" id="pmdn" aria-label="למטה">▼</button>
+        <button class="btn ghost pm-top" id="pmtop">לראש הרשימה</button><span class="pm-selname" id="pmselname"></span></div>` : ""}
       <div class="pm-wrap"><table class="pm-t"><thead><tr><th>סדר העבודה</th><th>מוצר</th><th>גרסה</th><th>סה"כ כמות לייצר (ק"ג)</th><th>גודל מנה מלאה</th><th>מספר מנות</th><th>אחוז מהמנה</th><th>גודל מנה בפועל</th><th>הערות</th>
         ${cols.map(id => `<th class="k-${kinds[id]}">${esc(names[id])}</th>`).join("")}<th>תבלינים (סה"כ)</th><th></th></tr>
         <tr class="pm-sum"><td></td><td>סה"כ</td><td></td><td class="num">${qn(sumKg)}</td><td colspan="5"></td>${cols.map(id => `<td class="num">${qn(tot[id])}</td>`).join("")}<td class="num">${qn(sumSp)}</td><td></td></tr></thead>
@@ -1790,17 +1803,25 @@ if (typeof registerModule === "function") (function () {
       if (r.started && !confirm(`כבר התחילו לייצר ${r.started} מנות של ${r.product}. השורה תסומן "בוטל" אחרי השמירה. להמשיך?`)) return;
       PM.rows.splice(+b.dataset.del, 1); PM.dirty = true; pmRender();
     });
-    // אחרי לחיצה ארוכה הטבלה מצוירת מחדש – ה"קליק" של השחרור לא יזיז שורה אחרת שנמצאת עכשיו מתחת לאצבע
-    const fresh = () => Date.now() - pmLongAt > 800;
-    $$("[data-dn]").forEach(b => b.onclick = () => { if (fresh()) pmMove(+b.dataset.dn, +b.dataset.dn + 1); });
-    $$("[data-up]").forEach(b => {          // לחיצה = שורה אחת למעלה; לחיצה ארוכה = לראש הרשימה
-      let lt = null; const i = +b.dataset.up;
-      const stop = () => { clearTimeout(lt); lt = null; b.classList.remove("hold"); };
-      b.onpointerdown = () => { b.classList.add("hold"); lt = setTimeout(() => { stop(); pmLongAt = Date.now(); pmMove(i, 0); }, 600); };
-      b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
-      b.oncontextmenu = e => e.preventDefault();
-      b.onclick = () => { if (fresh()) pmMove(i, i - 1); };
+    // סדר העבודה: מסמנים שורה (נגיעה בה), והחצים שמעל הטבלה מזיזים אותה. השורה נשארת מסומנת בזמן שהיא זזה.
+    $$(".pm-t tr[data-row]").forEach(tr => {
+      const pick = () => { if (PM.rows[+tr.dataset.row] !== PM.sel) { PM.sel = PM.rows[+tr.dataset.row]; pmSelDraw(); } };
+      tr.addEventListener("click", e => { if (!e.target.closest("[data-del]")) pick(); });
+      tr.addEventListener("focusin", pick);     // נכנסו לשדה בשורה – גם מסמן, בלי לצייר מחדש (המקלדת נשארת)
     });
+    const up = $("#pmup");
+    if (up) {
+      const at = () => PM.rows.indexOf(PM.sel);
+      const fresh = () => Date.now() - pmLongAt > 800;   // אחרי לחיצה ארוכה – השחרור לא מזיז שוב
+      let lt = null; const stop = () => { clearTimeout(lt); lt = null; up.classList.remove("hold"); };
+      up.onpointerdown = () => { if (up.disabled) return; up.classList.add("hold"); lt = setTimeout(() => { stop(); pmLongAt = Date.now(); pmMove(at(), 0); }, 600); };
+      up.onpointerup = up.onpointerleave = up.onpointercancel = stop;
+      up.oncontextmenu = e => e.preventDefault();
+      up.onclick = () => { if (fresh()) pmMove(at(), at() - 1); };
+      $("#pmdn").onclick = () => { if (fresh()) pmMove(at(), at() + 1); };
+      $("#pmtop").onclick = () => pmMove(at(), 0);
+      pmSelDraw();
+    }
     $("#pmadd").onclick = () => { PM.rows.push({order: PM.rows.length + 1, batches: 1, pct: 100}); PM.dirty = true; pmRender();
       const ins = $$('[data-f="product"]'); if (ins.length) ins[ins.length - 1].focus(); };
     $("#pmprev").onclick = () => { const [y, m] = PM.cal.split("-").map(Number); const d = new Date(y, m - 2, 1); PM.cal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; pmRender(); };
