@@ -103,6 +103,8 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 .dev-chip i,.dev-row>i{width:10px;height:10px;flex:none;background:var(--st,var(--ink-2));border-radius:1px}
 .dev-chip.bad{border-color:var(--bad);font-weight:700}.dev-chip.wait{border-color:var(--wait);font-weight:700}
 .dev-chip.stale{opacity:.55}
+.dev-chip.off{color:var(--ink-2);border-style:dashed}.dev-chip.off i,.dev-row.off>i{background:transparent;border:1.5px solid var(--ink-2)}.dev-row.off{color:var(--ink-2)}
+.dev-offn{color:var(--ink-2);font-weight:400}
 .dev-st{font-size:13px;font-weight:700;white-space:nowrap}.dev-st.ok{color:var(--ok)}.dev-st.bad{color:var(--bad)}.dev-st.wait{color:var(--ink)}
 .dev-st::after{content:"▾";margin-inline-start:4px;color:var(--ink-2)}
 .dev-sum[aria-expanded="true"] .dev-st::after{content:"▴"}
@@ -545,7 +547,18 @@ async function salesData() {
 }
 
 /* ---------- החנות: באנר מכשירים קטן למעלה, ומתחתיו החבר (בלי מכירות – הן במסך "מכירות") ---------- */
-const ST_HE = {ok: "תקין", wait: "דורש תשומת לב", bad: "תקלה"};
+const ST_HE = {ok: "תקין", wait: "דורש תשומת לב", bad: "תקלה", off: "כבוי"};
+/* שעות הפעילות – מהדופק (סוכן 1.1.50, config.json → work_hours); אין → א'–ה' 08:30–20:30, ו' 08:30–13:30 (חורף), שבת סגור.
+   מחוץ להן משקל או מכונת אריזה שלא עונים = "כבוי" (אפור), לא תקלה. המחשב, התגים, הגיבוי והקירור – 24/7. כמו private.device_is_off (0230). */
+const WORK_HOURS_DEFAULT = {sun: ["08:30", "20:30"], mon: ["08:30", "20:30"], tue: ["08:30", "20:30"], wed: ["08:30", "20:30"], thu: ["08:30", "20:30"], fri: ["08:30", "13:30"]};
+function storeOpenNow(wh) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {timeZone: "Asia/Jerusalem", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"})
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  const w = (wh && typeof wh === "object" ? wh : WORK_HOURS_DEFAULT)[(p.weekday || "").slice(0, 3).toLowerCase()];
+  const t = `${p.hour}:${p.minute}`;
+  return Array.isArray(w) && w[0] <= t && t <= w[1];
+}
+const devOff = (d, open) => d.state === "off" || (!open && d.state === "bad" && ["משקל דלפק", "מכונת אריזה"].includes(d.kind) && /^לא עונה/.test(d.detail || ""));
 async function home() {
   const v = $("#v");
   v.innerHTML = `<div class="dev-bar" id="devBar" aria-busy="true"><span class="mut" style="font-size:13px">בודק את המכשירים…</span></div><div id="homeFriend"></div>`;
@@ -559,13 +572,17 @@ async function home() {
   const devs = [{kind: "המחשב בחנות", name: "המחשב בחנות", state: agent[0], detail: agent[1], last: st && st.last_seen,
                  extra: `גרסה ${st && st.agent_version || "—"}`, pc: true},
                 ...(((pulse && pulse.body && pulse.body.devices) || []))];
-  const bad = devs.filter(d => d.state === "bad").length, wait = devs.filter(d => d.state === "wait").length;
+  const open = storeOpenNow(pulse && pulse.body && pulse.body.work_hours);
+  devs.forEach(d => { if (!d.pc && devOff(d, open)) Object.assign(d, {state: "off", detail: "כבוי – מחוץ לשעות הפעילות"}); });
+  const bad = devs.filter(d => d.state === "bad").length, wait = devs.filter(d => d.state === "wait").length, off = devs.filter(d => d.state === "off").length;
   const sum = [bad ? `${bad} בתקלה` : "", wait ? `${wait} לבדיקה` : ""].filter(Boolean).join(" · ") || "הכול תקין";
+  const offNote = off ? ` · ${off} כבויים` : "";
   bar.removeAttribute("aria-busy");
   bar.innerHTML = `<button type="button" class="dev-sum" id="devSum" aria-expanded="false" aria-controls="devList">
       <span class="dev-chips">${devs.map(d => `<span class="dev-chip ${esc(d.state)}${stale && !d.pc ? " stale" : ""}" title="${esc(d.name)}: ${esc(d.detail || ST_HE[d.state] || "")}"><i aria-hidden="true"></i>${esc(d.name)}</span>`).join("")}</span>
-      <span class="dev-st ${bad ? "bad" : wait ? "wait" : "ok"}">${sum}</span></button>
+      <span class="dev-st ${bad ? "bad" : wait ? "wait" : "ok"}">${sum}<span class="dev-offn">${offNote}</span></span></button>
     <div class="dev-list" id="devList" hidden>${devs.map(d => `<div class="dev-row ${esc(d.state)}"><i aria-hidden="true"></i><span><b>${esc(d.name)}</b> <span class="mut">${esc(d.kind && d.kind !== d.name ? d.kind : "")}</span><br>${esc(d.detail || ST_HE[d.state] || "")}${d.extra ? ` · ${esc(d.extra)}` : ""}</span><span class="num mut">${d.last ? when(d.last) : ""}</span></div>`).join("")}
+      ${off ? `<p class="mut" style="margin:6px 0 0;font-size:13px">החנות סגורה עכשיו – משקלים ומכונות אריזה כבויים, זה לא תקלה.</p>` : ""}
       ${stale ? `<p class="mut" style="margin:6px 0 0;font-size:13px">המחשב בחנות לא מדווח – מצב המכשירים מהדופק האחרון ${pulse ? when(pulse.at) : ""}.</p>` : ""}
       ${devs.length === 1 ? `<p class="mut" style="margin:6px 0 0;font-size:13px">מצב המכשירים יופיע אחרי הדופק הבא של המחשב בחנות.</p>` : ""}</div>`;
   $("#devSum").onclick = () => { const l = $("#devList"), o = l.hidden; l.hidden = !o; $("#devSum").setAttribute("aria-expanded", String(o)); };
