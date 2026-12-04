@@ -113,6 +113,9 @@
 .pcd-pvb img{max-width:100%;height:auto;background:#fff;border:1px solid var(--rule)}
 .pcd-tags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}
 .pcd-tagwrap{display:grid;gap:8px}
+/* 1.1.52 – התמונה האמיתית משרת התגים (פיקסלים חדים, בגודל התג עד רוחב הכרטיס) */
+.pcd-tagimg{display:grid;gap:4px;justify-items:start}
+.pcd-tagreal{display:block;max-width:100%;height:auto;image-rendering:pixelated;image-rendering:crisp-edges;border:1px solid var(--line,#d8d8d2);border-radius:2px;background:#fff}
 /* תג אלקטרוני בקירוב: לבן/שחור, שם למעלה, מחיר גדול */
 .pcd-tag{display:grid;grid-template-columns:1fr auto;grid-template-areas:"n n" "p u" "b b";align-items:end;gap:2px 8px;aspect-ratio:2.1/1;padding:10px 14px;
   background:#fff;color:#111;border:2px solid #111;border-radius:6px}
