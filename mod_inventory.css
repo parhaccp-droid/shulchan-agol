@@ -44,3 +44,16 @@
 .inv-ord{gap:8px}
 .inv-ol{display:grid;grid-template-columns:1fr 92px auto;gap:8px;align-items:center;border-top:1px solid var(--rule);padding-top:8px}
 .inv-ol input{min-height:48px;font:600 18px var(--f-n);text-align:center;padding:6px}
+
+/* מלאי פתיחה ודוח אריזה (0240) */
+.op-hist{display:grid;gap:2px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);padding:6px}
+.op-bar{display:grid;grid-template-columns:6ch 1fr 4ch;gap:8px;align-items:center;background:none;border:0;padding:3px 4px;min-height:32px;font:inherit;color:inherit;cursor:pointer;text-align:start}
+.op-bar i{display:block;block-size:14px;background:var(--ink);border-radius:1px}
+.op-bar.op-after i{background:var(--rule)}
+.op-bar.op-after{color:var(--ink-2)}
+.op-bar:hover,.op-bar:focus-visible{outline:2px solid var(--amber)}
+.op-ex td{color:var(--ink-2);text-decoration:line-through}
+.op-ex td:first-child{text-decoration:none}
+.op-wrap{overflow-x:auto}
+.op-t{min-width:760px}
+.op-flow .row{border-top:1px solid var(--rule)}
