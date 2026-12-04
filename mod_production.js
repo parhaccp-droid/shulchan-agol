@@ -1690,9 +1690,50 @@ if (typeof registerModule === "function") (function () {
     if (PM && PM.dirty && PM.date !== date && !confirm("יש שינויים בתוכנית שלא נשמרו. לצאת בלי לשמור?")) { location.hash = "#production:pm=" + PM.date; return; }
     const d = date || addDays(ME.today, 1);
     $("#v").innerHTML = head("תכנון ייצור") + `<div class="empty">טוען…</div></div>`;
-    const r = await rpc("prod_plan_get", {p_store: STORE.id, p_date: d});
-    PM = {date: d, rows: r.rows.map(x => Object.assign({}, x)), products: r.products, month: r.month, dirty: false, cal: d.slice(0, 7)};
+    await pmLoad(d);
+    if (!pmPollT) pmPollT = setInterval(pmPoll, 15000);
+  }
+  async function pmLoad(d, keepCal) {
+    const [r, ids] = await Promise.all([rpc("prod_plan_get", {p_store: STORE.id, p_date: d}),
+      rpc("prod_plan_ids", {p_store: STORE.id, p_date: d}).catch(() => null)]);
+    PM = {date: d, rows: r.rows.map(x => Object.assign({}, x)), products: r.products, month: r.month, dirty: false,
+      cal: keepCal && PM ? PM.cal : d.slice(0, 7), sig: ids ? pmSig(ids) : null};
     pmRender();
+  }
+  /* סדר העבודה: חצים בכל שורה, נשמר מיד (prod_plan_order), ומי שצופה במקביל מתעדכן (pmPoll) */
+  let pmPollT = null, pmOT = null, pmBusy = 0, pmLongAt = 0;
+  const pmSig = rows => rows.map(x => x.id + "@" + x.at).join(",");
+  const pmOnScreen = () => /^#production:pm(=|$)/.test(location.hash) && PM && $(".pm-t");
+  function pmMove(i, to) {
+    if (to < 0 || to >= PM.rows.length || to === i) return;
+    const [r] = PM.rows.splice(i, 1); PM.rows.splice(to, 0, r);
+    PM.rows.forEach((x, k) => { x.order = k + 1; });
+    pmRender();
+    const tr = $$(".pm-t tbody tr")[to]; if (tr) tr.classList.add("pm-moved");
+    if (!PM.rows.some(x => x.id)) return;            // רק שורות חדשות – נשמרות עם "שמירת התוכנית"
+    clearTimeout(pmOT); pmOT = setTimeout(pmOrderSave, 400);   // כמה לחיצות ברצף → שמירה אחת
+  }
+  async function pmOrderSave() {
+    pmOT = null; const date = PM.date, ids = PM.rows.filter(x => x.id).map(x => x.id);
+    pmBusy++;
+    try {
+      const r = await rpc("prod_plan_order", {p_store: STORE.id, p_date: date, p_ids: ids});
+      if (PM && PM.date === date && !pmOT) PM.sig = pmSig(r.rows);
+    } catch (e) { toast(`הסדר לא נשמר – ${e.message}. בדוק חיבור ולחץ שוב על החץ.`); }
+    finally { pmBusy--; }
+  }
+  async function pmPoll() {
+    if (!pmOnScreen()) { clearInterval(pmPollT); pmPollT = null; return; }
+    if (document.hidden || pmOT || pmBusy) return;
+    const a = document.activeElement; if (a && a.closest && a.closest(".pm-t") && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;  // באמצע הקלדה
+    const date = PM.date; let rows;
+    try { rows = await rpc("prod_plan_ids", {p_store: STORE.id, p_date: date}); } catch { return; }
+    if (!pmOnScreen() || PM.date !== date || pmOT || pmBusy || pmSig(rows) === PM.sig) return;
+    if (!PM.dirty) { await pmLoad(date, true); return; }      // אין שינויים אצלי – טוענים את מה שבשרת
+    // יש אצלי שינויים שלא נשמרו – מיישרים רק את הסדר של השורות השמורות, השאר נשאר במקום
+    const pos = new Map(rows.map((x, k) => [x.id, k])), saved = PM.rows.filter(x => x.id && pos.has(x.id)).sort((p, q) => pos.get(p.id) - pos.get(q.id));
+    let k = 0; PM.rows = PM.rows.map(x => (x.id && pos.has(x.id)) ? saved[k++] : x);
+    PM.rows.forEach((x, n) => { x.order = n + 1; }); PM.sig = pmSig(rows); pmRender();
   }
   const prodBy = id => PM.products.find(p => p.family_id === id);
   function pmRender() {
@@ -1706,7 +1747,7 @@ if (typeof registerModule === "function") (function () {
     const body = PM.rows.map((r, i) => {
       const p = prodBy(r.family_id), c = p ? PC.planRow(p, r) : null; if (c) { sumKg += c.tot; sumSp += c.spice; }
       const locked = r.started > 0;
-      return `<tr><td><input class="num pm-o" data-i="${i}" data-f="order" value="${r.order ?? ""}"></td>
+      return `<tr><td class="pm-ord"><button class="pm-ar" data-up="${i}" ${i === 0 ? "disabled" : ""} aria-label="למעלה (לחיצה ארוכה – לראש הרשימה)" title="לחיצה ארוכה – לראש הרשימה">▲</button><b class="num">${i + 1}</b><button class="pm-ar" data-dn="${i}" ${i === PM.rows.length - 1 ? "disabled" : ""} aria-label="למטה">▼</button></td>
         <td class="pm-prod"><input list="pm-dl" data-i="${i}" data-f="product" value="${esc(p ? p.name : r.product || "")}" ${locked ? `disabled title="כבר התחילו לייצר"` : ""}>
           ${!p && r.product ? `<small class="tag-err">מוצר לא מוכר</small>` : ""}
           ${p && p.specs.length ? `<select data-i="${i}" data-f="spec_id" ${locked ? "disabled" : ""}><option value="">ברירת מחדל (כמו היום)</option>${p.specs.map(s => `<option value="${s.id}" ${s.id === r.spec_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : ""}</td>
@@ -1730,7 +1771,7 @@ if (typeof registerModule === "function") (function () {
         ${cols.map(id => `<th class="k-${kinds[id]}">${esc(names[id])}</th>`).join("")}<th>תבלינים (סה"כ)</th><th></th></tr>
         <tr class="pm-sum"><td></td><td>סה"כ</td><td></td><td class="num">${qn(sumKg)}</td><td colspan="5"></td>${cols.map(id => `<td class="num">${qn(tot[id])}</td>`).join("")}<td class="num">${qn(sumSp)}</td><td></td></tr></thead>
         <tbody>${body || `<tr><td colspan="${11 + cols.length}" class="empty">אין מוצרים בתוכנית ליום הזה</td></tr>`}</tbody></table></div>
-      <div class="pm-bar"><button class="btn" id="pmadd">+ הוספת מוצר</button><button class="btn" id="pmsort">מיון לפי סדר העבודה</button></div>
+      <div class="pm-bar"><button class="btn" id="pmadd">+ הוספת מוצר</button></div>
       <div class="pm-bar"><button class="btn amber mob-big" id="pmsave">שמירת התוכנית</button><button class="btn ghost" id="pmprint">הדפסת תוכנית</button></div>
       ${PM.rows.some(r => r.id) ? `<div class="pm-bar"><button class="btn" id="pmmove">העברת היום לתאריך אחר</button><button class="btn danger" id="pmdelday">מחיקת יום הייצור</button></div><div id="pmpanel"></div>` : ""}</div>`;
     qDraw(); pmBind();
@@ -1749,13 +1790,24 @@ if (typeof registerModule === "function") (function () {
       if (r.started && !confirm(`כבר התחילו לייצר ${r.started} מנות של ${r.product}. השורה תסומן "בוטל" אחרי השמירה. להמשיך?`)) return;
       PM.rows.splice(+b.dataset.del, 1); PM.dirty = true; pmRender();
     });
-    $("#pmadd").onclick = () => { PM.rows.push({order: Math.max(0, ...PM.rows.map(r => +r.order || 0)) + 1, batches: 1, pct: 100}); PM.dirty = true; pmRender();
+    // אחרי לחיצה ארוכה הטבלה מצוירת מחדש – ה"קליק" של השחרור לא יזיז שורה אחרת שנמצאת עכשיו מתחת לאצבע
+    const fresh = () => Date.now() - pmLongAt > 800;
+    $$("[data-dn]").forEach(b => b.onclick = () => { if (fresh()) pmMove(+b.dataset.dn, +b.dataset.dn + 1); });
+    $$("[data-up]").forEach(b => {          // לחיצה = שורה אחת למעלה; לחיצה ארוכה = לראש הרשימה
+      let lt = null; const i = +b.dataset.up;
+      const stop = () => { clearTimeout(lt); lt = null; b.classList.remove("hold"); };
+      b.onpointerdown = () => { b.classList.add("hold"); lt = setTimeout(() => { stop(); pmLongAt = Date.now(); pmMove(i, 0); }, 600); };
+      b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+      b.oncontextmenu = e => e.preventDefault();
+      b.onclick = () => { if (fresh()) pmMove(i, i - 1); };
+    });
+    $("#pmadd").onclick = () => { PM.rows.push({order: PM.rows.length + 1, batches: 1, pct: 100}); PM.dirty = true; pmRender();
       const ins = $$('[data-f="product"]'); if (ins.length) ins[ins.length - 1].focus(); };
-    $("#pmsort").onclick = () => { PM.rows.sort((a, b) => (+a.order || 999) - (+b.order || 999)); PM.rows.forEach((r, i) => { r.order = i + 1; }); PM.dirty = true; pmRender(); };
     $("#pmprev").onclick = () => { const [y, m] = PM.cal.split("-").map(Number); const d = new Date(y, m - 2, 1); PM.cal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; pmRender(); };
     $("#pmnext").onclick = () => { const [y, m] = PM.cal.split("-").map(Number); const d = new Date(y, m, 1); PM.cal = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; pmRender(); };
     $("#pmsave").onclick = async () => {
       PM.rows = PM.rows.filter(r => r.family_id || (r.product || "").trim());     // שורה ריקה לגמרי – לא נשמרת
+      PM.rows.forEach((r, i) => { r.order = i + 1; });                           // הסדר = המיקום בטבלה
       const bad = PM.rows.find(r => !r.family_id); if (bad) { toast(`מוצר לא מוכר: ${bad.product || "(ריק)"}`); return; }
       const nob = PM.rows.find(r => !(+r.batches > 0)); if (nob) { toast(`חסר מספר מנות ל${nob.product || prodBy(nob.family_id).name}`); return; }
       const b = $("#pmsave"); b.disabled = true; b.textContent = "שומר…";
