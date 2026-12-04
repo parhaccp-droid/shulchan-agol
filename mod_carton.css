@@ -144,7 +144,7 @@
   .crt-main{grid-template-columns:1fr 1fr;align-items:start}
   .crt-main>.crt-prod,.crt-main>.crt-lastp,.crt-main>.crt-tray,.crt-main>#crt-twp,.crt-main>.crt-search,.crt-main>#crt-res,
   .crt-main>h3,.crt-main>.crt-tiles,.crt-main>.crt-today,.crt-main>.state{grid-column:1/-1}
-  .crt-main>.crt-dates{grid-column:1}.crt-main>.crt-ok{grid-column:1}
-  .crt-main>#crt-print-b{grid-column:2;grid-row:span 2;min-height:140px;font-size:34px;align-self:stretch}
+  .crt-main>.crt-dates{grid-column:1}
+  .crt-main>#crt-print-b{grid-column:2;min-height:140px;font-size:34px;align-self:stretch}
   .crt-main>#crt-ph{grid-column:1/-1}
 }
