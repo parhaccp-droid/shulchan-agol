@@ -15,7 +15,8 @@
     if (error) throw new Error(error.message);
     return data;
   }
-  const deg = v => (v == null ? "—" : Number(v).toFixed(1).replace("-", "−") + "°");
+  // bdi + ltr: המינוס נשאר לפני המספר גם בתוך טקסט עברי ("קביעה −19.0°")
+  const deg = v => (v == null ? "—" : `<bdi dir="ltr">${Number(v).toFixed(1).replace("-", "−")}°</bdi>`);
   const ago = iso => {
     if (!iso) return "אין קריאה";
     const m = Math.round((Date.now() - new Date(iso)) / 60000);
@@ -91,7 +92,7 @@
       <p class="cool-top">${sum}<span class="mut">${us.length} ${esc(T("חדרים"))}${nWait ? " · " + nWait + " " + esc(T("בהמתנה")) : ""}</span><span id="coolLive" class="cool-livebox">${liveBadge()}</span></p>
       ${C.edit ? `<p class="cool-note">${esc(T("כתבו לכל בקר את שם המקרר. נשמר מיד כשיוצאים מהתיבה."))}</p>` : ""}
       ${open.length && !C.edit ? `<div class="cool-alerts">${open.map(a => `<div class="cool-al ${a.level === "fail" ? "bad" : "wait"}"><b>${esc(a.detail)}</b><span class="mut num">${esc(hm(a.at))}</span></div>`).join("")}</div>` : ""}
-      <div class="cool-grid">${us.map((u, i) => card(u, st[i])).join("")}</div>
+      <div class="cool-grid${C.edit ? " editing" : ""}">${us.map((u, i) => card(u, st[i])).join("")}</div>
       <p class="mut cool-foot">${esc(T("הנתונים מהבקרים עצמם דרך המחשב בחנות: כל דקה לשמירה, וכל כמה שניות כשהמסך פתוח. קו מקווקו = הסף שלנו להתראת חם."))}</p>`;
     const nb = $("#coolNames");
     if (nb) nb.onclick = () => { C.edit = !C.edit; listView(); };
@@ -119,7 +120,7 @@
 
   function card(u, s) {
     const L = u.last || {};
-    const outs = Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1)).map(([, t]) => t);
+    const outs = Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1));
     const door = L.inputs != null && (L.inputs >> 2 & 1);
     if (C.edit) return `<div class="cool-card cool-editing">
       <label class="cool-rn"><span class="mut num">${esc(T("בקר"))} ${u.unit} · ${esc(T(KIND[u.kind] || "—"))} · ${deg(L.t1)}</span>
@@ -131,7 +132,7 @@
       <div class="cool-meta num"><span>${esc(T("קביעה"))} ${deg(L.sp)}</span>${L.t2 != null ? `<span>${esc(T("מאייד"))} ${deg(L.t2)}</span>` : ""}<span>${esc(T("סף"))} ${deg(u.hi)}</span></div>
       ${spark(u.spark, u.hi)}
       <div class="cool-foot2"><span class="num mut">24${esc(T("ש׳"))}: ${deg(u.min24)} … ${deg(u.max24)}</span>
-        <span class="cool-pills">${outs.map(t => `<span class="pill">${esc(T(t))}</span>`).join("")}${door ? `<span class="pill cool-door">${esc(T("דלת"))}</span>` : ""}</span></div>
+        <span class="cool-pills">${outs.map(([b, t]) => `<span class="pill${b === "1" ? " cool-dfp" : ""}">${esc(T(t))}</span>`).join("")}${door ? `<span class="pill cool-door">${esc(T("דלת"))}</span>` : ""}</span></div>
     </a>`;
   }
 
