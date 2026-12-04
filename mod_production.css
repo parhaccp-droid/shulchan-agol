@@ -87,12 +87,19 @@
 .pm-t td{padding:4px;border-bottom:1px solid var(--rule);vertical-align:top}
 .pm-t input,.pm-t select,.pm-t textarea{min-height:40px;padding:6px;font:inherit;font-size:14px;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);width:100%}
 .pm-t .pm-n{width:64px}
-/* סדר העבודה – חצים גדולים (כפפות), המספר להצגה בלבד */
-.pm-ord{white-space:nowrap}
-.pm-ord b{display:inline-block;min-width:28px;text-align:center;font-size:18px;vertical-align:middle}
+/* סדר העבודה – מסמנים שורה, החצים מעל הטבלה (גדולים, לכפפות), המספר להצגה בלבד */
+.pm-ord{text-align:center;cursor:pointer}
+.pm-ord b{display:inline-block;min-width:36px;font-size:20px;line-height:40px}
+.pm-t tr[data-row]{cursor:pointer}
+.pm-t tr.pm-sel td{background:#e8a31733;border-top:2px solid var(--amber);border-bottom:2px solid var(--amber)}
+.pm-t tr.pm-sel td.pm-ord{background:var(--amber);color:var(--amber-ink,#111)}
+.pm-move{position:sticky;top:52px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;margin:0 0 8px;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r)}
+.pm-move .pm-top{width:auto;min-height:52px}
+.pm-selname{flex:1;min-width:180px;font-size:15px}
 .pm-ar{width:52px;height:52px;font-size:22px;line-height:1;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);border-radius:var(--r);
   vertical-align:middle;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
 .pm-ar:disabled{opacity:.25;border-color:var(--rule);cursor:default}
+.pm-move .pm-ar{width:68px;height:56px;font-size:26px}
 .pm-ar.hold{background:var(--amber);border-color:var(--amber)}
 .pm-t tr.pm-moved td{animation:pmMoved 1.2s ease-out}
 @keyframes pmMoved{from{background:#e8a31740}to{background:transparent}}
