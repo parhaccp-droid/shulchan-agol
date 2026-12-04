@@ -278,13 +278,15 @@ const ICO = (() => {
     gear: s(`<circle cx="32" cy="32" r="8"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8M15 15l6 6M43 43l6 6M15 49l6-6M43 21l6-6"/>`),
     brush: s(`<path d="M40 10l14 14-20 20-14-14z"/><path d="M20 30c-8 0-10 8-10 12c0 5-2 8-4 10c8 2 20 0 22-10"/>`),
     friend: s(`<path d="M10 14h44v28H30l-12 10V42h-8z"/>`, A(`<path d="M22 28h20"/>`)),
+    cool: s(`<path d="M24 38V12a6 6 0 0 1 12 0v26a10 10 0 1 1-12 0z"/><path d="M44 14h10M44 22h7M44 30h10"/>`, A(`<circle cx="30" cy="46" r="5"/><path d="M30 41V24"/>`)),
   };
 })();
 const MENU = [
   {key: "home", label: "ראשי", title: "ראשי", ico: "home", href: "#home", direct: "home", routes: ["home", "friend"]},
-  {key: "store", label: "חנות", title: "חנות", ico: "store", routes: ["store", "sales", "tags", "profit", "events"], items: [
+  {key: "store", label: "חנות", title: "חנות", ico: "store", routes: ["store", "sales", "tags", "cooling", "profit", "events"], items: [
     {k: "sales", t: "מכירות היום", d: "מול שבוע שעבר, ופירוט כמו דוח הקופה", href: "#sales", ico: "sales"},
     {k: "tags", t: "תגים", d: "שיוך תג למוצר ולמבצע", href: "#tags", ico: "tag"},
+    {k: "cooling", t: "קירור", d: "כל חדרי הקירור וההקפאה במבט אחד", href: "#cooling", ico: "cool", mod: "cooling"},
     {k: "profit", t: "רווחיות", d: "רווח לפי מוצר, קבוצה וספק", href: "#profit", ico: "profit", mod: "profit"},
     {k: "events", t: "מחשבון אירוע ומיקס גריל", d: "כמויות לפי מספר הסועדים", href: "#events", ico: "grill", mod: "events"}]},
   {key: "stock", label: "מלאי", title: "מלאי", ico: "stock", routes: ["stock", "receiving", "inventory", "carton"], items: [
@@ -745,6 +747,6 @@ boot();
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="ui_search.js?v=2"></script>
 <script src="tags.js?v=15"></script>
-<script src="modules.js?v=3"></script>
+<script src="modules.js?v=4"></script>
 </body>
 </html>
