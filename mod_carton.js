@@ -281,7 +281,7 @@ if (typeof registerModule === "function") (() => {
   function newF(info) {
     return {plu: +info.plu, info, tray_n: null, tray_src: null, unsure: false, alt: null, client_id: uuid(),
             no_trays: !!(info.settings && info.settings.no_trays), had: !!(info.pending && info.pending.mode !== "none"),
-            dates: {produced: info.dates.produced, expires: info.dates.expires, src: info.dates.source || {}, ok: false},
+            dates: {produced: info.dates.produced, expires: info.dates.expires, src: info.dates.source || {}},
             last: null, waitEmpty: false, lastNet: 0};
   }
 
@@ -390,7 +390,6 @@ if (typeof registerModule === "function") (() => {
       : !(net > 0) ? T("מלא את הקרטון")
       : !SC.stable ? T("מחכה למשקל יציב…")
       : !d.produced || !d.expires ? T("חסר תאריך – לגעת בתאריך כדי לבחור")
-      : !d.ok ? T("לסמן ש\"התאריכים נכונים\"")
       : "";
     btn.disabled = !!why || btn.dataset.busy === "1";
     h.textContent = why;
@@ -423,11 +422,9 @@ if (typeof registerModule === "function") (() => {
         <div class="crt-date ${d.expires ? "" : "need"}" data-k="expires"><div class="mut">${esc(T("לשימוש עד"))}</div><div class="num crt-dv">${dmy(d.expires)}</div>
           <div class="mut sm">${esc(d.expires ? srcText(d.src.expires) : T("חובה – אין ימי תוקף בכרטיס המוצר"))}</div></div>
       </div>
-      <label class="crt-ok"><input type="checkbox" id="crt-dok" ${d.ok ? "checked" : ""}> ${esc(T("התאריכים נכונים"))}</label>
       <button class="btn amber huge" id="crt-print-b" disabled>${esc(T("הדפס מדבקה"))}</button>
       <div class="crt-hint mut" id="crt-ph"></div>`;
     box.querySelectorAll(".crt-date").forEach(b => b.onclick = () => pickDate(b.dataset.k));
-    $("#crt-dok").onchange = e => { F.dates.ok = e.target.checked; printState(); };
     const nt = $("#crt-nt"); if (nt) nt.onclick = () => { F.no_trays = true; F.tray_n = null; F.tray_src = "none"; drawTop(); drawMain(); tick(); };
     const wt = $("#crt-wt"); if (wt) wt.onclick = () => { F.no_trays = false; F.tray_src = null; drawTop(); drawMain(); tick(); };
     const tw = $("#crt-tw"); if (tw) tw.onclick = trayWeigh;
@@ -525,7 +522,7 @@ if (typeof registerModule === "function") (() => {
     const inp = $("#crt-di");
     $$("#sheet [data-n]").forEach(b => b.onclick = () => (inp.value = addDays(inp.value || cur, +b.dataset.n)));
     $$("#sheet [data-a]").forEach(b => b.onclick = () => (inp.value = addDays(d.produced, +b.dataset.a)));
-    $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; d.ok = false; closeSheet(); drawMain(); tick(); };
+    $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; closeSheet(); drawMain(); tick(); };
   }
   async function doPrint() {
     const btn = $("#crt-print-b"); if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = T("מדפיס…"); }
