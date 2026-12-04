@@ -752,14 +752,18 @@
       .concat(packers.filter(m => !pkH.some(h => h.machine === m)).map(m => ({id: "pkn-" + m, kind: "packer_new", machine: m, title: `מכונת אריזה ${m} – אם יוקם`, sub: "עוד לא במכונה"})));
 
     const tagName = meta.esl_name === "full" ? (s.name || pos.name_short) : (pos.name_short || s.name);
-    const tagCards = tgH.map(t => `<div class="pcd-tagwrap">
-        <div class="pcd-tag" aria-label="תצוגה משוערת של התג"><span class="pcd-tn">${esc(tagName || "")}</span>
+    // 1.1.52: התמונה האמיתית מגיעה משרת התגים (loadTagPreview); הציור המשוער – רק עד שהיא מגיעה / אם אין
+    const approx = `<div class="pcd-tag" aria-label="תצוגה משוערת של התג"><span class="pcd-tn">${esc(tagName || "")}</span>
           <span class="pcd-tp num">${pos.price != null ? (pos.price / 100).toFixed(2) : "—"}</span><span class="pcd-tu">₪ ${pos.weighable ? "לק\"ג" : "ליחידה"}</span>
-          <span class="pcd-tb num">${esc(p.plu)}</span></div>
+          <span class="pcd-tb num">${esc(p.plu)}</span></div>`;
+    const tds = (dev.tags && dev.tags.tag_designs) || {};
+    const tagCards = tgH.map(t => { const d = tds[t.tag];
+      return `<div class="pcd-tagwrap" data-tag="${esc(t.tag)}">
+        <div class="pcd-tagimg">${approx}</div>
         <dl class="facts pcd-tf"><dt>מספר תג</dt><dd class="num">${esc(t.tag)}</dd>
           <dt>מציג</dt><dd>${t.promo ? "מבצע" : t.locked ? "תג נעול: " + esc(t.locked) : "מחיר המוצר"}</dd>
-          <dt>עיצוב</dt><dd>${t.promo && t.promo.location ? esc(t.promo.location) : "רגיל (לפי שרת התגים)"}</dd>
-          <dt>עודכן</dt><dd>${t.sent ? `<span class="num">${when(t.sent)}</span>` : "עוד לא נרשם (מגרסה 1.1.38)"}</dd></dl></div>`).join("");
+          <dt>עיצוב</dt><dd class="pcd-tdes">${d ? `סוג <span class="num">${esc(d[0])}</span> · עיצוב <span class="num">${esc(d[1])}</span>${d[2] ? "" : " (כנראה)"}` : t.promo && t.promo.location ? esc(t.promo.location) : "לפי שרת התגים"}</dd>
+          <dt>עודכן</dt><dd>${t.sent ? `<span class="num">${when(t.sent)}</span>` : "עוד לא נרשם (מגרסה 1.1.38)"}</dd></dl></div>`; }).join("");
 
     v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p>
       <div class="pcd-head"><h2>${esc(pname(p))}</h2>
@@ -780,7 +784,7 @@
       </form>
       ${pvSlots.length ? `<h3>המדבקה</h3>${canPropose() ? "" : `<p class="mut">תצוגה מקדימה – לבעלים ולמנהל.</p>`}<div class="pcd-pvs">${pvSlots.map(x => `<div class="pcd-pv" id="pv-${esc(x.id)}"><div class="pcd-pvh"><b>${esc(x.title)}</b><span class="mut num">${esc(x.sub)}</span></div><div class="pcd-pvb"><span class="mut">${canPropose() ? "מבקש מהחנות…" : ""}</span></div></div>`).join("")}</div>` : ""}
       <h3>תג אלקטרוני</h3>
-      ${tagCards ? `<div class="pcd-tags">${tagCards}</div><p class="mut pcd-note">התג מצויר כאן בקירוב – העיצוב עצמו נקבע בשרת התגים.</p>` : `<p class="mut">אין תג שמציג את המוצר. שיוך – במסך "תגים" (סריקת תג ואז מוצר).</p>`}
+      ${tagCards ? `<div class="pcd-tags">${tagCards}</div><p class="mut pcd-note" id="pcdTagNote">${canPropose() ? "מבקש משרת התגים את התמונה האמיתית…" : "התג מצויר כאן בקירוב. התמונה האמיתית משרת התגים – לבעלים ולמנהל."}</p>` : `<p class="mut">אין תג שמציג את המוצר. שיוך – במסך "תגים" (סריקת תג ואז מוצר).</p>`}
       <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>${dev.tagsAt ? "תגים " + when(dev.tagsAt) : ""}</span></div>`;
 
     $$("#pcdF .pcd-seg button").forEach(b => b.onclick = () => { qa("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b)); });
@@ -788,6 +792,34 @@
     $$("#v [data-dev]").forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev, b.dataset.item));
     loadPending(p);
     if (canPropose()) pvSlots.forEach(x => loadPreview(p, x));
+    if (canPropose() && tgH.length) loadTagPreview(p, tgH.map(t => t.tag));
+  }
+
+  /* ---------- התג כמו שהוא באמת: משימת esl_preview – שרת התגים מצייר (סוג התג, העיצוב שנבחר, נתוני המוצר) ---------- */
+  async function loadTagPreview(p, tags) {
+    const key = `tag|${p.plu}|${tags.join(",")}`, note = () => $("#pcdTagNote");
+    const put = r => {
+      (r.previews || []).forEach(pv => (pv.tags || []).forEach(tg => {
+        const w = q1(`.pcd-tagwrap[data-tag="${tg}"]`); if (!w) return;
+        const box = q1(".pcd-tagimg", w), des = q1(".pcd-tdes", w);
+        if (pv.png_b64) box.innerHTML = `<img class="pcd-tagreal" src="data:image/png;base64,${pv.png_b64}" alt="התג כמו שהוא מוצג" width="${(pv.size || [])[0] || ""}">`;
+        if (des && pv.type) des.innerHTML = `סוג <span class="num">${esc(pv.type)}</span>${pv.size_name ? ` (<span class="num">${esc(pv.size_name)}</span>)` : ""} · עיצוב <span class="num">${esc(pv.design)}</span>${pv.sure === false ? " – העיצוב שנבחר לא קיים בסוג הזה, מוצג 1" : ""}`;
+        if (pv.error) box.insertAdjacentHTML("beforeend", `<span class="pcd-h pcd-warn">${esc(pv.error)}</span>`);
+      }));
+      const n = note(); if (!n) return;
+      n.textContent = r.error ? r.error + " – מוצג ציור משוער." : (r.previews || []).some(x => x.png_b64) ? "כך התג נראה – התמונה צוירה עכשיו בשרת התגים, עם המחיר והשם שיש בו." : "מוצג ציור משוער.";
+    };
+    if (PV[key] && Date.now() - PV[key].at < 300000) return put(PV[key]);
+    try {
+      const {data, error} = await sb.rpc("tag_preview", {p_store: STORE.id, p_payload: {plu: Number(p.plu), tags}});
+      if (error) throw error;
+      const r = await waitTask(data.task_id, 90), res = r.result || {};
+      const out = {at: Date.now(), previews: res.previews || [],
+        error: r.state === "waiting" ? "המחשב בחנות לא ענה תוך דקה וחצי"
+          : r.state !== "done" ? (/סוג לא מוכר/.test(res.error || "") ? "המחשב בחנות עוד בגרסה בלי תצוגת תגים (מ־1.1.52)" : (res.error || "לא התקבלה תמונה")) : ""};
+      if (out.error || !out.previews.some(x => x.png_b64)) out.at = 0;     // לא שומרים כישלון
+      PV[key] = out; put(out);
+    } catch (e) { put({error: "לא התקבלה תמונה: " + (e.message || e)}); }
   }
 
   /* ---------- "מה ישתנה" → אישור הבעלים → החנות ---------- */
