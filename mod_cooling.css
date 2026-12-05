@@ -13,6 +13,14 @@
 .cool-card.wait .cool-st,.cool-one.wait .cool-st{background:var(--amber);color:var(--amber-ink)}
 .cool-t{font-size:46px;line-height:1.05;font-weight:600;letter-spacing:-.02em;direction:ltr;text-align:right}
 .cool-card.bad .cool-t{color:var(--bad)}
+/* כבוי מחוץ לשעות הפעילות (ויטרינה) – אפור, לא תקלה; ספרה ישנה לא מוצגת כאילו עכשיו */
+.cool-card.off,.cool-one.off{--st:var(--rule);background:transparent}
+.cool-card.off .cool-st,.cool-one.off .cool-st{background:transparent;border:1px solid var(--rule);color:var(--ink-2)}
+.cool-card.off .cool-name,.cool-card.off .cool-spark{opacity:.6}
+.cool-t.cool-old,.cool-big.cool-old{color:var(--ink-2)!important}
+.cool-stale{font-size:13px;font-weight:600;margin:0}
+.cool-card.bad .cool-stale,.cool-one.bad .cool-stale{color:var(--bad)}
+.cool-card.off .cool-stale,.cool-one.off .cool-stale{color:var(--ink-2);font-weight:400}
 .cool-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--ink-2)}
 .cool-spark{width:100%;height:46px;display:block;margin:2px 0}
 .cool-spark.empty{height:auto;font-size:12px}
