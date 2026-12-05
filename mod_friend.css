@@ -72,6 +72,8 @@ html.fr-kb{scroll-padding-bottom:80px}
 .fr-chipf img{width:36px;height:36px;object-fit:cover;border-radius:2px}
 .fr-chipf span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
 .fr-chipf button{border:0;background:none;font-size:20px;line-height:1;min-width:36px;min-height:36px;cursor:pointer;color:var(--ink-2)}
+.fr-chipf button.fr-pm{font-size:13px;border:1px solid var(--rule);border-radius:var(--r);padding:0 8px;white-space:nowrap}
+.fr-chipf button.fr-pm.on{border-color:var(--amber);color:var(--ink);background:color-mix(in srgb,var(--amber) 18%,transparent)}
 .fr-files{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .fr-files img{width:72px;height:72px;object-fit:cover;border-radius:2px;border:1px solid var(--rule)}
 .fr-file{font-size:13px;border:1px solid var(--rule);border-radius:2px;padding:3px 6px;background:var(--paper)}
