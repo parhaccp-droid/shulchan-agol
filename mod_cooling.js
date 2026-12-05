@@ -25,11 +25,17 @@
   const hm = iso => new Date(iso).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
 
   // מצב החדר: bad = חם / התראה / לא עונה; wait = מעל הסף אבל עוד לא עבר זמן ההשהיה, או הפשרה; ok
+  // stale = אין קריאה תקינה טרייה (ok_at = הקריאה התקינה האחרונה; "לא ענה" מהסוכן לא נחשב) – לא מציגים טמפרטורה ישנה כאילו עכשיו
+  const hhmm = iso => new Date(iso).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"});
   function stateOf(u) {
     const L = u.last || {};
-    const stale = !u.last_at || Date.now() - new Date(u.last_at) > 10 * 60000;
-    if (!u.active) return {c: "", t: "לא במעקב"};
-    if (stale) return {c: "bad", t: "לא עונה"};
+    const okAt = u.ok_at !== undefined ? u.ok_at : u.last_at;
+    const stale = !okAt || Date.now() - new Date(okAt) > 10 * 60000;
+    const since = okAt ? (Date.now() - new Date(okAt) > 20 * 3600000 ? hm(okAt) : hhmm(okAt)) : "";
+    if (!u.active) return {c: "", t: "לא במעקב", old: stale};
+    if (stale && u.off_state === "off") return {c: "off", t: "כבוי", note: T("מחוץ לשעות הפעילות"), old: true};
+    if (stale && u.off_state === "grace") return {c: "wait", t: "עוד לא הודלק", note: T("החנות נפתחה – מחכה שידליקו"), old: true};
+    if (stale) return {c: "bad", t: "לא עונה", note: okAt ? T("אין קריאה מאז") + " " + since : T("אין קריאה"), old: true};
     if (u.alarm_text) return {c: "bad", t: u.alarm_text};
     if (L.defrost) return {c: "wait", t: "הפשרה"};      // בהפשרה החום צפוי – גם השרת לא סופר אותו
     if (L.t1 != null && L.t1 > u.hi) {
@@ -82,12 +88,13 @@
       return;
     }
     const st = us.map(stateOf);
-    const nBad = st.filter(s => s.c === "bad").length, nWait = st.filter(s => s.c === "wait").length;
+    const nBad = st.filter(s => s.c === "bad").length, nWait = st.filter(s => s.c === "wait").length,
+          nOff = st.filter(s => s.c === "off").length;
     const sum = nBad ? `<b class="cool-sum bad">${nBad} ${esc(T(nBad === 1 ? "חדר דורש טיפול" : "חדרים דורשים טיפול"))}</b>`
               : `<b class="cool-sum ok">${esc(T("כל החדרים תקינים"))}</b>`;
     const open = (C.data.alerts || []).filter(a => a.status !== "closed");
     v.innerHTML = `<div class="cool-head"><h2>${esc(T("קירור"))}</h2></div>
-      <p class="cool-top">${sum}<span class="mut">${us.length} ${esc(T("חדרים"))}${nWait ? " · " + esc(T("בהמתנה")) + ": " + us.map((u, i) => st[i].c === "wait" ? esc(u.name) + " (" + esc(T(st[i].t)) + ")" : "").filter(Boolean).join(", ") : ""}</span><span id="coolLive" class="cool-livebox">${liveBadge()}</span></p>
+      <p class="cool-top">${sum}<span class="mut">${us.length} ${esc(T("חדרים"))}${nWait ? " · " + esc(T("בהמתנה")) + ": " + us.map((u, i) => st[i].c === "wait" ? esc(u.name) + " (" + esc(T(st[i].t)) + ")" : "").filter(Boolean).join(", ") : ""}${nOff ? " · " + esc(T("כבויים מחוץ לשעות הפעילות")) + ": " + us.map((u, i) => st[i].c === "off" ? esc(u.name) : "").filter(Boolean).join(", ") : ""}</span><span id="coolLive" class="cool-livebox">${liveBadge()}</span></p>
       ${open.length ? `<div class="cool-alerts">${open.map(a => `<div class="cool-al ${a.level === "fail" ? "bad" : "wait"}"><b>${esc(a.detail)}</b><span class="mut num">${esc(hm(a.at))}</span></div>`).join("")}</div>` : ""}
       <div class="cool-grid">${us.map((u, i) => card(u, st[i])).join("")}</div>
       <p class="mut cool-foot">${esc(T("הנתונים מהבקרים עצמם דרך המחשב בחנות: כל דקה לשמירה, וכל כמה שניות כשהמסך פתוח. קו מקווקו = הסף שלנו להתראת חם."))}</p>`;
@@ -95,11 +102,11 @@
 
   function card(u, s) {
     const L = u.last || {};
-    const outs = Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1));
-    const door = L.inputs != null && (L.inputs >> 2 & 1);
+    const outs = s.old ? [] : Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1));
+    const door = !s.old && L.inputs != null && (L.inputs >> 2 & 1);
     return `<a class="cool-card ${s.c}" href="#cooling:${u.unit}">
       <div class="cool-h"><b class="cool-name">${esc(u.name)}</b><span class="pill cool-st">${esc(T(s.t))}</span></div>
-      <div class="cool-t num">${deg(L.t1)}</div>
+      ${s.old ? `<div class="cool-t num cool-old">—</div><div class="cool-stale">${esc(s.note || "")}${L.t1 != null ? ` <span class="num mut">· ${esc(T("אחרונה"))} ${deg(L.t1)}</span>` : ""}</div>` : `<div class="cool-t num">${deg(L.t1)}</div>`}
       <div class="cool-meta num"><span>${esc(T("קביעה"))} ${deg(L.sp)}</span>${L.t2 != null ? `<span>${esc(T("מאייד"))} ${deg(L.t2)}</span>` : ""}<span>${esc(T("סף"))} ${deg(u.hi)}</span></div>
       ${spark(u.spark, u.hi)}
       <div class="cool-foot2"><span class="num mut">24${esc(T("ש׳"))}: ${deg(u.min24)} … ${deg(u.max24)}</span>
@@ -110,12 +117,12 @@
   /* ---------- חדר אחד ---------- */
   function oneTop(u) {
     const s = stateOf(u), L = u.last || {};
-    const outs = Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1)).map(([, t]) => t);
-    const door = L.inputs != null && (L.inputs >> 2 & 1);
+    const outs = s.old ? [] : Object.entries(OUT).filter(([b]) => L.outputs != null && (L.outputs >> b & 1)).map(([, t]) => t);
+    const door = !s.old && L.inputs != null && (L.inputs >> 2 & 1);
     return `<div class="cool-one ${s.c}">
         <div class="cool-h"><h2>${esc(u.name)}</h2><span class="pill cool-st">${esc(T(s.t))}</span></div>
         <p class="cool-top"><span class="cool-livebox">${liveBadge()}</span></p>
-        <div class="cool-big num">${deg(L.t1)}</div>
+        ${s.old ? `<div class="cool-big num cool-old">—</div><p class="cool-stale">${esc(s.note || "")}${L.t1 != null ? ` <span class="num mut">· ${esc(T("קריאה אחרונה"))}: ${deg(L.t1)}</span>` : ""}</p>` : `<div class="cool-big num">${deg(L.t1)}</div>`}
         <div class="cool-pills">${outs.map(t => `<span class="pill">${esc(T(t))}</span>`).join("")}${door ? `<span class="pill cool-door">${esc(T("דלת"))}</span>` : ""}</div>
         <dl class="cool-dl num">
           <dt>${esc(T("נקודת קביעה"))}</dt><dd>${deg(L.sp)}</dd>
@@ -183,6 +190,7 @@
         <label>${esc(T("אחרי כמה דקות"))}<input id="cfDelay" type="number" min="0" max="240" value="${u.delay_min}"></label>
         <label>${esc(T("סדר"))}<input id="cfSort" type="number" value="${u.sort}"></label>
         <label class="cool-chk"><input id="cfActive" type="checkbox"${u.active ? " checked" : ""}> ${esc(T("במעקב (מתריע)"))}</label>
+        <label class="cool-chk"><input id="cfOffHours" type="checkbox"${u.off_after_hours ? " checked" : ""}> ${esc(T("נכבה בסגירת החנות (ויטרינה) – מחוץ לשעות הפעילות לא מתריע"))}</label>
         ${C.data.owner ? `<label>${esc(T("שינוי נקודת קביעה מרחוק – מינימום"))}<input id="cfSpMin" type="number" step="0.5" value="${u.sp_min ?? ""}"></label>
         <label>${esc(T("מקסימום"))}<input id="cfSpMax" type="number" step="0.5" value="${u.sp_max ?? ""}"></label>` : ""}
         <button class="btn" id="cfSave">${esc(T("שמירה"))}</button><p class="err" id="cfErr"></p>
@@ -196,6 +204,7 @@
       try {
         const args = {p_store: STORE.id, p_unit: u.unit, p_name: $("#cfName").value, p_kind: $("#cfKind").value,
           p_hi: num("#cfHi"), p_delay: num("#cfDelay"), p_sort: num("#cfSort"), p_active: $("#cfActive").checked};
+        if ($("#cfOffHours")) args.p_off_hours = $("#cfOffHours").checked;
         if (C.data.owner) { args.p_sp_min = num("#cfSpMin"); args.p_sp_max = num("#cfSpMax"); }
         await rpc("cooling_unit_save", args);
         C.data = null; oneView(u.unit);
