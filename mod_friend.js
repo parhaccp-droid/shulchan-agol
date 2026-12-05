@@ -19,10 +19,13 @@
     get_packer_task: "בודק מה קרה בחנות",
     get_label_profile: "בודק אם אני מכיר את המדבקה", set_label_background: "שומר את עיצוב המדבקה",
     calibrate_label: "משווה לצילום של המדבקה", sync_label_profiles: "שולח את פרופילי המדבקה לחנות",
+    get_promo_screen: "בודק את סרטון המבצעים", preview_promo_screen: "בונה תצוגה של סרטון המבצעים",   // 0260
+    propose_promo_screen: "מכין עדכון לסרטון המבצעים",
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
-  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], employee_screen: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"] };
-  const KIND_HE = { product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", employee_screen: "הרשאת מסך לעובד", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
+  const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], employee_screen: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"], promo_screen: ["owner"],
+    packer_change: ["owner"], recipe_change: ["owner"], esl_design: ["owner"] };   // 05/12: שלושת אלה חסרו – בכרטיס לא היה כפתור "אשר"
+  const KIND_HE = { promo_screen: "סרטון המבצעים במשקל", packer_change: "מכונת אריזה", recipe_change: "מתכון", esl_design: "עיצוב תגים", product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", employee_screen: "הרשאת מסך לעובד", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
   // מצב משימה בחנות (תמונה במדבקה) – friend_task_state
   const TASK_HE = { approved: "ממתין למחשב בחנות…", delivered: "המחשב בחנות עובד על זה…", reported: "הוכן בחנות – מצב דיווח, לא נכתב למשקל",
     done: "בוצע במשקל ואומת – אפשר להדפיס את מוצר הניסיון", failed: "נכשל בחנות", rejected: "החנות דחתה את המשימה" };
@@ -287,8 +290,11 @@
     const a = S.att || [];
     box.hidden = !a.length && !S.preparing;
     box.innerHTML = a.map((x, i) => `<span class="fr-chipf">${x.thumb ? `<img src="${x.thumb}" alt="">` : ""}<span>${esc(x.label || x.name)}</span>
+      ${x.raw ? `<button type="button" class="fr-pm${x.promo ? " on" : ""}" data-pm="${i}" aria-pressed="${x.promo ? "true" : "false"}">${x.promo ? "✓ " : ""}למסך הלקוח</button>` : ""}
       <button type="button" data-rm="${i}" aria-label="הסר ${esc(x.name)}">×</button></span>`).join("") + (S.preparing ? `<span class="fr-chipf mut">מכין…</span>` : "");
     box.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => { S.att.splice(+b.dataset.rm, 1); drawAtt(); }));
+    // 0260: סרטון מקורי לסרטון המבצעים – עולה לדלי promo-media רק כשמסמנים (בעלים/מנהל)
+    box.querySelectorAll("[data-pm]").forEach((b) => (b.onclick = () => { const x = S.att[+b.dataset.pm]; x.promo = !x.promo; drawAtt(); }));
   }
 
   async function addFile(f) {
@@ -346,6 +352,7 @@
       const j = toJpeg(v, v.videoWidth, v.videoHeight, LIM.frameSide);
       out.push({ kind: "image", name: `${n} – תמונה ${i + 1} מתוך ${N} (שנייה ${at.toFixed(1)})`, media_type: "image/jpeg", data: j.data, thumb: j.thumb, label: i ? `+${i}` : `סרטון ${n}` });
     }
+    if (out[0] && (ROLE === "owner" || ROLE === "manager") && f.size <= 60e6) out[0].raw = f;   // 0260 – אפשר לשלוח גם את הקובץ עצמו למסך הלקוח
     URL.revokeObjectURL(v.src);
     return out;
   }
@@ -621,6 +628,25 @@
     }));
   }
 
+  /* 0260: סרטונים שסומנו "למסך הלקוח" → הדלי הפרטי promo-media (<tenant>/<store>/<id>.<ext>) → צירוף promo_media עם הנתיב.
+     העלאה שנכשלה – ההודעה יוצאת בלי הקובץ (התמונות מהסרטון עדיין נשלחות) ומופיעה הערה. */
+  async function promoUploads(att, cur) {
+    const out = [];
+    for (const x of att) {
+      if (!x.raw || !x.promo) continue;
+      const f = x.raw, ext = ((f.name || "").split(".").pop() || "").toLowerCase();
+      const e = ["mp4", "mov", "webm", "m4v"].includes(ext) ? ext : (f.type === "video/quicktime" ? "mov" : f.type === "video/webm" ? "webm" : "mp4");
+      const id = "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const path = `${STORE.tenant_id}/${STORE.id}/${id}.${e}`;
+      const tl = cur && cur.querySelector(".fr-tool"); if (tl) tl.textContent = `מעלה את הסרטון ${f.name || ""} (${kb(f.size)})…`;
+      const { error } = await sb.storage.from("promo-media").upload(path, f, { contentType: f.type || "video/mp4", upsert: false });
+      if (tl) tl.textContent = "";
+      if (error) { say("לא הצלחתי להעלות את הסרטון למסך הלקוח: " + error.message); continue; }
+      out.push({ kind: "promo_media", name: f.name || "סרטון", path });
+    }
+    return out;
+  }
+
   async function send(text) {
     text = String(text || "").trim();
     if (S.busy) return;
@@ -639,8 +665,9 @@
     scrollDown(true);
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
     try {
+      const extra = await promoUploads(att, cur);
       const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text,
-        attachments: att.map(({ kind, name, media_type, data, text: t }) => ({ kind, name, media_type, data, text: t })) }, true);
+        attachments: att.map(({ kind, name, media_type, data, text: t }) => ({ kind, name, media_type, data, text: t })).concat(extra) }, true);
       if (res.status === 413) { buf = "הקבצים גדולים מדי לשליחה אחת. נסה פחות קבצים, או קובץ קטן יותר."; paint(); cur.classList.add("err"); return; }
       if (!res.body || !(res.headers.get("Content-Type") || "").includes("ndjson")) {
         const j = await res.json().catch(() => ({}));
