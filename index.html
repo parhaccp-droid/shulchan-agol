@@ -128,6 +128,12 @@ h3{font-size:14px;letter-spacing:.03em;color:var(--ink-2);margin:20px 0 8px;font
 .sd tfoot td{font-weight:700;border-top:2px solid var(--ink);background:var(--paper)}
 .sd .neg{color:var(--bad)}.sd .na{color:var(--ink-2)}
 .sd-note{font-size:13px;color:var(--ink-2);margin:6px 0 0}
+/* מכירות לפי תקופה (0270): היום / השבוע / החודש */
+.seg.sd-per{margin:0 0 12px}.seg.sd-per button{min-height:44px;font-size:16px}
+.sd-warn{border:1px solid var(--amber);border-inline-start:4px solid var(--amber);background:var(--card);padding:8px 10px;border-radius:var(--r);font-size:14px;margin:10px 0 0}
+.sd-day.miss .bv{color:var(--bad);font-weight:700}.sd-day.miss .bt{background:none;border:1px dashed var(--bad);box-sizing:border-box}
+.sd-day.closed{color:var(--ink-2)}
+.sd-tag{font-size:12px;border:1px solid var(--amber);border-radius:var(--r);padding:0 4px;color:var(--ink)}
 </style>
 <link rel="stylesheet" href="tags.css?v=12">
 <script src="i18n.js?v=1" data-v="1"></script><!-- תרגום לשפת העובד (th/si); בעברית לא עושה כלום -->
@@ -596,16 +602,27 @@ const hm = t => { const m = /^(\d\d):(\d\d)/.exec(t || ""); return m ? +m[1] * 6
 const dm = d => { const m = /^\d{4}-(\d\d)-(\d\d)/.exec(d || ""); return m ? `${+m[2]}/${+m[1]}` : ""; };
 const n2 = v => v == null ? "" : (+v).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const q3 = v => v == null ? "" : (+v).toLocaleString("he-IL", {maximumFractionDigits: 3});
+/* בחירת תקופה (אפי 05/12): היום – כמו קודם; השבוע (מיום ראשון) / החודש (מה-1) – sales_period_detail (0270) */
+let SALES_PER = "day";
+const PER_HE = {day: "היום", week: "השבוע", month: "החודש"};
+const DOW_HE = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+const salesHead = per => `<h2>מכירות ${PER_HE[per]}</h2><div class="seg sd-per" role="tablist" aria-label="תקופה">${Object.entries(PER_HE).map(([k, t]) =>
+  `<button type="button" role="tab" data-p="${k}" aria-selected="${k === per}" class="${k === per ? "on" : ""}">${t}</button>`).join("")}</div>`;
+const salesPerBind = () => $$(".sd-per button").forEach(b => b.onclick = () => { if (SALES_PER !== b.dataset.p) { SALES_PER = b.dataset.p; sales(); } });
 async function sales() {
-  const v = $("#v"); v.innerHTML = `<h2>מכירות היום</h2><div class="empty">טוען…</div>`;
+  const v = $("#v"), per = SALES_PER;
+  v.innerHTML = salesHead(per) + `<div class="empty">טוען…</div>`; salesPerBind();
   const owner = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
   const r = await salesData();
-  if (!r) { v.innerHTML = `<h2>מכירות היום</h2><p class="mut">עוד לא הגיע דוח מכירות מהמחשב בחנות.</p>`; return; }
+  if (SALES_PER !== per || !$(".sd-per")) return;                       // החליפו תקופה / מסך בינתיים
+  if (!r) { v.innerHTML = salesHead(per) + `<p class="mut">עוד לא הגיע דוח מכירות מהמחשב בחנות.</p>`; salesPerBind(); return; }
+  if (per !== "day") return salesPeriod(v, r, per, owner);
   let det = null;
   try {
     const {data, error} = await sb.rpc("sales_day_detail", {p_store: STORE.id, p_day: r.date || null, p_money: owner});
     if (!error && data && data.ok) det = data;
   } catch (_) {}
+  if (SALES_PER !== per || !$(".sd-per")) return;
   const money = r.total != null;
   // שבוע שעבר: מהענן (0104), ואם אין – מה שהסוכן חישב
   const w = det && det.week_ago ? det.week_ago
@@ -618,7 +635,7 @@ async function sales() {
             : w.mode === "end_of_day" ? `${pct} · אין נתון לשעה הזו – מול סוף היום (${esc(w.time || "")})`
             : `${pct} · ${dm(w.date)}${near ? "" : " · הצילום הקרוב לשעה הזו"}`;
   const max = Math.max(...r.groups.map(g => money ? g.total : g.qty), 1);
-  v.innerHTML = `<h2>מכירות היום</h2>
+  v.innerHTML = `${salesHead(per)}
     <div class="kpis">
       <div class="kpi"><span class="k">${money ? `סה"כ עד ${esc(r.time)}` : "עדכון אחרון"}</span><b>${money ? nis(r.total) : esc(r.time)}</b></div>
       ${money ? `<div class="kpi"><span class="k">${wkK}</span><b>${w ? nis(w.total) : "—"}</b><span class="s">${wkS}</span></div>` : ""}
@@ -632,7 +649,60 @@ async function sales() {
     <h3>${money ? "המובילים בכסף" : "המובילים בכמות"}</h3><div class="list">${r.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${esc(i.group)} · ${qn(i.qty)}</span></span>${money ? `<b>${nis(i.total)}</b>` : ""}</div>`).join("")}</div>`}
     ${money && r.discounts.n ? `<h3>מכירה מתחת למחיר – ההנחות הגדולות</h3><div class="list">${r.discounts.top.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="mut" style="font-size:13px">${qn(i.qty)} · ${nis(i.total)}</span></span><b>${nis(i.discount)}</b></div>`).join("")}</div>` : ""}
     <div class="foot"><span>מדוח הקופה ${esc(r.date)} ${esc(r.time)}</span><span>הגיע לענן ${when(r.sent)}</span></div>`;
+  salesPerBind();
   if (det) salesTable($("#sdBox"), det);
+}
+
+/* השבוע / החודש: סה"כ, השוואה לאותם ימים בתקופה הקודמת, כל יום בנפרד (חסר / חלקי / סגור – כתוב), ואותה טבלת פירוט */
+async function salesPeriod(v, r, per, owner) {
+  let det = null, err = null;
+  try {
+    const {data, error} = await sb.rpc("sales_period_detail", {p_store: STORE.id, p_period: per, p_until: r.date || null, p_money: owner});
+    if (error) err = error; else det = data;
+  } catch (e) { err = e; }
+  if (SALES_PER !== per || !$(".sd-per")) return;
+  if (!det || !det.ok) {
+    v.innerHTML = salesHead(per) + `<p class="mut">${err ? "הסיכום לפי שבוע וחודש עוד לא זמין בשרת. בינתיים – \"היום\"." : "אין עדיין נתוני מכירות לתקופה הזו."}</p>`;
+    salesPerBind(); return;
+  }
+  const money = !!det.money, days = det.days || [], word = per === "week" ? "שבוע שעבר" : "חודש שעבר";
+  const span = `${dm(det.from)}–${dm(det.to)}`;
+  const p = det.prev, ld = p && p.last_day;
+  const diff = money && p && p.total ? Math.round((det.total - p.total) / p.total * 100) : null;
+  const pct = diff == null ? "" : `<span dir="ltr" class="${diff >= 0 ? "up" : "down"}">${diff > 0 ? "+" : ""}${diff}%</span>`;
+  const pS = !p ? `אין נתונים ל${word}`
+    : [pct, `${dm(p.from)}–${dm(p.to)}`,
+       ld && ld.mode === "same_time" ? `${dm(ld.date)} עד ${esc(ld.time)}` : ld && ld.mode === "end_of_day" ? `${dm(ld.date)} – כל היום (אין נתון לשעה הזו)` : "",
+       p.missing ? (p.missing === 1 ? "חסר שם יום אחד" : `חסרים שם ${p.missing} ימים`) : "",
+       p.skipped ? `בלי ${p.skipped === 1 ? "היום המקביל ליום שחסר" : `${p.skipped} הימים המקבילים לימים שחסרים`} אצלנו` : ""].filter(Boolean).join(" · ");
+  const nDays = n => n === 1 ? "יום אחד" : `${n} ימים`;
+  const miss = days.filter(d => d.missing), part = days.filter(d => d.partial);
+  const open = days.filter(d => !d.closed).length, withData = days.filter(d => !d.missing && !d.closed).length;
+  const max = Math.max(...days.map(d => money ? +d.total || 0 : +d.lines || 0), 1);
+  const dayRow = d => {
+    const lbl = `${DOW_HE[new Date(d.day + "T12:00:00").getDay()]} ${dm(d.day)}`;
+    if (d.closed) return `<div class="bar-r sd-day closed"><span>${lbl}</span><span class="bv">סגור</span></div>`;
+    if (d.missing) return `<div class="bar-r sd-day miss"><span>${lbl}</span><span class="bv">אין נתונים מהקופה</span><span class="bt"></span></div>`;
+    const val = money ? +d.total || 0 : +d.lines || 0;
+    return `<div class="bar-r sd-day${d.partial ? " part" : ""}"><span>${lbl}${d.partial ? ` <span class="sd-tag">פירוט חלקי</span>` : ""}</span>
+      <span class="bv num">${money ? nis(d.total) : d.lines === 1 ? "שורה אחת" : `${d.lines || 0} שורות`}${d.day === det.to && d.time ? ` · עד ${esc(d.time)}` : ""}</span>
+      <span class="bt"><i style="width:${Math.max(2, val / max * 100)}%"></i></span></div>`;
+  };
+  v.innerHTML = `${salesHead(per)}
+    <div class="kpis">
+      ${money ? `<div class="kpi"><span class="k">סה"כ ${PER_HE[per]} · ${span}</span><b>${nis(det.total)}</b>${det.time ? `<span class="s">היום עד ${esc(det.time)}</span>` : ""}</div>
+      <div class="kpi"><span class="k">${word} – אותם ימים</span><b>${p ? nis(p.total) : "—"}</b><span class="s">${pS}</span></div>` : ""}
+      <div class="kpi ${miss.length ? "warn" : ""}"><span class="k">ימים עם נתונים</span><b>${withData}/${open}</b><span class="s">${miss.length ? `חסרים ${nDays(miss.length)}` : "כל הימים הגיעו"}${part.length ? ` · ${part.length === 1 ? "יום חלקי" : `${part.length} חלקיים`}` : ""}</span></div>
+      <div class="kpi"><span class="k">מוצרים שנמכרו</span><b>${det.lines || 0}</b></div>
+      ${money && det.discounts ? `<div class="kpi ${det.discounts.total ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${nis(det.discounts.total)}</b><span class="s">${det.discounts.n === 1 ? "מוצר אחד" : `${det.discounts.n} מוצרים`}</span></div>` : ""}
+      ${money && det.sum && det.sum.profit != null ? `<div class="kpi"><span class="k">רווח לפני מע"מ</span><b>${nis(det.sum.profit)}</b><span class="s">על ${det.sum.n_cost} מתוך ${det.sum.n} פריטים עם עלות</span></div>` : ""}
+    </div>
+    ${miss.length ? `<p class="sd-warn">חסרים נתונים מהקופה ל${miss.length === 1 ? "יום אחד" : `־${miss.length} ימים`}: ${miss.map(d => `${DOW_HE[new Date(d.day + "T12:00:00").getDay()]} ${dm(d.day)}`).join(", ")}.${money ? ` הסה"כ לא כולל ${miss.length === 1 ? "אותו" : "אותם"}, ובהשוואה ל${word} – גם ${miss.length === 1 ? "היום המקביל לא נספר" : "הימים המקבילים לא נספרו"}.` : ""}</p>` : ""}
+    <h3>לפי יום</h3><div class="bars">${days.map(dayRow).join("")}</div>
+    <h3>פירוט לפי קבוצה</h3><div id="sdBox"></div>
+    <div class="foot"><span>${span} · מהדוחות שהגיעו לענן</span><span>דוח אחרון ${esc(r.date)} ${esc(r.time)}</span></div>`;
+  salesPerBind();
+  salesTable($("#sdBox"), det);
 }
 
 /* טבלה כמו דוח הקופה: שורת קבוצה עם סיכום, ומתחתיה הפריטים. לחיצה על קבוצה – מכווץ/פותח */
@@ -656,7 +726,9 @@ function salesTable(box, det) {
   const foot = `<tfoot><tr><td></td><td class="nm">סה"כ</td><td></td>${m ? `<td></td><td class="n">${n2(s.discount)}</td><td class="n">${n2(s.total)}</td><td class="n">100%</td>
       <td class="n">${costCell(s.cost, s.n_cost < s.n)}</td><td class="n">${prof(s.profit, s.cost)}</td>` : ""}</tr></tfoot>`;
   const notes = [
-    det.full_items === false ? `הפירוט חלקי: מהדוח של ${esc(det.time || "")} הגיעו רק המוצרים המובילים.` : "",
+    det.full_items === false ? (det.period
+      ? `הפירוט חלקי: ב־${(det.days || []).filter(d => d.partial).map(d => dm(d.day)).join(", ")} הגיעו מהקופה רק המוצרים המובילים – הסה"כ למעלה מלא, הטבלה לא.`
+      : `הפירוט חלקי: מהדוח של ${esc(det.time || "")} הגיעו רק המוצרים המובילים.`) : "",
     m ? `עלות ורווח – לפני מע"מ (המכירה ÷ ${det.vat}). העלות מאותו מקור של מסך הרווחיות: אצווה, מתכון, קבלה מספק, ואחרון – עלות מהקופה.
          יש עלות ל־${s.n_cost || 0} מתוך ${s.n || 0} פריטים${s.sales_with_cost != null ? ` (${nis(s.sales_with_cost)} מתוך ${nis(s.total)} במכירות)` : ""}.` : "",
   ].filter(Boolean);
