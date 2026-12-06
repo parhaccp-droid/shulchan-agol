@@ -37,6 +37,12 @@
 .rf-note span{font-size:17px}
 .rf-note.done{border-color:var(--rule);border-inline-start-color:var(--ok);opacity:.75}
 .rf-note .btn{min-height:52px;font-size:18px}
+.rf-need{display:grid;gap:6px;margin-top:8px;padding:10px;border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);background:var(--card)}
+.rf-need b{font-size:17px}
+.rf-need.ok{border-color:var(--rule);border-inline-start-color:var(--ok)}
+.rf-need .btn{min-height:52px;font-size:18px;display:grid;place-items:center;cursor:pointer}
+.rf-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rf-sug .btn{min-height:46px}
 .rf-thumbs{display:flex;flex-wrap:wrap;gap:8px}
 .rf-th{position:relative;width:72px;height:96px;border:1px solid var(--rule);border-radius:var(--r);overflow:hidden;background:var(--card)}
 .rf-th img{width:100%;height:100%;object-fit:cover}
