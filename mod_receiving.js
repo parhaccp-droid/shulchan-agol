@@ -307,7 +307,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (!D.me.can) { V().innerHTML = `<div class="mob rcv"><h2>קבלת סחורה</h2><p class="mob-note">אין לך הרשאה לקבלת סחורה. הבעלים יכול להוסיף אותה במסך ההרשאות.</p></div>`; return; }
     const box = $(".rcv");
     const go = {"": flowStart, more: home, new: newDoc, form: () => docForm(box, null), carton: () => carton(box, id), nolabel: () => noLabel(box, id), doc: () => docView(box, id),
-      check: () => dayCheck(box), admin: () => admin(box, id || "sup"), labels: () => labels(box)}[sub || ""];
+      check: () => dayCheck(box), admin: () => admin(box, id || "sup"), labels: () => labels(box), link: () => linkItems(box)}[sub || ""];
     if (!go) return flowStart(box);
     return go(box);
   }
@@ -396,10 +396,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* ---------- 2. בחירת ספק (מה שהקריאה זיהתה – בראש הרשימה) ---------- */
   async function flowPickSupplier(box) {
     const since = new Date(Date.now() - 21 * 864e5).toISOString();
-    const [{data: rec}, chk, pc] = await Promise.all([
+    const [{data: rec}, chk, pc, stuck] = await Promise.all([
       sb.from("receipts").select("supplier_id,received_at").eq("store_id", STORE.id).gte("received_at", since).order("received_at", {ascending: false}).limit(400),
       D.me.admin ? rpc("receiving_day_check", {p_store_id: STORE.id}).catch(() => null) : null,
-      D.me.admin ? rpc("receiving_pending_cartons", {p_store_id: STORE.id}).catch(() => 0) : 0]);
+      D.me.admin ? rpc("receiving_pending_cartons", {p_store_id: STORE.id}).catch(() => 0) : 0,
+      D.me.admin ? rpc("receiving_unlinked", {p_store_id: STORE.id}).catch(() => []) : []]);
     const score = {}; (rec || []).forEach((r, i) => { score[r.supplier_id] = (score[r.supplier_id] || 0) + 1 + (i < 40 ? 2 : 0); });
     const open = RCV.openCount(chk), labelsN = ((chk && chk.pending_labels) || 0) + (+pc || 0);
     box.innerHTML = `<h2>קבלת סחורה</h2>${step(2, "מאיזה ספק?")}
@@ -408,6 +409,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div class="mob-list" id="fl"></div>
       ${D.me.admin ? `<div class="rf-more"><a href="#receiving:check" class="${open ? "rf-warn" : ""}">סוף יום${open ? ` (<span class="num">${open}</span>)` : ""}</a>
         <a href="#receiving:labels" class="${labelsN ? "rf-warn" : ""}">מדבקות${labelsN ? ` (<span class="num">${labelsN}</span>)` : ""}</a>
+        ${(stuck || []).length ? `<a href="#receiving:link" class="rf-warn">לא במלאי (<span class="num">${stuck.length}</span>)</a>` : ""}
         <a href="#receiving:admin">ספקים</a><a href="#receiving:more">עוד</a></div>` : ""}`;
     box.prepend(rfBack("צילום", () => flowDocs(box)));
     keep("sup");
@@ -439,7 +441,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
 
   /* ---------- 2. הודעות על הספק + איזה טופס ---------- */
   async function flowSupplier(box, sup) {
-    F.sup = sup; F.form = null; F.answers = {}; matchLines();      // השורות שכבר נקראו – משויכות לפריטי הספק שנבחר
+    F.sup = sup; F.form = null; F.answers = {}; F.hints = null; matchLines();      // השורות שכבר נקראו – משויכות לפריטי הספק שנבחר
     const [{data: notes}, deps] = await Promise.all([
       sb.from("supplier_notes").select("id,note,created_by_name,created_at").eq("supplier_id", sup.id).eq("status", "open").order("created_at"),
       rpc("receiving_deposits", {p_supplier: sup.id}).catch(() => [])]);
@@ -626,14 +628,23 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     $("#fcam").innerHTML = `<div id="fcb"></div><div id="fcr"></div>`;
     later(() => camBox($("#fcb"), code => onScan(code), "ברקוד הקרטון בתוך המסגרת"));
   }
+  /* 06/12 אדיר ואורן: הברקוד על הרבע = מספר השחיטה שבשורה, ושני רבעים של אותה פרה נושאים אותו מספר.
+     ברקוד כזה הוא לא מזהה של קרטון – נשמר כמנה, משויך לשורה, ולא נחסם ככפול */
+  const slaughterLine = raw => raw ? F.lines.findIndex(l => String(l.lot || "").split(/[,;/ ]+/).includes(raw)) : -1;
+  function asSlaughter(c) {
+    const i = slaughterLine(c.carton_barcode); if (i < 0) return c;
+    return Object.assign(c, {lot: c.lot || c.carton_barcode, carton_barcode: null, line_i: c.line_i != null ? c.line_i : i,
+      supplier_item_id: c.supplier_item_id || F.lines[i].supplier_item_id || null});
+  }
   async function onScan(code) {
     const raw = RCV.clean(code), out = $("#fcr"); if (!out) return;
-    if (F.cartons.some(c => c.carton_barcode === raw)) { out.innerHTML = `<p class="tag-err">הקרטון הזה כבר נסרק עכשיו</p>`; return; }
-    try { const s = await rpc("receiving_carton_seen", {p_store_id: STORE.id, p_barcode: raw}); if (s.seen) { out.innerHTML = `<p class="tag-err">הקרטון כבר נקלט (${esc(s.supplier)} · ${when(s.at)})</p>`; return; } }
+    const sl = slaughterLine(raw) >= 0;
+    if (!sl && F.cartons.some(c => c.carton_barcode === raw)) { out.innerHTML = `<p class="tag-err">הקרטון הזה כבר נסרק עכשיו</p>`; return; }
+    if (!sl) try { const s = await rpc("receiving_carton_seen", {p_store_id: STORE.id, p_barcode: raw}); if (s.seen) { out.innerHTML = `<p class="tag-err">הקרטון כבר נקלט (${esc(s.supplier)} · ${when(s.at)})</p>`; return; } }
     catch (e) { return fail(e); }
     const m = RCV.matchCarton(raw, supItems().filter(learned), D.libs), p = m.parsed || {};
     if (m.item) {
-      F.cartons.push({carton_barcode: raw, qty_kg: p.kg, lot: p.lot || null, expires_on: p.expires || null, produced_on: p.produced || null, supplier_item_id: m.item.id});
+      F.cartons.push(asSlaughter({carton_barcode: raw, qty_kg: p.kg, lot: p.lot || null, expires_on: p.expires || null, produced_on: p.produced || null, supplier_item_id: m.item.id}));
       out.innerHTML = `<p class="ok-msg">✓ ${esc(m.item.doc_name)}${p.kg != null ? " · " + esc(kg(p.kg)) : ""}</p>`;
       if (navigator.vibrate) navigator.vibrate(60);
       return drawList();
@@ -664,13 +675,15 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         if (!raw && lb.barcode_digits && lb.barcode_digits.length) raw = lb.barcode_digits.slice().sort((a, b) => b.length - a.length)[0];
         const {error: ue} = await up; if (ue) throw ue;
         const g = raw ? RCV.parseGs1(raw) : null;
-        const rule = !raw ? null : g && g.gtin ? {kind: "gs1"} : it ? RCV.learnRule(raw, [it.code, it.barcode], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on)) : null;
+        // פריט חדש (עוד אין פריט ספק – נוצר רק בשליחה): לומדים לפי הקוד שבשורה בתעודה (06/12: עצמות מח של לויתן)
+        const rule = !raw ? null : g && g.gtin ? {kind: "gs1"} : (it || code) ? RCV.learnRule(raw, [it && it.code, it && it.barcode, code], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on), lb.lot) : null;
         const c = {carton_barcode: raw ? RCV.clean(raw) : null, qty_kg: lb.net_kg != null ? lb.net_kg : null, lot: lb.lot || null,
           expires_on: RCV.dateISO(lb.expires_on), produced_on: RCV.dateISO(lb.produced_on), label_photo: path, label_pending: true,
           supplier_item_id: it ? it.id : null, code: code || null, name: lineName || lb.product_name || null, line_i: lineI,
           label_parse: {raw: raw || null, how: "photo", parsed: {kg: lb.net_kg, lot: lb.lot, expires: lb.expires_on, produced: lb.produced_on}, label: lb, rule}};
-        if (c.carton_barcode && F.cartons.some(x => x.carton_barcode === c.carton_barcode)) c.carton_barcode = null;
-        F.cartons.push(c);
+        // אותו ברקוד פעמיים = לא מזהה קרטון (למשל מספר שחיטה) – נשאר כמנה, והשרת משייך לפיו לשורה
+        if (c.carton_barcode && F.cartons.some(x => x.carton_barcode === c.carton_barcode || x.lot === c.carton_barcode)) { c.lot = c.lot || c.carton_barcode; c.carton_barcode = null; }
+        F.cartons.push(asSlaughter(c));
         if (after) return after();
         drawCartons();
         $("#fcam").innerHTML = `<p class="ok-msg">✓ נשמר${lb.net_kg != null ? " · " + esc(kg(lb.net_kg)) : ""}${lb.expires_on ? " · תוקף " + esc(lb.expires_on) : ""}</p>
@@ -739,9 +752,22 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }
   /* ---------- 4. שאלות הטופס + שליחה (הפענוח ממשיך ברקע) ---------- */
   const REGION_HE = {vet: "תעודה וטרינרית", moh: "אישור משרד הבריאות", kosher: "כשרות"};
+  const regionsFor = id => F.regions.filter(r => (id === "kosher" && r.kind === "kosher") || (id === "vet" && (r.kind === "vet" || r.kind === "moh")));
+  /* 0128 (אפי 06/12): "כן" על אישור שלא זוהה בצילום → מבקשים לצלם אותו. הצילום נשמר לספק כדוגמה, והפענוח הבא מזהה לבד */
+  const NEED_HE = {vet: "האישור הווטרינרי", kosher: "אישור הכשרות"};
+  const needKind = id => id === "vet" ? "vet" : id === "kosher" ? "kosher" : null;
+  const needPhoto = id => { const k = needKind(id); return !!k && F.jobDone === "done" && F.answers[id] === "yes" && !regionsFor(id).length && !(F.answers[id + "_photos"] || []).length; };
+  function needHtml(f) {
+    const k = needKind(f.id); if (!k || F.jobDone !== "done" || F.answers[f.id] !== "yes" || regionsFor(f.id).length) return "";
+    const n = (F.answers[f.id + "_photos"] || []).length, h = (F.hints || []).find(x => x.kind === k);
+    return `<div class="rf-need ${n ? "ok" : ""}"><b>${n ? `✓ ${NEED_HE[k]} צולם` : `לא מצאתי את ${NEED_HE[k]} בצילום – צלם אותו`}</b>
+      ${h && h.hint ? `<span class="rf-sm">אצל ${esc(F.sup.name)}: ${esc(h.hint)}</span>` : ""}
+      ${n ? "" : `<span class="mut rf-sm">פעם אחת – ובפעם הבאה אזהה אותו לבד אצל הספק הזה</span>`}
+      <label class="btn ${n ? "ghost" : "amber"}">${n ? "לצלם שוב" : "צילום האישור"}<input type="file" accept="image/*" capture="environment" data-ph="${f.id}_photos" data-kind="${k}" hidden></label>
+      <span class="rf-phn mut">${n ? `<span class="num">${n}</span> תמונות` : ""}</span></div>`;
+  }
   /* מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet). רק לשאלות שעוד לא נענו */
   function applyRegions(def, A) {
-    const regionsFor = id => F.regions.filter(r => (id === "kosher" && r.kind === "kosher") || (id === "vet" && (r.kind === "vet" || r.kind === "moh")));
     def.filter(f => f.type === "yesno").forEach(f => {
       const rs = regionsFor(f.id); if (!rs.length || A[f.id] != null) return;
       A[f.id] = "yes";
@@ -776,6 +802,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const docField = def.find(f => f.type === "photos" && /invoice|doc$/.test(f.id) && f.required) || def.find(f => f.type === "photos");
     if (docField) A[docField.id] = F.pages.filter(p => p.path).map(p => p.path);
     applyRegions(def, A);
+    if (!F.hints && F.sup && F.sup.id) {             // מה שלמדנו על האישורים של הספק (0128) – להצגה בבקשת הצילום
+      F.hints = []; const cur0 = F;
+      sb.from("supplier_doc_hints").select("kind,hint").eq("supplier_id", F.sup.id)
+        .then(({data}) => { if (F === cur0 && data && data.length) { F.hints = data; if (document.body.contains($("#fqf"))) render(); } }, () => {});
+    }
     // אין צילום נוסף בשלב הזה: מסמכים (וטרינרית, משרד הבריאות, כשרות) נלקחים מהצילומים שכבר צולמו. צילום ליקוי – בתוך שאלת כן/לא
     const qs = def.filter(f => f.type !== "supplier" && f.type !== "photos");
     const regsHtml = () => F.regions.length ? F.regions.map(r => `<div class="rf-reg">${r.cropUrl ? `<img src="${r.cropUrl}" alt="">` : ""}<span><b>${REGION_HE[r.kind]}</b> <span class="ok-msg">זוהתה</span>
@@ -798,14 +829,23 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         if (ng) { const id = ng.dataset.neg, inp = $(`#fqf [data-f="${id}"]`); let v = String(inp.value || "").trim().replace(/^[−–]/, "-");
           v = v.startsWith("-") ? v.slice(1) : "-" + v; inp.value = v === "-" ? "-" : v; A[id] = inp.value === "-" ? "" : inp.value; inp.focus(); return; }
         const b = e.target.closest("[data-yn]"); if (!b) return; const [id, v] = b.dataset.yn.split(":"); A[id] = v;
+        if (needKind(id) && F.jobDone === "done") { keep(); return render(); }      // "כן" בלי אישור שזוהה → מופיעה בקשת הצילום
         $$(`[data-yn^="${id}:"]`).forEach(x => x.classList.toggle("on", x === b)); const nb = $(`#fqf [data-no="${id}"]`); if (nb) nb.hidden = v !== "no"; });
       $("#fqf").addEventListener("input", e => { const t = e.target; if (t.dataset.f) A[t.dataset.f] = t.value.replace(/^[−–]/, "-").replace(",", "."); if (t.dataset.note) A[t.dataset.note + "_note"] = t.value; if (t.id === "fqn") A._notes = t.value; });
       $("#fqf").addEventListener("change", async e => {
         const t = e.target; if (t.type !== "file" || !t.files.length) return;
-        const key = t.dataset.ph; t.disabled = true;
+        const key = t.dataset.ph, kind = t.dataset.kind; t.disabled = true;
         for (const f of t.files) { try { const path = photoPath(); const {error} = await sb.storage.from("safety").upload(path, await (await fetch(await shrink(f))).blob(), {contentType: "image/jpeg"});
-          if (error) throw error; (A[key] = A[key] || []).push(path); } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
-        t.disabled = false; const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`; keep();
+          if (error) throw error;
+          if (kind) {                                   // אישור שלא זוהה: מחליף צילום קודם, נכנס לשדה הצילומים של הטופס ונשמר לספק כדוגמה
+            const qid = key.replace(/_photos$/, ""); A[key] = [path]; A[qid + "_note"] = `${NEED_HE[kind]} צולם בנפרד (לא זוהה בתעודה)`;
+            const pf = def.find(x => x.type === "photos" && (kind === "vet" ? /vet/ : /kosher/).test(x.id)); if (pf) A[pf.id] = [path];
+            rpc("receiving_doc_hint_save", {p_supplier: F.sup.id, p_kind: kind, p_sample: path}).catch(() => {});
+          } else (A[key] = A[key] || []).push(path);
+        } catch (er) { toast("התמונה לא עלתה – לנסות שוב"); } }
+        t.disabled = false; keep();
+        if (kind) return render();
+        const n = t.closest("label").querySelector(".rf-phn"); if (n) n.textContent = `${(A[key] || []).length} תמונות`;
       });
       $("#fqf").onsubmit = e => { e.preventDefault(); afterQuestions(box, qs); };
       $("#fskip").onclick = () => { if (!checkAnswers(qs)) return; clearInterval(F.poll); flowSubmit(box, qs); };
@@ -834,6 +874,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const A = F.answers;
     const missing = qs.filter(f => (f.type === "yesno" || f.type === "number" || f.required) && f.type !== "section"
       && (A[f.id] == null || A[f.id] === "" || (Array.isArray(A[f.id]) && !A[f.id].length))).map(f => f.label);
+    qs.filter(f => needPhoto(f.id)).forEach(f => missing.push("צילום " + NEED_HE[needKind(f.id)] + " (או \"לא\" אם אין)"));
     if (missing.length) { $("#fqe").textContent = "חסר למלא: " + missing.join(", "); return false; }
     $("#fqe").textContent = ""; return true;
   }
@@ -842,7 +883,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (f.type === "section") return `<h3>${esc(f.label)}</h3>`;
     if (f.type === "yesno") return `<div class="rf-yn"><b>${esc(f.label)}</b>${hint}<div class="rcv-row2">
         <button type="button" class="btn ${A[f.id] === "yes" ? "on" : ""}" data-yn="${f.id}:yes">כן</button><button type="button" class="btn ${A[f.id] === "no" ? "on" : ""}" data-yn="${f.id}:no">לא</button></div>
-        ${A[f.id + "_note"] && A[f.id] !== "no" ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}
+        ${A[f.id + "_note"] && A[f.id] !== "no" ? `<span class="mut rf-sm">${esc(A[f.id + "_note"])}</span>` : ""}${F ? needHtml(f) : ""}
         <label data-no="${f.id}" ${A[f.id] === "no" ? "" : "hidden"}>מה הבעיה?<input data-note="${f.id}" value="${esc(A[f.id + "_note"] && A[f.id] === "no" ? A[f.id + "_note"] : "")}">
           ${f.photo_on_no ? `<span class="btn ghost">צילום הליקוי<input type="file" accept="image/*" capture="environment" data-ph="${f.id}_photos" hidden></span><span class="rf-phn mut"></span>` : ""}</label></div>`;
     if (f.type === "number") return `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ""}${hint}<span class="rf-num"><input data-f="${f.id}" inputmode="decimal" class="num" dir="ltr" value="${esc(A[f.id] || "")}">
@@ -973,6 +1014,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       rpc("receiving_day_check", {p_store_id: STORE.id}).catch(() => null)]);
     const open = RCV.openCount(chk);
     const unl = (D.items || []).filter(i => i.active && !i.raw_material_id).length;
+    const stuck = D.me.admin ? await rpc("receiving_unlinked", {p_store_id: STORE.id}).catch(() => []) : [];
     box.innerHTML = `<h2>קבלת סחורה</h2>
       <div class="cubes">
         <a class="cube" href="#receiving:new">${ICONS.doc}<b>קליטה חדשה</b><span>צילום תעודה, בחירה מהרשימה או הקלדה</span></a>
@@ -982,6 +1024,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <a class="btn ghost mob-big" href="#receiving:nolabel">קרטון בלי מדבקה</a>
         <a class="btn ${open ? "amber" : "ghost"} mob-big" href="#receiving:check">בדיקת סוף יום${open ? ` <span class="num">(${open})</span>` : ""}</a>
       </div>
+      ${(stuck || []).length ? `<a class="btn amber mob-big" href="#receiving:link">לא נכנס למלאי – לקשר לחומר גלם <span class="num">(${stuck.length})</span></a>` : ""}
       ${D.me.admin ? `<div class="rcv-row2">
         <a class="btn ghost" href="#receiving:labels">מדבקות לאישור${chk && chk.pending_labels ? ` <span class="num">(${chk.pending_labels})</span>` : ""}</a>
         <a class="btn ghost" href="#receiving:admin">ספקים וחומרי גלם${unl ? ` <span class="num">(${unl} לקישור)</span>` : ""}</a></div>` : ""}
@@ -1448,6 +1491,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const tpls = await recvTemplates();
     const {data: notes} = id ? await sb.from("supplier_notes").select("id,note,status,created_by_name,created_at,done_by_name,done_at").eq("supplier_id", id)
       .order("created_at", {ascending: false}).limit(10) : {data: []};
+    const {data: hints} = id ? await sb.from("supplier_doc_hints").select("kind,hint,sample_path").eq("supplier_id", id) : {data: []};
+    const hintOf = k => (hints || []).find(h => h.kind === k) || {};
     openSheet(`<h2>${id ? "ספק" : "ספק חדש"}</h2><form id="es" class="rcv-form">
       <label>שם<input id="esn" value="${esc(s.name)}" required></label>
       <span class="mut">טופס קבלה (יותר מאחד = העובד נשאל מה הגיע)</span>
@@ -1457,6 +1502,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div class="mob-list" id="esnl">${(notes || []).map(n => `<div class="rf-note ${n.status !== "open" ? "done" : ""}"><span>${esc(n.note)}</span>
         <span class="mut rf-sm">${esc(n.created_by_name || "")} · <span class="num">${when(n.created_at)}</span>${n.status === "done" ? ` · בוצע: ${esc(n.done_by_name || "")} <span class="num">${when(n.done_at)}</span>` : n.status === "cancelled" ? " · בוטל" : ""}</span>
         ${n.status === "open" ? `<button class="link" type="button" data-nc="${n.id}">ביטול</button>` : ""}</div>`).join("")}</div>` : ""}
+      ${id ? `<span class="mut">איפה האישורים אצל הספק הזה (עוזר לזהות אותם בצילום התעודה)</span>
+      ${["vet", "kosher"].map(k => `<label>${k === "vet" ? "אישור וטרינרי" : "כשרות"}${hintOf(k).sample_path ? ` <span class="tag ok">יש צילום דוגמה</span>` : ""}
+        <input id="esh_${k}" value="${esc(hintOf(k).hint || "")}" placeholder="${k === "vet" ? "למשל: מודפס בחשבונית ליד 'קוד משרד', מתחיל ב-H" : "למשל: חותמת בתחתית החשבונית"}"></label>`).join("")}` : ""}
       <span class="mut">מה הוא מביא</span>${catBoxes(s.categories, true)}
       <div class="rcv-2"><label>ח.פ / עוסק<input id="est" value="${esc(s.tax_id || "")}" inputmode="numeric" class="num"></label>
         <label>טלפון<input id="esp" value="${esc(s.phone || "")}" inputmode="tel" class="num" dir="ltr"></label></div>
@@ -1471,7 +1519,12 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       };
       $$("#esnl [data-nc]").forEach(b => b.onclick = async () => { try { await rpc("receiving_note_cancel", {p_note: b.dataset.nc}); editSup(id, done); } catch (e) { fail(e); } });
     }
-    $("#es").onsubmit = e => { e.preventDefault(); upsert("suppliers", id, {name: $("#esn").value.trim(), categories: $$("#es [name=cat]:checked").map(x => x.value),
+    $("#es").onsubmit = async e => { e.preventDefault();
+      if (id) for (const k of ["vet", "kosher"]) {                 // הערה על האישור – נשמרת רק כשהשתנתה
+        const v = $("#esh_" + k).value.trim();
+        if (v !== (hintOf(k).hint || "")) { try { await rpc("receiving_doc_hint_save", {p_supplier: id, p_kind: k, p_sample: null, p_hint: v}); } catch (er) { return fail(er); } }
+      }
+      upsert("suppliers", id, {name: $("#esn").value.trim(), categories: $$("#es [name=cat]:checked").map(x => x.value),
       recv_forms: $$("#es [name=rf]:checked").map(x => x.value),
       tax_id: $("#est").value.trim() || null, phone: $("#esp").value.trim() || null, mail_from: $("#esm").value.split(/[,\s]+/).filter(Boolean), notes: $("#esx").value || null, active: $("#esa").checked}, done); };
   }
@@ -1501,6 +1554,29 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       if ($("#erd").checked && !plu) return toast("חומר שנמכר ישירות צריך מוצר בקופה");
       upsert("raw_materials", id, {name: $("#ern").value.trim(), category: cat, unit, storage, sold_direct: $("#erd").checked, pos_plu: plu ? +plu : null, active: $("#era").checked}, done);
     };
+  }
+  /* 0128 (אפי 06/12): קבלות שלא נכנסו למלאי כי פריט הספק לא קושר לחומר גלם. לחיצה על הצעה = קישור,
+     והשורות שחיכו נכנסות למלאי לבד (טריגר rcv_item_linked) */
+  async function linkItems(box) {
+    if (!D.me.admin) { box.innerHTML = `${back()}<p class="mob-note">קישור לחומרי גלם – לבעלים, למנהל ולמנהל המחסן.</p>`; return; }
+    box.innerHTML = `${back()}<h2>לא נכנס למלאי</h2><div class="empty">טוען…</div>`;
+    let list;
+    try { list = await rpc("receiving_unlinked", {p_store_id: STORE.id}); } catch (e) { box.innerHTML = `${back()}<p class="tag-err">${esc(e.message)}</p>`; return; }
+    const redo = async () => { await load(true); linkItems(box); };
+    box.innerHTML = `${back()}<h2>לא נכנס למלאי</h2>
+      <p class="mut" style="margin:0">הסחורה נקלטה, אבל פריט הספק עוד לא מקושר לחומר גלם. בוחרים – והכמות נכנסת למלאי מיד. פעם אחת לכל פריט.</p>
+      <div class="mob-list">${(list || []).map(i => `<div class="mcard"><span class="pc-h"><b>${esc(i.doc_name)}</b><span class="num">${esc(i.code || "")}</span></span>
+        <span class="mut">${esc(supName(i.supplier_id))} · <span class="num">${i.lines}</span> שורות${i.qty_kg != null ? ` · <span class="num">${qn(i.qty_kg)}</span> ק"ג` : ""}</span>
+        <div class="rf-sug">${(i.suggest || []).slice(0, 3).map(s => `<button class="btn ${s === i.suggest[0] ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
+          <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button></div></div>`).join("")
+        || `<div class="empty">הכול נכנס למלאי ✓</div>`}</div>`;
+    $$(".rcv [data-r]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
+      if (error) { b.disabled = false; return fail(error); }
+      toast("קושר – נכנס למלאי"); redo();
+    });
+    $$(".rcv [data-other]").forEach(b => b.onclick = () => editItem(b.dataset.other, redo));
   }
   async function editItem(id, done) {
     const i = itemOf(id);
