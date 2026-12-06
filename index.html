@@ -290,7 +290,8 @@ const ICO = (() => {
   };
 })();
 const MENU = [
-  {key: "home", label: "ראשי", title: "ראשי", ico: "home", href: "#home", direct: "home", routes: ["home", "friend"]},
+  /* "ראשי" = החבר (+ פס המכשירים למי שיש לו "ראשי"). מי שקיבל רק "החבר" – רואה את הלשונית עם החבר בלבד (אפי 06/12, אורי) */
+  {key: "home", label: "ראשי", title: "ראשי", ico: "home", href: "#home", direct: ["home", "friend"], routes: ["home", "friend"]},
   {key: "store", label: "חנות", title: "חנות", ico: "store", routes: ["store", "sales", "tags", "cooling", "profit", "events"], items: [
     {k: "sales", t: "מכירות היום", d: "מול שבוע שעבר, ופירוט כמו דוח הקופה", href: "#sales", ico: "sales"},
     {k: "tags", t: "תגים", d: "שיוך תג למוצר ולמבצע", href: "#tags", ico: "tag"},
@@ -535,8 +536,8 @@ function route() {
     if (MODS_LOADED || !/^[a-z]+$/.test(r)) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); return route(); }
     $("#v").innerHTML = `<div class="empty">טוען…</div>`; return;
   }
-  if (r === "home" && !canSee("home")) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); return route(); }   // פתיחת האפליקציה (#home) → המסך הראשון שפתוח לו
-  if (!canSee(r === "p" ? "products" : r)) return denied();
+  if (r === "home" && !canSee("home") && !canSee("friend")) { r = landing(); history.replaceState(null, "", location.pathname + "#" + r); applyTabs(); return route(); }   // פתיחת האפליקציה (#home) → המסך הראשון שפתוח לו
+  if (!canSee(r === "p" ? "products" : r) && !(r === "home" && canSee("friend"))) return denied();
   views[r]();
 }
 async function lastReport(kind) {
@@ -570,6 +571,7 @@ async function home() {
   v.innerHTML = `<div class="dev-bar" id="devBar" aria-busy="true"><span class="mut" style="font-size:13px">בודק את המכשירים…</span></div><div id="homeFriend"></div>`;
   if (window.FRIEND) FRIEND.mount($("#homeFriend"), {embedded: true});   // אם החבר עוד לא נטען – mod_friend.js ימלא את #homeFriend
   else $("#homeFriend").innerHTML = `<div class="empty">טוען את החבר…</div>`;
+  if (!canSee("home")) { $("#devBar").remove(); return; }                // קיבל רק "החבר" – בלי מצב המכשירים
   const [{data: st}, pulse] = await Promise.all([sb.from("stores").select("last_seen,agent_version").eq("id", STORE.id).single(), lastReport("pulse")]);
   const bar = $("#devBar"); if (!bar) return;                             // עברו למסך אחר בינתיים
   const m = ago(st && st.last_seen);
