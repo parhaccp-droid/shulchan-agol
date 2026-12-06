@@ -91,11 +91,11 @@ if (typeof registerModule === "function") (() => {
 
   /* ---------- מסך ראשי ---------- */
   async function main() {
-    const v = $("#v"); v.innerHTML = head("מלאי") + `<div class="empty">טוען…</div>`;
+    const v = $("#v"); v.innerHTML = head("כל הפריטים", true) + `<div class="empty">טוען…</div>`;
     const [ov, wip, cnt] = await Promise.all([overview(true), rpc("inv_wip_list", {p_store: STORE.id}),
       sb.from("stock_counts").select("id,title,status").eq("store_id", STORE.id).eq("status", "open")]);
     const low = ov.filter(x => x.flags.includes("low")), neg = ov.filter(x => x.flags.includes("negative"));
-    v.innerHTML = head("מלאי") + `
+    v.innerHTML = head("כל הפריטים", true) + `
       <div class="kpis inv-kpis">
         <a class="kpi ${low.length ? "warn" : ""}" href="#inventory:alerts"><span class="k">מלאי נמוך</span><b>${low.length}</b></a>
         <a class="kpi ${neg.length ? "warn" : ""}" href="#inventory:alerts"><span class="k">שלילי – לבדוק</span><b>${neg.length}</b></a>
@@ -439,6 +439,116 @@ if (typeof registerModule === "function") (() => {
     $("#ra").onclick = async () => { try { const r = await rpc("inv_check_alerts", {p_store: STORE.id}); toast(r.alerts ? `נפתחו/נבדקו ${r.alerts} התראות` : "אין התראות מלאי"); } catch (e) { toast(e.message); } };
   }
 
+  /* ---------- מסך הפתיחה "מלאי ורווחיות" + "מה יש לי עכשיו" (0241, אפי 06/12) ---------- */
+  const NIS = v => v == null ? "—" : "₪" + Math.round(+v).toLocaleString("he-IL");
+  const dm = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "—";
+  const addDay = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+  const GROUPS = [["product", "מוצרים"], ["raw", "חומרי גלם"], ["other", "אריזה ושאר"]];
+  const gOf = x => x.category === "product" ? "product" : x.category === "raw" || x.category === "resale" ? "raw" : "other";
+  async function stockNow(force) { if (!ST.now || force) ST.now = await rpc("inv_stock_now", {p_store: STORE.id}); return ST.now; }
+  function sums(rows) {
+    const kg = rows.filter(x => x.unit !== "unit");
+    const pos = kg.filter(x => +x.total > 0), rate = pos.reduce((s, x) => s + (+x.rate || 0), 0);
+    return {value: rows.reduce((s, x) => s + (+x.value || 0), 0), kg: pos.reduce((s, x) => s + +x.total, 0),
+            days: rate > 0 ? pos.filter(x => +x.rate > 0).reduce((s, x) => s + +x.total, 0) / rate : null,
+            noCost: rows.filter(x => +x.total > 0 && x.value == null).length};
+  }
+  const soonOf = (r, x) => x.exp_first && x.exp_first <= addDay(r.today, 1) && +x.total > 0;
+
+  async function home() {
+    const v = $("#v"); v.innerHTML = head("מלאי ורווחיות") + `<div class="empty">טוען…</div>`;
+    const [r, wipL, cnt] = await Promise.all([stockNow(true), rpc("inv_wip_list", {p_store: STORE.id}),
+      sb.from("stock_counts").select("id,title,status").eq("store_id", STORE.id).eq("status", "open")]);
+    ST.ov = null;
+    const rows = r.rows, s = sums(rows.filter(x => +x.total > 0));
+    const neg = rows.filter(x => +x.total < -0.0005), low = rows.filter(x => (x.flags || []).includes("low"));
+    const soon = rows.filter(x => soonOf(r, x)), soonKg = soon.reduce((a, x) => a + Math.min(+x.exp_soon || 0, +x.total), 0);
+    const openC = (cnt.data || []).length, grpN = new Set(rows.filter(x => +x.total > 0).map(x => x.group || gOf(x))).size;
+    const act = [
+      neg.length && `<a class="ih-ln" href="#inventory:alerts"><span><i class="ih-dot bad"></i>מלאי שלילי – ${neg.length === 1 ? esc(neg[0].name) : `${neg.length} פריטים`}</span><b class="num down" dir="ltr">${neg.length === 1 ? qn(INVC.r3(neg[0].total)) : neg.length}</b></a>`,
+      soon.length && `<a class="ih-ln" href="#inventory:now:exp"><span><i class="ih-dot"></i>תוקף עד מחר – ${soon.length === 1 ? esc(soon[0].name) : `${soon.length} פריטים`}</span><b><span class="num">${qn(INVC.r3(soonKg))}</span> ק"ג</b></a>`,
+      low.length && `<a class="ih-ln" href="#inventory:alerts"><span><i class="ih-dot"></i>מלאי נמוך – צריך להזמין</span><b class="num">${low.length}</b></a>`,
+      openC && `<a class="ih-ln" href="#inventory:count"><span><i class="ih-dot"></i>ספירה פתוחה שלא נסגרה</span><b class="num">${openC}</b></a>`].filter(Boolean);
+    const boss = ROLE === "owner", see = k => boss || canSee(k);
+    const link = (href, q, sub) => `<a class="ih-tile" href="${href}"><span class="ih-q">${q}</span><span class="mut ih-s">${sub}</span></a>`;
+    v.innerHTML = head("מלאי ורווחיות") + `
+      ${act.length ? `<div class="ih-tile ih-act"><span class="ih-q ih-nochev">מה דורש פעולה עכשיו</span>${act.join("")}</div>`
+        : `<div class="ih-tile"><span class="ih-q ih-nochev">מה דורש פעולה עכשיו</span><span class="mut ih-s">אין כרגע משהו דחוף במלאי.</span></div>`}
+      <a class="ih-tile" href="#inventory:now"><span class="ih-q">מה יש לי עכשיו</span>
+        <b class="ih-big num">${r.money ? NIS(s.value) : `${qn(Math.round(s.kg))} ק"ג`}</b>
+        <span class="mut ih-s">${r.money ? `<span class="num">${qn(Math.round(s.kg))}</span> ק"ג · ` : ""}${s.days != null ? `מספיק לכ־<span class="num">${qn(Math.round(s.days * 10) / 10)}</span> ימים · ` : ""}<span class="num">${grpN}</span> קבוצות</span></a>
+      <div class="ih-grid">
+        ${see("receiving.today") ? link("#receiving:today", "מה נכנס היום", "קבלות סחורה מכל ספק") : ""}
+        ${see("sales") ? link("#sales", "מה נמכר", "היום, השבוע והחודש") : ""}
+        ${boss ? link("#profit", "רווחיות", "עלות, מחיר ומרווח") : ""}
+        ${isBoss() ? link("#profit:raw", "מה התייקר", "עלות חומרי הגלם") : ""}
+        ${link("#inventory:count", "פחת ופערים", "ספירות ופערים שנמצאו")}
+        ${link("#inventory:wip", "בתהליך", `<span class="num">${wipL.length}</span> אצוות פתוחות`)}
+      </div>
+      <div class="inv-nav">
+        <a class="btn" href="#inventory:count">ספירת מלאי</a>
+        ${isBoss() ? `<a class="btn" href="#inventory:opening">מלאי פתיחה ודוח אריזה</a>` : ""}
+        ${isBoss() || canSee("inventory.orders") ? `<a class="btn amber" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}
+      </div>
+      <div class="foot"><span>המלאי = סכום התנועות (אחסנה + חנות). ${r.money ? "השווי לפי העלות האחרונה, לפני מע\"מ." : ""}</span></div>`;
+  }
+
+  async function nowView(mode) {
+    const v = $("#v"); v.innerHTML = head("מה יש לי עכשיו", true) + `<div class="empty">טוען…</div>`;
+    const r = await stockNow(true);
+    ST.nv = ST.nv || {g: "product", q: "", open: {}};
+    const N = ST.nv; if (mode === "exp") N.mode = "exp"; else N.mode = N.mode || "group";
+    const draw = () => {
+      const q = N.q.trim();
+      const mine = r.rows.filter(x => gOf(x) === N.g && (+x.total !== 0 || (x.flags || []).length));
+      const shown = mine.filter(x => !q || String(x.name).includes(q) || String(x.item_id).startsWith(q));
+      const s = sums(mine.filter(x => +x.total > 0));
+      const cell = x => `<td class="num" dir="ltr">${+x.total < 0 ? `<span class="down">${qn(INVC.r3(x.total))}</span>` : qn(INVC.r3(x.total))}${x.unit === "unit" ? " יח'" : ""}</td>
+        ${r.money ? `<td class="num">${x.value != null ? qn(Math.round(+x.value)) : "—"}</td>` : ""}
+        <td class="num">${x.days_left != null ? qn(x.days_left) : "—"}</td>
+        <td class="num ${soonOf(r, x) ? "ih-soon" : ""}">${dm(x.exp_first)}</td>`;
+      const item = x => `<tr class="ih-it" data-h="#inventory:item:${x.item_type}:${encodeURIComponent(x.item_id)}"><td>${esc(x.name)} ${flagTags(x.flags)}</td>${cell(x)}</tr>`;
+      const th = `<thead><tr><th>${N.mode === "exp" ? "מוצר" : "קבוצה / מוצר"}</th><th class="num">כמות</th>${r.money ? `<th class="num">₪</th>` : ""}<th class="num">ימים</th><th class="num">תוקף</th></tr></thead>`;
+      let body;
+      if (N.mode === "exp") {
+        const ex = shown.filter(x => x.exp_first && +x.total > 0).sort((a, b) => a.exp_first.localeCompare(b.exp_first));
+        body = ex.map(item).join("") || `<tr><td colspan="5" class="mut">אין תוקף רשום למה שבמלאי. תוקף נרשם בקבלת סחורה, בקרטון ובאריזה.</td></tr>`;
+      } else {
+        const by = {};
+        shown.forEach(x => { const g = x.group || (N.g === "product" ? "בלי קבוצה" : catName(x.category)); (by[g] = by[g] || []).push(x); });
+        const gs = Object.entries(by).map(([g, xs]) => {
+          const ss = sums(xs.filter(x => +x.total > 0)), ex = xs.filter(x => x.exp_first && +x.total > 0).map(x => x.exp_first).sort()[0];
+          return {g, xs, ss, ex, bad: xs.some(x => +x.total < 0 || soonOf(r, x))};
+        }).sort((a, b) => (r.money ? b.ss.value - a.ss.value : 0) || b.ss.kg - a.ss.kg);
+        body = gs.map(G => {
+          const open = q || N.open[G.g];
+          return `<tr class="ih-grp ${open ? "on" : ""}" data-g="${esc(G.g)}"><td>${open ? "▾" : "◂"} ${esc(G.g)} <span class="mut num">${G.xs.length}</span>${G.bad ? ` <i class="ih-dot"></i>` : ""}</td>
+            <td class="num">${qn(Math.round(G.ss.kg * 10) / 10)}</td>${r.money ? `<td class="num">${qn(Math.round(G.ss.value))}</td>` : ""}
+            <td class="num">${G.ss.days != null ? qn(Math.round(G.ss.days * 10) / 10) : "—"}</td><td class="num ${G.ex && G.ex <= addDay(r.today, 1) ? "ih-soon" : ""}">${dm(G.ex)}</td></tr>
+            ${open ? G.xs.sort((a, b) => (+b.value || 0) - (+a.value || 0) || +b.total - +a.total).map(item).join("") : ""}`;
+        }).join("") || `<tr><td colspan="5" class="mut">${q ? "לא נמצא" : "אין מלאי בסוג הזה"}</td></tr>`;
+      }
+      $("#nvBody").innerHTML = `
+        <div class="kpis ih-kp">${r.money ? `<div class="kpi"><span class="k">שווי</span><b>${NIS(s.value)}</b>${s.noCost ? `<span class="s">${s.noCost} בלי עלות</span>` : ""}</div>` : ""}
+          <div class="kpi"><span class="k">ק"ג</span><b>${qn(Math.round(s.kg))}</b></div>
+          <div class="kpi"><span class="k">ימים למלאי</span><b>${s.days != null ? qn(Math.round(s.days * 10) / 10) : "—"}</b></div></div>
+        <div class="op-wrap"><table class="inv-t ih-t">${th}<tbody>${body}</tbody></table></div>`;
+      $$("#nvBody [data-g]").forEach(t => t.onclick = () => { N.open[t.dataset.g] = !N.open[t.dataset.g]; draw(); });
+      $$("#nvBody [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
+    };
+    v.innerHTML = head("מה יש לי עכשיו", true) + `
+      <div class="seg ih-seg" id="nvG">${GROUPS.map(([k, t]) => `<button type="button" data-k="${k}" class="${N.g === k ? "on" : ""}">${t}</button>`).join("")}</div>
+      <div class="seg ih-seg" id="nvM"><button type="button" data-m="group" class="${N.mode === "group" ? "on" : ""}">לפי קבוצה</button><button type="button" data-m="exp" class="${N.mode === "exp" ? "on" : ""}">תוקף קרוב</button></div>
+      <input type="search" id="nvQ" placeholder="חיפוש לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(N.q)}">
+      <div id="nvBody"></div>
+      <div class="foot"><span>כמות = אחסנה + חנות. ימים = כמה זמן זה יחזיק לפי מה שיצא ב־28 הימים האחרונים. תוקף = הקרוב ביותר במה שעוד במלאי.${r.money ? " ₪ לפי העלות האחרונה, לפני מע\"מ." : ""}</span>
+        <a class="link" href="#inventory:list">כל הפריטים לפי סוג</a></div>`;
+    $$("#nvG button").forEach(b => b.onclick = () => { N.g = b.dataset.k; $$("#nvG button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
+    $$("#nvM button").forEach(b => b.onclick = () => { N.mode = b.dataset.m; $$("#nvM button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
+    $("#nvQ").oninput = e => { N.q = e.target.value; draw(); };
+    draw();
+  }
+
   /* ---------- התראות: נמוך ושלילי ---------- */
   async function alertsView() {
     const v = $("#v"); v.innerHTML = head("התראות מלאי", true) + `<div class="empty">טוען…</div>`;
@@ -568,6 +678,8 @@ if (typeof registerModule === "function") (() => {
       if (sub === "wip") return wip();
       if (sub === "alerts") return alertsView();
       if (sub === "opening" && isBoss()) return opening(a);
-      return main();
+      if (sub === "now") return nowView(a);
+      if (sub === "list") return main();
+      return home();
     }});
 })();
