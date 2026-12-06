@@ -184,7 +184,8 @@
     const box = $("#frPending"); if (!box) return;
     const { data } = await sb.from("friend_actions").select("id,kind,title,summary,changes,status,created_at,expires_at,result,thread_id")
       .eq("tenant_id", STORE.tenant_id).eq("status", "pending").order("created_at", { ascending: false }).limit(20);
-    const rows = (data || []).filter((a) => a.thread_id !== S.thread);   // מה שבשיחה הנוכחית – מוצג בתוכה
+    // מה שבשיחה הנוכחית – מוצג בתוכה. כרטיס בלי שיחה (נוצר מחוץ לחבר) – תמיד כאן (06/12: בשיחה חדשה null === null הסתיר אותו)
+    const rows = (data || []).filter((a) => !a.thread_id || a.thread_id !== S.thread);
     box.innerHTML = rows.length ? `<h3>ממתין לאישור (${rows.length})</h3><div class="fr-acts">${rows.map(actionCard).join("")}</div>` : "";
     wire(box);
   }
