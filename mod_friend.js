@@ -201,7 +201,7 @@
       ${a.kind === "product_cloud" && live ? `<p class="fr-small mut">אחרי האישור – יורד לחנות במשימה שהבעלים מאשר.</p>` : ""}
       ${a.status === "failed" && a.result && a.result.error ? `<p class="tag-err">${esc(a.result.error)}</p>` : ""}
       ${(a.kind === "label_image" || a.kind === "scale_format") && live ? `<p class="fr-small mut">אחרי האישור – יורד למחשב בחנות, שמגבה, כותב רק לפורמט זמני או לפורמט הניסיון, ומאמת בקריאה חוזרת.</p>` : ""}
-      ${(a.kind === "label_image" || a.kind === "scale_format") && a.status === "applied" ? `<div class="fr-task" data-task="${esc(a.id)}"><p class="fr-small mut">בודק מה קורה בחנות…</p></div>` : ""}
+      ${a.status === "applied" && a.result && a.result.task_id ? `<div class="fr-task" data-task="${esc(a.id)}" data-kind="${esc(a.kind)}"><p class="fr-small mut">בודק מה קורה בחנות…</p></div>` : ""}
       ${live ? (can ? `<div class="fr-act-b"><button class="btn" data-no type="button">דחה</button><button class="btn amber" data-yes type="button">${a.kind === "dev_request" ? "שלח לפיתוח" : "אשר"}</button></div>`
         : `<p class="fr-small mut">ממתין לאישור של ${a.kind === "screen_access" || a.kind === "employee_screen" || a.kind === "dev_request" ? "הבעלים" : "מנהל או הבעלים"}.</p>`) : ""}
     </article>`;
@@ -219,7 +219,9 @@
         r.op === "restore" && r.back_to ? `מוצר ${r.plu} חזר ל-${r.back_to}` : "", im ? `תמונה ${im[0]}×${im[1]} מ"מ` : "",
         len ? `אורך המדבקה ${len[0]}→${len[1]} מ"מ` : "", r.verified ? "אומת בקריאה חוזרת" : "",
         r.backup ? "יש גיבוי" : ""].filter(Boolean).join(" · ");
-      box.innerHTML = `<p class="fr-small"><b>${esc(TASK_HE[st] || "ממתין למחשב בחנות…")}</b></p>
+      const scaleish = ["label_image", "scale_format", "scale_format_trial"].includes(box.dataset.kind || "label_image");
+      const stHe = st === "done" && !scaleish ? "בוצע בחנות" : st === "reported" && !scaleish ? "הוכן בחנות – מצב דיווח, לא נכתב" : TASK_HE[st];
+      box.innerHTML = `<p class="fr-small"><b>${esc(stHe || "ממתין למחשב בחנות…")}</b></p>
         ${facts ? `<p class="fr-small mut num">${esc(facts)}</p>` : ""}
         ${r.error ? `<p class="tag-err">${esc(r.error)}</p>` : ""}
         ${r.note ? `<p class="fr-small mut">${esc(r.note)}</p>` : ""}
@@ -247,6 +249,26 @@
       if (nb) watchTask(nb);
     }
     say({ applied: "בוצע ונרשם ביומן", rejected: "נדחה", failed: "לא בוצע – הסיבה בכרטיס", expired: "פג תוקף – לבקש מחדש" }[data && data.status] || "נשמר");
+    if (approve && a && (a.status === "applied" || a.status === "failed")) followAfter(a);
+  }
+
+  /* אפי 06/12: אחרי "אשר" החבר ממשיך לבד. אם האישור הוריד משימה לחנות – מחכים שתסתיים (done / דווח / נכשל),
+     ואז שולחים לחבר followup=<כרטיס>. השרת בונה את ההודעה מהמסד; בשיחה מופיע "✓ אישרתי: …". */
+  const FINAL = ["reported", "done", "failed", "rejected"];
+  async function followAfter(a) {
+    if (!a.thread_id || a.thread_id !== S.thread) return;          // כרטיס משיחה אחרת – בלי המשך אוטומטי
+    S.followed = S.followed || new Set();
+    if (S.followed.has(a.id)) return; S.followed.add(a.id);
+    if (a.status === "applied" && a.result && a.result.task_id) {
+      for (let n = 0; n < 180; n++) {                                 // עד ~7 דקות (2 שנ', ואחרי דקה – 5 שנ')
+        await new Promise((r) => setTimeout(r, n < 30 ? 2000 : 5000));
+        if (S.thread !== a.thread_id) return;
+        const { data } = await sb.rpc("friend_task_state", { p_action: a.id });
+        if (data && (FINAL.includes(data.state) || data.state == null)) break;
+      }
+    }
+    if (S.thread !== a.thread_id) return;
+    send("", { followup: a.id, shown: `✓ אישרתי: ${a.title || ""}` });
   }
 
   /* ---------- שיחה ---------- */
@@ -277,7 +299,7 @@
       ? `<img src="${a.thumb}" alt="${esc(a.name)}" tabindex="0"${a.data && /^image\//.test(a.media_type || "") ? ` data-full="${keepFull(`data:${a.media_type};base64,${a.data}`)}"` : ""}>`
       : `<span class="fr-file">${esc(a.label || a.name)}</span>`).join("")}</div>` : "";
     const body = role === "user" ? (text ? `<div class="fr-t">${esc(text).replace(/\n/g, "<br>")}</div>` : "") : `<div class="fr-t">${fmt(text)}</div>`;
-    return `<div class="fr-b ${role === "user" ? "me" : "him"}">${files}${body}${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
+    return `<div class="fr-b ${role === "user" ? "me" : "him"}${role === "user" && /^✓ אישרתי: /.test(text || "") ? " auto" : ""}">${files}${body}${at ? `<time class="num">${when(at)}</time>` : ""}</div>`;
   }
 
   /* ---------- צירופים: תמונה, סרטון (כמה פריימים), PDF, טקסט/CSV, אקסל ---------- */
@@ -647,30 +669,32 @@
     return out;
   }
 
-  async function send(text) {
+  async function send(text, opt) {
     text = String(text || "").trim();
-    if (S.busy) return;
-    if (S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
-    const att = (S.att || []).slice();
-    if (!text && !att.length) return;
+    const fu = opt && opt.followup;
+    if (S.busy) { if (fu) (S.queue = S.queue || []).push([text, opt]); return; }   // המשך אחרי אישור – מחכה שהתשובה הנוכחית תסתיים
+    if (!fu && S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
+    const att = fu ? [] : (S.att || []).slice();
+    if (!fu && !text && !att.length) return;
+    if (!$("#frLog")) return;
     S.busy = true; $("#frSend").disabled = true;
-    const ta = $("#frText"); clearBox(ta);
-    S.att = []; drawAtt();
+    if (!fu) { const ta = $("#frText"); clearBox(ta); S.att = []; drawAtt(); }
     const log = $("#frLog");
     if (!S.thread) log.innerHTML = "";
     $("#frSug").hidden = true;
-    log.insertAdjacentHTML("beforeend", bubble("user", text, new Date().toISOString(), att));
+    log.insertAdjacentHTML("beforeend", bubble("user", fu ? opt.shown : text, new Date().toISOString(), att));
     log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"><span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span></div><div class="fr-tool mut"></div></div>`);
     let cur = log.lastElementChild, buf = "";
     scrollDown(true);
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
     try {
-      const extra = await promoUploads(att, cur);
-      const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text,
+      const extra = fu ? [] : await promoUploads(att, cur);
+      const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text, ...(fu ? { followup: fu } : {}),
         attachments: att.map(({ kind, name, media_type, data, text: t }) => ({ kind, name, media_type, data, text: t })).concat(extra) }, true);
       if (res.status === 413) { buf = "הקבצים גדולים מדי לשליחה אחת. נסה פחות קבצים, או קובץ קטן יותר."; paint(); cur.classList.add("err"); return; }
       if (!res.body || !(res.headers.get("Content-Type") || "").includes("ndjson")) {
         const j = await res.json().catch(() => ({}));
+        if (j.state === "duplicate") { cur.remove(); cur = null; const me = [...log.querySelectorAll(".fr-b.me.auto")].pop(); if (me) me.remove(); return; }   // כבר המשכנו מהכרטיס הזה
         if (j.state === "pending_activation") { S.enabled = false; return mount(S.host || $("#v"), S.opt || {}); }
         buf = j.text || j.error || "לא התקבלה תשובה"; paint(); cur.classList.add(j.state === "quota" ? "warn" : "err");
         if (j.state === "quota") usage();
@@ -710,6 +734,7 @@
       if (cur) { cur.classList.remove("live"); const tl = cur.querySelector(".fr-tool"); if (tl) tl.textContent = ""; }
       S.busy = false; const b = $("#frSend"); if (b) b.disabled = false;
       if (ROLE === "owner") usage();
+      const nx = S.queue && S.queue.shift(); if (nx) setTimeout(() => send(nx[0], nx[1]), 0);
     }
   }
 
