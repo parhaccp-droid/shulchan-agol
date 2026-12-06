@@ -41,6 +41,10 @@
 .rf-need b{font-size:17px}
 .rf-need.ok{border-color:var(--rule);border-inline-start-color:var(--ok)}
 .rf-need .btn{min-height:52px;font-size:18px;display:grid;place-items:center;cursor:pointer}
+.rf-rawpick{display:grid;gap:6px;margin-top:6px;padding:10px;border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);background:var(--card)}
+.rf-rawpick > b{font-size:17px}
+.rf-rawpick .btn{min-height:50px;font-size:17px}
+.rf-raw{font-size:15px}.rf-raw.ok{color:var(--ink-2)}.rf-raw b{color:var(--ink)}
 .rf-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rf-sug .btn{min-height:46px}
 .rf-thumbs{display:flex;flex-wrap:wrap;gap:8px}
