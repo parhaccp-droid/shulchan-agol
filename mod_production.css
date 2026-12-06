@@ -208,3 +208,8 @@
 .id-ph{display:flex;gap:6px;flex-wrap:wrap}
 .qb-p{border-bottom:1px solid var(--rule)}
 .qb-o td{color:var(--ink-2)}
+
+/* מה סרקתי היום – לא נסרקו (0149) */
+.my-miss{margin-top:14px;border-top:1px solid var(--rule);padding-top:8px}
+.my-miss summary{cursor:pointer;padding:8px 0;color:var(--bad)}
+.my-miss .my-r small.num{word-break:break-all}
