@@ -379,8 +379,23 @@ const PX = (function () {
   /* סוג ייצור ↔ מתכון לפי התחנות (recipes.route) */
   const routeOk = (route, any, none) => !route ? true : ((!(any || []).length || (any || []).some(x => route.includes(x))) && !(none || []).some(x => route.includes(x)));
 
+  /* "מוצר בלי מדבקה" (0133): מה מבדיל בין מוצרים דומים – כשרות מהשם, חומר הגלם שלנו, קרטון ממוצע, קבלה אחרונה */
+  function kosherTag(name) {
+    const ws = String(name || "").match(/בעדני|בד"?ץ|מהדרין|חלק/g) || [];
+    return [...new Set(ws.map(w => w === "בעדני" ? "בעדני (בד\"ץ)" : w === "בדץ" ? "בד\"ץ" : w))].join(" ");
+  }
+  function riSub(x) {
+    const dm = d => d ? String(d).slice(8, 10) + "/" + String(d).slice(5, 7) : "";
+    return [x.sup || "", kosherTag(x.name), x.raw || "", x.kg ? `~${x.kg} ק"ג לקרטון` : "", x.last ? "קבלה אחרונה " + dm(x.last) : ""].filter(Boolean).join(" · ");
+  }
+  /* קרטונים שהתקבלו ועוד לא יצאו – של המוצר שנבחר, בלי מה שכבר ברשימה עכשיו */
+  function riCartons(ri, sup, name, used) {
+    const u = new Set((used || []).filter(Boolean));
+    return ((ri && ri.cartons) || []).filter(c => c.sup === sup && c.name === name && !(c.bc && u.has(c.bc)));
+  }
+
   return {clean, digits, doyDate, byFmt, findProduct, parseLabel, ruleParse, bestCode, record, tray, crateKey, sameCarton, groups, fifoOlder, family,
-          guessMat, matKey, cleanName, optsParse, optsText, routeOk, addDays, dmy, daysTo, iso};
+          guessMat, matKey, cleanName, optsParse, optsText, routeOk, addDays, dmy, daysTo, iso, kosherTag, riSub, riCartons};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports.PX = PX;
 
@@ -715,7 +730,14 @@ if (typeof registerModule === "function") (function () {
   const SC = {cfg: null, fifo: [], items: [], seen: {}, opt: {}, multi: {}, note: {}, mat: {}, done: 0, grp: "", mode: "prod", kind: "", out: null, last: null, square: null};
   let PREV_ROUTE = "";
   const scName = it => it.rec.name || (it.kind === "unknown" ? t("unk") : it.rec.code || "—");
-  const needs = it => (it.kind === "unknown" || it.kind === "manual") && !it.photo && !it.photoPath;
+  // קרטון שנבחר מרשימת הקבלה (it.ctn) מזוהה בברקוד שלו – כמו סריקה, בלי צילום חובה
+  const needs = it => (it.kind === "unknown" || (it.kind === "manual" && !it.ctn)) && !it.photo && !it.photoPath;
+  async function riLoad() {
+    if (SC.ri && Date.now() - (SC.ri._at || 0) < 2 * 60000) return SC.ri;
+    try { const d = await rpc("pscan_recv_items", {p_store: STORE.id}); d._at = Date.now(); SC.ri = d; lsSet("recv_items", d); }
+    catch (e) { SC.ri = SC.ri || lsGet("recv_items", null); }
+    return SC.ri;
+  }
   const C = () => Object.assign({}, SC.cfg, {products: (SC.cfg.products || []).concat(SC.cfg.rule_products || []), today: ME.today});
 
   async function scanCfg() {
@@ -726,6 +748,7 @@ if (typeof registerModule === "function") (function () {
       try { const d = await rpc("pscan_cfg", {p_store: STORE.id}); d._at = Date.now(); SC.cfg = d; lsSet("pscan_cfg", d); }
       catch (e) { if (!SC.cfg) throw e; }
     }
+    riLoad();
     if (SC.mode === "prod") rpc("pscan_fifo", {p_store: STORE.id}).then(f => { SC.fifo = f || []; lsSet("pscan_fifo", SC.fifo); }).catch(() => { SC.fifo = lsGet("pscan_fifo", []); });
   }
   function scReset(mode, kind) {
@@ -931,24 +954,37 @@ if (typeof registerModule === "function") (function () {
     const st = {prod: it && it.rec.code ? PX.findProduct(C(), {item: it.rec.code}) : null, free: it && !it.rec.code ? it.rec.name : "", photo: it ? it.photo || "" : ""};
     const others = unk ? SC.items.filter(x => x !== it && x.kind === "unknown" && !x.photo && !x.photoPath) : [];
     openSheet(`<h3>${unk ? t("unk") : isNew ? t("noLabel") : t("editProd")}</h3>${unk ? `<p class="mut">${t("unkHelp")}</p>` : ""}
-      <input type="search" id="sc-q" autocomplete="off" placeholder="${t("search")}"><div class="sc-res" id="sc-res"></div><p id="sc-sel" class="mut"></p>
+      <input type="search" id="sc-q" autocomplete="off" placeholder="${t("search")}"><div class="sc-res" id="sc-res"></div><p id="sc-sel" class="mut"></p><div id="sc-ctn"></div>
       <div class="sc-2"><label>${t("weight")}<input id="sc-kg" inputmode="decimal" class="num"></label><label>${t("slDate")}<input id="sc-sl" inputmode="decimal" placeholder="03.11.26" class="num"></label></div>
       <button class="btn ghost mob-big" id="sc-ph">📷 ${t("shoot")}</button><div id="sc-phi"></div>
       ${others.length ? `<label class="sc-chk"><input type="checkbox" id="sc-all" checked> אותו מוצר גם ל-${others.length} הקרטונים האחרים שלא זוהו</label>` : ""}
       <button class="btn amber mob-big" id="sc-ok">${isNew ? t("addList") : t("save")}</button>`);
     if (it) { $("#sc-kg").value = it.rec.kg === "" || it.rec.kg == null ? "" : it.rec.kg; $("#sc-sl").value = it.rec.slaughter ? PX.dmy(it.rec.slaughter) : ""; }
+    const dm = d => d ? PX.dmy(d) : "";
     const sel = () => {
-      $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(tr(st.prod.name))}</b> · ${esc(tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
+      $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(tr(st.prod.name))}</b> · ${esc(st.prod.ri ? PX.riSub(st.prod.ri) : tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
+      // קרטונים שהתקבלו ועוד לא יצאו – בוחרים את הקרטון שביד (עקיבות בלי סריקה)
+      const used = SC.items.filter(x => x !== it).map(x => x.rec.raw);
+      const cs = st.prod && st.prod.ri && !unk ? PX.riCartons(SC.ri, st.prod.ri.sup, st.prod.ri.name, used) : [];
+      $("#sc-ctn").innerHTML = cs.length ? `<p class="sc-what">איזה קרטון ביד? (התקבלו ועוד לא יצאו)</p><div class="sc-opts sc-ctn">${cs.map((c, i) =>
+        `<button class="${st.ctn === c ? "on" : ""}" data-ctn="${i}"><span>התקבל ${dm(c.at)}${c.exp ? " · תוקף " + dm(c.exp) : ""}${c.lot ? " · מנה " + esc(c.lot) : ""}${c.kg != null ? ` · <b class="num">${qn(c.kg)}</b> ק"ג` : ""}${c.bc ? "" : " · בלי ברקוד"}</span></button>`).join("")}
+        <button class="${st.ctn === null && st.ctnAsked ? "on" : ""}" data-ctn="-1"><span>קרטון אחר / לא ברשימה</span></button></div>` : "";
+      $$("#sc-ctn [data-ctn]").forEach(b => b.onclick = () => { const i = +b.dataset.ctn; st.ctn = i >= 0 ? cs[i] : null; st.ctnAsked = true;
+        if (st.ctn && st.ctn.kg != null && !$("#sc-kg").value) $("#sc-kg").value = st.ctn.kg; sel(); });
       $("#sc-phi").innerHTML = st.photo ? `<img src="${st.photo}" class="sc-thumb" alt="">` : "";
-      $("#sc-ph").textContent = "📷 " + (st.photo ? t("reshoot") : t("shoot"));
+      $("#sc-ph").textContent = "📷 " + (st.photo ? t("reshoot") : t("shoot")) + (st.ctn && !st.photo ? " (לא חובה – הקרטון מהקבלה)" : "");
     };
-    const list = C().products.concat((SC.cfg.recv || []).map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true})));
+    // מהקבלה: שורה אחת לכל ספק + שם (0133), עם מה שמבדיל ביניהם; בלי רשת – הרשימה הקודמת מהתעודות
+    const recv = SC.ri && SC.ri.items ? SC.ri.items.map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true, ri: r, codes: (r.codes || []).join(" ")}))
+      : (SC.cfg.recv || []).map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true}));
+    const list = C().products.concat(recv);
     // חיפוש סלחני (בלי ה'/ו' בהתחלה ובלי ים/ות בסוף) + "מוצר שלא ברשימה" – בתיבה שנפתחת למטה
     combo($("#sc-q"), $("#sc-res"), q => {
       const nq = norm(q).split(" ").filter(Boolean);
-      return list.filter(x => { const s = norm(`${x.name} ${tr(x.name)} ${x.sup} ${x.code}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); }).slice(0, 8)
-        .map(x => ({label: tr(x.name), sub: tr(x.sup || ""), data: x})).concat([{label: `➕ "${q}" – ${t("freeBtn")}`, data: {free: q}}]);
-    }, x => { if (x.free) { st.prod = null; st.free = x.free; } else { st.prod = x; st.free = ""; } sel(); });
+      return list.filter(x => { const s = norm(`${x.name} ${tr(x.name)} ${x.sup} ${x.code} ${x.codes || ""} ${x.ri ? x.ri.raw || "" : ""}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); }).slice(0, 12)
+        .map(x => ({label: tr(x.name), sub: x.ri ? PX.riSub(x.ri) : tr(x.sup || ""), data: x})).concat([{label: `➕ "${q}" – ${t("freeBtn")}`, data: {free: q}}]);
+    }, x => { st.ctn = null; st.ctnAsked = false; if (x.free) { st.prod = null; st.free = x.free; } else { st.prod = x; st.free = ""; } sel(); });
+    if (!SC.ri) riLoad().then(() => { if ($("#sc-ctn")) sel(); });
     $("#sc-ph").onclick = async () => { const d = await pickPhoto(); if (d) { st.photo = d; sel(); } };
     sel();
     $("#sc-ok").onclick = () => {
@@ -957,8 +993,13 @@ if (typeof registerModule === "function") (function () {
       if (!unk && !kg && SC.mode === "prod") return toast(t("eKg"));
       if (kg && !(+kg > 0)) return toast(t("eBadKg"));
       if (slRaw && !sl) return toast(t("eDate"));
-      if (!st.photo && !(it && it.photoPath)) return toast(t("ePhoto"));
+      if (!st.photo && !(it && it.photoPath) && !st.ctn) return toast(t("ePhoto"));
       const x = it || {id: uuid(), kind: "manual", key: "m" + uuid(), at: Date.now(), rec: {sup: "", code: "", name: "", kg: "", slaughter: "", expiry: "", lot: "", raw: ""}};
+      if (st.ctn && x.kind === "manual") {
+        const c = st.ctn; x.ctn = true;
+        Object.assign(x.rec, {raw: c.bc || "", lot: c.lot || "", expiry: c.exp || "", made: c.made || "", note: "נבחר מהקבלה" + (c.doc ? " – תעודה " + c.doc : "") + " (" + dm(c.at) + ")"});
+        if (!kg && c.kg != null) x.rec.kg = +c.kg;
+      } else if (x.kind === "manual" && x.ctn) { x.ctn = false; x.rec.raw = ""; x.rec.note = ""; }
       const apply = y => {
         if (st.photo) { y.photo = st.photo; y.photoKey = st.photo.length + ":" + st.photo.slice(-24); y.photoPath = ""; }
         if (st.prod) { y.rec.code = st.prod.code; y.rec.name = st.prod.name; y.rec.sup = st.prod.sup || y.rec.sup; y.rec.fromRecv = !!st.prod.fromRecv;
@@ -1000,7 +1041,7 @@ if (typeof registerModule === "function") (function () {
         const it = SC.items[i], r = it.rec, notes = [];
         const nt = String(SC.note[g.key] || "").trim(); if (nt) notes.push(nt);
         if (r.note) notes.push(r.note);
-        if (it.kind === "manual") notes.push("הוזן ידנית – בלי מדבקה");
+        if (it.kind === "manual" && !it.ctn) notes.push("הוזן ידנית – בלי מדבקה");
         if (it.kind === "unknown") notes.push("מדבקה לא מוכרת" + (it.picked ? " | העובד סימן: " + it.picked : ""));
         if (g.items.length > 1) notes.push(`קבוצה של ${g.items.length} קרטונים`);
         if (it.photo && !it.photoPath) notes.push("הצילום לא עלה (אין רשת)");
@@ -1107,7 +1148,7 @@ if (typeof registerModule === "function") (function () {
       g.items.slice().reverse().forEach(i => {
         const it = SC.items[i], r = it.rec, pend = it.kind === "unknown" && !(+r.kg > 0);
         const info = [r.slaughter ? "שחיטה " + PX.dmy(r.slaughter) : "", r.expiry ? "תוקף " + PX.dmy(r.expiry) : "", r.lot ? "אצווה " + r.lot : ""].filter(Boolean).join(" · ");
-        const note = it.kind === "manual" ? "הוזן ידנית – בלי מדבקה" : it.kind === "unknown" ? (pend ? "מדבקה לא מוכרת – המשקל יחושב מהברקוד אחרי הזיהוי" : "מדבקה לא מוכרת – משקל הוקלד ידנית") + (it.picked ? " | העובד סימן: " + it.picked : "") : "";
+        const note = it.kind === "manual" ? (it.ctn ? r.note || "נבחר מהקבלה" : "הוזן ידנית – בלי מדבקה") : it.kind === "unknown" ? (pend ? "מדבקה לא מוכרת – המשקל יחושב מהברקוד אחרי הזיהוי" : "מדבקה לא מוכרת – משקל הוקלד ידנית") + (it.picked ? " | העובד סימן: " + it.picked : "") : "";
         rows.push({client_id: it.id, ingredient_id: mid, material: mname, supplier: r.sup, carton_name: it.kind === "unknown" ? (it.picked || "") : r.name,
           kg: +r.kg > 0 ? +r.kg : null, barcode: r.raw || (it.codes || []).join(" | "), codes: it.kind === "unknown" ? it.codes : null, info, expiry: r.expiry || null,
           photo: it.photoPath || null, note, pending: pend, key: it.kind === "ok" ? PX.matKey(g) : "", grp: SC.grp});
