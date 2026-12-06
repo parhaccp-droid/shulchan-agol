@@ -481,7 +481,7 @@ if (typeof registerModule === "function") (() => {
         ${see("receiving.today") ? link("#receiving:today", "מה נכנס היום", "קבלות סחורה מכל ספק") : ""}
         ${see("sales") ? link("#sales", "מה נמכר", "היום, השבוע והחודש") : ""}
         ${boss ? link("#profit", "רווחיות", "עלות, מחיר ומרווח") : ""}
-        ${isBoss() ? link("#profit:raw", "מה התייקר", "עלות חומרי הגלם") : ""}
+        ${boss ? link("#profit:raw", "מה התייקר", "עלות חומרי הגלם") : ""}
         ${link("#inventory:count", "פחת ופערים", "ספירות ופערים שנמצאו")}
         ${link("#inventory:wip", "בתהליך", `<span class="num">${wipL.length}</span> אצוות פתוחות`)}
       </div>
