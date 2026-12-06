@@ -202,13 +202,17 @@ const PX = (function () {
   }
   const known = (C, item, ean) => !!findProduct(C, {item, ean});
 
-  /* ---------- כלל מדבקה (ruleParse) – חל רק אם קוד המוצר מוכר ---------- */
+  /* ---------- כלל מדבקה (ruleParse) – חל רק אם קוד המוצר מוכר ----------
+     כלל שנלמד לפריט מסוים (itemCode) חל רק על הפריט הזה: 06/12 כלל של מאסטרפוד (188142) "חטף" מדבקת כרעיים של עוף עוז
+     (611518 – מוכר, באותו מקום) וקרא 44.5 ק"ג במקום 14.45. */
   function ruleParse(C, d) {
     for (const r of (C.rules || [])) {
       if (!r || r.len !== d.length || r.itemPos == null) continue;
       const item = d.substr(r.itemPos, r.itemLen);
       const want = String(r.itemCode || r.code || "").replace(/\D/g, "");
-      if (!known(C, item) && !(want && (want === item || want.endsWith(item.replace(/^0+/, "")) && item.replace(/^0+/, "").length >= 4))) continue;
+      const fits = want && (want === item || want.endsWith(item.replace(/^0+/, "")) && item.replace(/^0+/, "").length >= 4);
+      if (r.itemCode != null && String(r.itemCode).replace(/\D/g, "") && !fits) continue;
+      if (!known(C, item) && !fits) continue;
       const out = {item, raw: d, rule: true};
       if (want && !known(C, item) && known(C, want)) out.item = want;
       if (r.kgPos != null) { const k = +d.substr(r.kgPos, r.kgLen) / (r.kgDiv || Math.pow(10, r.kgDec == null ? 2 : r.kgDec)); if (k > 0 && k < 100) out.kg = Math.round(k * 1000) / 1000; }
@@ -243,6 +247,10 @@ const PX = (function () {
     if ((m = /^(\d{2})(\d{4})(\d{3})(\d{6})(\d{4})(\d)$/.exec(d)) && known(C, m[4])) {
       const sl = doyDate(m[3], null, C.today);
       if (sl) return {item: m[4], cid: m[2], lot: m[2], kg: +m[5] / 100, slaughter: sl, dated: true, raw: d, fmt: "cornish20"};
+      // "יום בשנה" לא תקין (06/12: 390): קודם כלל שנלמד לפריט הזה; אחרת מבנה עוף עוז בלי תאריך – העובד משלים
+      const rr = ruleParse(C, d);
+      if (rr) return rr;
+      return {item: m[4], cid: m[2], lot: m[2], kg: +m[5] / 100, dated: false, badDay: m[3], raw: d, fmt: "cornish20"};
     }
     // מילועוף (ריבוע): 1 | אצווה 5 | יום 3 | שנה 1 | פריט 7 | משקל 4 | ביקורת
     if ((m = /^1(\d{5})(\d{3})(\d)(\d{7})(\d{4})(\d)$/.exec(d)) && known(C, m[4])) {
@@ -432,6 +440,26 @@ if (typeof registerModule === "function") (function () {
   }
   window.addEventListener("online", qFlush);
   setInterval(qFlush, 60000);
+
+  /* ---------- ברקוד שנכשל בסריקה → לשרת (pscan_miss_log), בשקט: בלי "לא נשמרו" לעובד ----------
+     reason: notRead / unknown / dupC / dup14 / square / trayProd / cantRead / badDay */
+  let mBusy = false;
+  function missLog(reason, codes, extra) {
+    try {
+      const a = lsGet("misses", []).slice(-80);
+      a.push(Object.assign({client_id: uuid(), at: new Date().toISOString(), reason, codes: (codes || []).map(String).slice(0, 6), kind: SC.kind || null}, extra || {}));
+      lsSet("misses", a); setTimeout(missFlush, 1500);
+    } catch { /* */ }
+  }
+  async function missFlush() {
+    if (mBusy || !navigator.onLine || !STORE) return;
+    const a = lsGet("misses", []); if (!a.length) return;
+    mBusy = true;
+    try { await rpc("pscan_miss_log", {p_store: STORE.id, p_rows: a.slice(0, 40)}); lsSet("misses", lsGet("misses", []).filter(x => !a.slice(0, 40).some(y => y.client_id === x.client_id))); }
+    catch (e) { if (!/Failed to fetch|NetworkError|network/i.test(e.message)) lsSet("misses", []); }   // שרת ישן / שגיאה – לא מצטבר
+    finally { mBusy = false; }
+  }
+  window.addEventListener("online", missFlush);
 
   /* ---------- נתונים עם זיכרון (מוצג מיד, מתעדכן ברקע) ---------- */
   async function cached(key, fn, args, draw) {
@@ -721,13 +749,14 @@ if (typeof registerModule === "function") (function () {
     codes = (codes || []).map(c => String(c || "").trim()).filter(Boolean);
     if (!codes.length) { say(t("notRead"), true); return false; }
     const cf = C(), p = PX.bestCode(cf, codes), now = Date.now();
+    const fail = (why, msg, x) => { missLog(why, codes, Object.assign({item: p && p.item || null}, x || {})); say(msg, true); return false; };
     const knownP = p && p.kind !== "unknown" ? PX.findProduct(cf, p) : null;
     // מגש ארוז של המכונה: מגש שלנו (PLU<n>) לעיבוד חוזר – אחרת לא בסריקה
     if (!knownP) {
       const tr0 = PX.tray(codes);
       if (tr0) {
         const own = PX.findProduct(cf, {item: "PLU" + tr0.plu});
-        if (!own) { say(t("trayProd"), true); return false; }
+        if (!own) return fail("trayProd", t("trayProd"), {item: "PLU" + tr0.plu});
         if (SC.seen[tr0.raw]) {
           openSheet(`<h3>מגש ${esc(own.name)} באותו משקל כבר נסרק</h3><p>סרקת בטעות את אותו מגש פעמיים, או שזה מגש אחר באותו משקל?</p>
             <button class="btn mob-big" onclick="closeSheet()">סרקתי בטעות פעמיים – לא להוסיף</button><button class="btn ghost mob-big" id="sc-tr2">זה מגש אחר – להוסיף</button>`);
@@ -737,9 +766,9 @@ if (typeof registerModule === "function") (function () {
         addTray(own, tr0); return true;
       }
     }
-    if (!p) { say(t("notRead"), true); return false; }
+    if (!p) return fail("notRead", t("notRead"));
     const key = p.raw || codes.join("|");
-    if (SC.seen[key]) { say(t("dupC"), true); return false; }
+    if (SC.seen[key]) return fail("dupC", t("dupC"));
     if (!knownP) {
       // אותו קרטון בשני ברקודים (תוך 30 שניות)
       const prev = SC.items[0];
@@ -747,6 +776,7 @@ if (typeof registerModule === "function") (function () {
       SC.seen[key] = 1;
       SC.items.unshift({id: uuid(), kind: "unknown", key, at: now, codes: codes.slice(), img: opts.img || "",
         rec: {sup: p.sup || "", code: "", name: "", kg: p.kg == null ? "" : p.kg, slaughter: p.slaughter || "", expiry: p.exp || "", lot: p.lot || p.cid || "", raw: p.raw || ""}});
+      missLog("unknown", codes, {item: p.item || null});
       say(t("unkSay"), true);
       return true;
     }
@@ -754,17 +784,20 @@ if (typeof registerModule === "function") (function () {
     if (p.fmt === "ean729" && !p.slaughter && /עוף|הודו/.test(knownP.type || "") && !codes.some(c => PX.digits(c).length === 22)) {
       if (!SC.square || SC.square.key !== key || now - SC.square.at < 8000) {
         if (!SC.square || SC.square.key !== key) SC.square = {key, at: now};
-        say(t("square"), true); return false;
+        return fail("square", t("square"), {name: knownP.name});
       }
     }
     const r = PX.record(cf, p);
-    if (!r) { say(t("cantRead"), true); return false; }
+    if (!r) return fail("cantRead", t("cantRead"));
+    // מבנה מוכר אבל "יום בשנה" לא תקין: נקלט בלי תאריך שחיטה – העובד משלים בשורה, ונרשם לבדיקה
+    if (p.badDay) { r.note = `יום שחיטה במדבקה לא תקין (${p.badDay}) – נקלט בלי תאריך שחיטה`; missLog("badDay", codes, {item: p.item, name: r.name, kg: r.kg === "" ? null : r.kg}); }
     // אותו קרטון ב-14 הימים האחרונים / בסריקה הזאת
     const ck = PX.crateKey(r);
     if (ck && SC.mode === "prod") {
       const inSession = SC.items.some(x => x.ck === ck), was = (SC.cfg.seen || {})[ck];
       if (inSession || was) {
-        if (r.cid) { say(was ? `${t("dupC")} (${was})` : t("dupC"), true); return false; }
+        if (r.cid) return fail(was ? "dup14" : "dupC", was ? `${t("dupC")} (${was})` : t("dupC"), {name: r.name, kg: r.kg === "" ? null : r.kg, when: was || null});
+        missLog(was ? "dup14" : "dupC", codes, {item: p.item || null, name: r.name, kg: r.kg === "" ? null : r.kg, when: was || null, note: "נשאל: אותו קרטון או אחר"});
         openSheet(`<h3>קרטון עם אותה אצווה ואותו משקל כבר נסרק${was ? ` (${esc(was)})` : ""}</h3><p>סרקת בטעות את אותו קרטון פעמיים, או שזה קרטון אחר?</p>
           <button class="btn mob-big" onclick="closeSheet()">סרקתי בטעות פעמיים – לא להוסיף</button><button class="btn ghost mob-big" id="sc-dup2">זה קרטון אחר – להוסיף</button>`);
         $("#sc-dup2").onclick = () => { closeSheet(); r.dupOk = true; pushOk(r, key, ck, now, p); scDraw(); };
@@ -772,6 +805,7 @@ if (typeof registerModule === "function") (function () {
       }
     }
     pushOk(r, key, ck, now, p);
+    if (p.badDay) SC.msg = {text: `${SC.msg.text} · ⚠ אין תאריך שחיטה במדבקה (${p.badDay})`, bad: true};
     return true;
   }
   function addTray(own, tr0, again) {
@@ -981,6 +1015,8 @@ if (typeof registerModule === "function") (function () {
     try {
       const res = await rpc("pscan_save", {p_store: STORE.id, p_rows: rows, p_kind: SC.kind || null});
       const dups = (res.results || []).filter(x => x.dup);
+      dups.forEach(d => { const w = rows.find(x => x.client_id === d.client_id) || {};
+        missLog("dup14", [w.barcode].filter(Boolean), {item: w.code || null, name: w.name || null, kg: w.kg, when: d.when || null, note: "נדחה בשמירה"}); });
       if (dups.length) openSheet(`<h3>${dups.length === 1 ? "קרטון אחד לא נשמר" : dups.length + " קרטונים לא נשמרו"} – כבר נסרקו</h3>
         ${dups.map(d => `<p>${esc(d.name || "קרטון")} – נסרק ${esc(d.when || "")}</p>`).join("")}<button class="btn mob-big" onclick="closeSheet()">הבנתי</button>`);
       if (res.seas_opened) toast("נפתחה משימת תיבול");
@@ -1107,6 +1143,15 @@ if (typeof registerModule === "function") (function () {
   }
 
   /* =============================== מה סרקתי היום / לתבל חלק? =============================== */
+  // "לא נסרקו": ברקודים שנכשלו (pscan_misses) – מה נקרא ולמה
+  const MISS_WHY = {notRead: "הברקוד לא נקרא", unknown: "מדבקה לא מוכרת", dupC: "נסרק פעמיים באותה סריקה", dup14: "כבר נסרק קודם",
+    square: "חסר הריבוע (רק הברקוד הארוך)", trayProd: "מגש ארוז – לא בסריקה", cantRead: "לא הצלחתי לקרוא את הקרטון", badDay: "נקלט בלי תאריך שחיטה (יום לא תקין במדבקה)"};
+  function myMisses(ms) {
+    if (!(ms || []).length) return "";
+    return `<details class="my-miss"><summary><b>לא נסרקו / בעיות במדבקה (${ms.length})</b></summary>${ms.map(x => `<div class="my-r"><span><b>${esc(MISS_WHY[x.reason] || x.reason)}</b>${x.name ? " · " + esc(x.name) : ""}${x.kg != null ? ` · <span class="num">${qn(x.kg)}</span> ק"ג` : ""}<br>
+      <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.when ? " · נסרק " + esc(x.when) : ""}${x.note ? " · " + esc(x.note) : ""}</small><br>
+      <small class="num mut" dir="ltr">${(x.codes || []).map(esc).join(" · ")}</small></span></div>`).join("")}</details>`;
+  }
   async function myScreen(all) {
     const m = await me();
     $("#v").innerHTML = head("מה סרקתי היום") + `<div class="empty">טוען…</div></div>`;
@@ -1124,7 +1169,7 @@ if (typeof registerModule === "function") (function () {
           <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.opt ? " · " + esc(x.opt) : ""}${x.status === "pending" ? " · ⚠ ממתין לזיהוי" : ""}${x.twice ? " · נסרק פעמיים" : ""}</small></span>
           <span class="mo-acts">${seasOpts.length && x.status !== "deleted" ? `<button class="link" data-part="${i}">לתבל חלק?</button>` : ""}${(x.mine || r.boss) && x.src === "s" && ["open", "pending"].includes(x.status) ? `<button class="link bad" data-del="${i}">מחיקה</button>` : ""}
           ${(x.mine || r.boss) && x.src === "o" ? `<button class="link bad" data-odel="${i}">מחיקה</button>` : ""}</span></div>`; }).join("")
-        : `<div class="empty">עוד לא נסרק היום</div>`) + `</div>`;
+        : `<div class="empty">עוד לא נסרק היום</div>`) + myMisses(r.misses) + `</div>`;
     $$("[data-del]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
       try { await rpc("pscan_delete", {p_store: STORE.id, p_id: r.rows[+b.dataset.del].id}); toast("✓ נמחק"); myScreen(all); } catch (e) { toast(e.message); } });
     $$("[data-odel]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
