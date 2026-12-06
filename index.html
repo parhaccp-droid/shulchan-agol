@@ -243,9 +243,10 @@ const PROD_KEYS = ["production", "production.plan", "production.run", "productio
 const MOD_SCREENS = {recipes: ["recipes", ...PROD_KEYS],          // מתכונים – גם למי שיש לו ייצור (העריכה עצמה מוגבלת ב-RLS)
                      production: PROD_KEYS,
                      inventory: ["inventory", "inventory.count", "inventory.orders"],
-                     carton: ["stock.carton"]};
-/* מפתח ישן שכולל מפתחות חדשים (תאימות לאחור): מי שהיה לו "מלאי" – רואה גם ספירה */
-const IMPLIED = {"inventory.count": ["inventory"]};
+                     carton: ["stock.carton"],
+                     receiving: ["receiving", "receiving.today"]};    // 0131: "הסחורה שהתקבלה היום" בלבד (יאיר)
+/* מפתח ישן שכולל מפתחות חדשים (תאימות לאחור): מי שהיה לו "מלאי" – רואה גם ספירה; מי שיש לו קבלה – רואה גם "הסחורה שהתקבלה" */
+const IMPLIED = {"inventory.count": ["inventory"], "receiving.today": ["receiving"]};
 function myScreens() {
   const k = window.TEAM && TEAM.kioskScreens && TEAM.kioskScreens();
   return k || SCREENS;
@@ -302,6 +303,7 @@ const MENU = [
     {k: "events", t: "מחשבון אירוע ומיקס גריל", d: "כמויות לפי מספר הסועדים", href: "#events", ico: "grill", mod: "events"}]},
   {key: "stock", label: "מלאי", title: "מלאי", ico: "stock", routes: ["stock", "receiving", "inventory", "carton"], items: [
     {k: "receiving", t: "קבלת סחורה", d: "צילום תעודה, ספק, קרטונים וטופס", href: "#receiving", ico: "truck", mod: "receiving"},
+    {k: "receiving.today", t: "הסחורה שהתקבלה היום", d: "מה הגיע, מכל ספק, ומה הוחזר", href: "#receiving:today", ico: "truck", mod: "receiving"},
     {k: "inventory", t: "ניתוח מלאי", d: "כמה יש מכל פריט, נמוך ושלילי", href: "#inventory", ico: "analysis", mod: "inventory"},
     {k: "inventory.count", t: "ספירת מלאי", d: "סופרים בטלפון ומתקנים", href: "#inventory:count", ico: "count", mod: "inventory"},
     {k: "inventory.orders", t: "ספקים והזמנות", d: "זמני אספקה והמלצת הזמנה", href: "#inventory:rules", ico: "suppliers", mod: "inventory"},
