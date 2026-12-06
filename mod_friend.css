@@ -98,7 +98,8 @@ html.fr-kb{scroll-padding-bottom:80px}
 .fr-diff{width:100%;border-collapse:collapse;margin-top:4px;font-size:15px}
 .fr-diff th{text-align:start;font-weight:600;padding:6px 0;vertical-align:top;width:34%}
 .fr-diff th small{display:block;font-weight:400;font-size:12px;color:var(--ink-2)}
-.fr-diff td{padding:6px 4px;vertical-align:top;overflow-wrap:anywhere}
+.fr-diff td{padding:6px 4px;vertical-align:top;overflow-wrap:break-word;word-break:normal}  /* anywhere כיווץ את העמודה – "ריק" ירד אות מתחת לאות (06/12) */
+.fr-diff td.fr-from{min-width:3.5em}
 .fr-diff tr+tr>*{border-top:1px solid var(--rule)}
 .fr-from{text-decoration:line-through;text-decoration-color:var(--ink-2);color:var(--ink-2)}
 .fr-to{font-weight:700}
