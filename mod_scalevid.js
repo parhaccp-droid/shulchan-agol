@@ -12,6 +12,7 @@
   const COLORS = [["text", "שם ומחיר", "#FFFFFF"], ["soft", "טקסט משני", "#F6EADE"], ["accent", "עיגול החיסכון וקווים", "#E8A317"],
                   ["badge_text", "כתב בעיגול", "#111111"], ["old", "המחיר הקודם", "#AAA09C"], ["strike", "קו על המחיר הקודם", "#C8181E"],
                   ["tint", "גוון הרקע", "#060000"]];
+  const ALL = "*";
   const S = {machine: null, rep: null, promo: null, live: {}, lib: [], staged: {}, busy: false, thumbs: {}, design: null, urls: {}};
   const owner = () => ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
 
@@ -64,10 +65,14 @@
     const [rep, promo, lib] = await Promise.all([report("report:scale_videos"), report("report:promo_screen"),
       sb.from("scale_videos").select("*").eq("store_id", STORE.id).is("deleted_at", null).order("sort")]);
     S.rep = rep; S.promo = promo; S.lib = (lib && lib.data) || [];
-    const ms = Object.keys((rep && rep.machines) || (promo && promo.machines) || {});
-    if (!S.machine || !ms.includes(S.machine)) S.machine = ms[0] || null;
+    const ms = Object.keys((rep && rep.machines) || (promo && promo.machines) || {}).sort();
+    // ברירת מחדל: כל המשקלים בבת אחת (אפי 06/12) – אותו שינוי, כרטיס אחד
+    if (!S.machine || (S.machine !== ALL && !ms.includes(S.machine)) || (S.machine === ALL && ms.length < 2)) S.machine = ms.length > 1 ? ALL : (ms[0] || null);
   }
   const machines = () => Object.keys((S.rep && S.rep.machines) || (S.promo && S.promo.machines) || {}).sort();
+  // המשקלים שהשינוי חל עליהם. הראשון = הבסיס שמוצג (ממנו "מה יש עכשיו" להחלפת סדר)
+  const targets = () => (S.machine === ALL ? machines() : S.machine ? [S.machine] : []);
+  const base = () => targets()[0] || null;
   const libBySha = () => Object.fromEntries(S.lib.filter(v => v.prepared && v.prepared.sha256).map(v => [v.prepared.sha256, v]));
   const libById = id => S.lib.find(v => v.id === id);
 
@@ -78,7 +83,7 @@
         <a role="tab" href="#scalevid" class="${tab === "slots" ? "on" : ""}">${esc(T("סרטוני תדמית"))}</a>
         <a role="tab" href="#scalevid:design" class="${tab === "design" ? "on" : ""}">${esc(T("עיצוב סרטון המבצעים"))}</a>
       </div>
-      ${ms.length > 1 ? `<div class="sv-mach">${ms.map(m => `<button type="button" data-m="${esc(m)}" class="${m === S.machine ? "on" : ""}">${esc(T("משקל"))} <span class="num">${esc(m)}</span></button>`).join("")}</div>` : ""}`;
+      ${ms.length > 1 ? `<div class="sv-mach"><button type="button" data-m="${ALL}" class="${S.machine === ALL ? "on" : ""}">${esc(T(ms.length === 2 ? "שניהם" : "כל המשקלים"))}</button>${ms.map(m => `<button type="button" data-m="${esc(m)}" class="${m === S.machine ? "on" : ""}">${esc(T("משקל"))} <span class="num">${esc(m)}</span></button>`).join("")}</div>` : ""}`;
   }
   function bindHead(redraw) {
     $$(".sv-mach [data-m]").forEach(b => b.onclick = () => { S.machine = b.dataset.m; S.staged = {}; redraw(); });
@@ -87,11 +92,22 @@
   /* =====================================================================================
      סרטוני תדמית – המקומות במשקל
      ===================================================================================== */
-  function machineState() {
-    const live = S.live[S.machine];
-    const rep = S.rep && S.rep.machines && S.rep.machines[S.machine];
+  function stateOf(m) {
+    const live = S.live[m];
+    const rep = S.rep && S.rep.machines && S.rep.machines[m];
     return live || rep || null;
   }
+  const machineState = () => stateOf(base());
+  // מפתח להשוואה בין משקלים: ריק / אין קובץ / sha
+  function keyOf(n) { return n.kind === "empty" ? "empty" : n.kind === "missing" ? "missing" : n.sha; }
+  // במשקלים האחרים (לא הבסיס) – מקום שהתוכן בו שונה מהבסיס: [{m, label}]
+  function diffsAt(f) {
+    const ts = targets(); if (ts.length < 2) return [];
+    const k0 = keyOf(nowIn(f, stateOf(ts[0])));
+    return ts.slice(1).map(m => ({m, n: nowIn(f, stateOf(m))})).filter(x => keyOf(x.n) !== k0)
+      .map(x => ({m: x.m, label: nameOf(x.n)}));
+  }
+  function nameOf(a) { return a.kind === "empty" ? T("ריק") : a.kind === "missing" ? T("אין קובץ") : a.kind === "lib" && a.lib ? a.lib.name : T("סרטון אחר"); }
   // מה יש עכשיו במקום (לפני שינויים): {kind: empty|lib|scale|missing, lib, sha}
   function nowIn(f, st) {
     const e = st && st.files && st.files[f];
@@ -128,9 +144,11 @@
     const th = a.kind === "lib" ? (a.lib && a.lib.prepared && (a.lib.prepared.thumbs || [])[0]) : (a.thumbs || [])[0];
     const label = a.kind === "empty" ? T("ריק") : a.kind === "missing" ? T("אין קובץ") : a.kind === "lib" ? (a.lib ? a.lib.name : T("סרטון")) : T("סרטון במשקל");
     const i = files.indexOf(it.file);
-    return `<button type="button" class="sv-slot ${a.kind}${a.staged ? " staged" : ""}" data-f="${esc(it.file)}">
+    const dif = a.staged ? [] : diffsAt(it.file);
+    return `<button type="button" class="sv-slot ${a.kind}${a.staged ? " staged" : ""}${dif.length ? " differs" : ""}" data-f="${esc(it.file)}">
       <div class="sv-frame">${th ? `<img alt="" src="${jpg(th)}">` : `<span>${esc(label)}</span>`}</div>
       <div class="sv-cap"><b class="num">${it.pos}</b><span class="sv-name">${esc(label)}</span>${a.staged ? `<span class="pill sv-new">${esc(T("שינוי"))}</span>` : ""}</div>
+      ${dif.map(d => `<small class="sv-diff">${esc(T("במשקל"))} <span class="num">${esc(d.m)}</span>: ${esc(d.label)}</small>`).join("")}
       <span class="sv-move">${i > 0 ? `<i data-mv="-1" title="${esc(T("להחליף עם המקום הקודם"))}">▶</i>` : ""}${i >= 0 && i < files.length - 1 ? `<i data-mv="1" title="${esc(T("להחליף עם המקום הבא"))}">◀</i>` : ""}</span>
     </button>`;
   }
@@ -141,7 +159,7 @@
     try { await load(); } catch (e) { v.innerHTML = head("slots") + `<p class="state bad">${esc(e.message)}</p>`; return; }
     if (!/^#scalevid$/.test(location.hash)) return;
     drawSlots();
-    if (S.machine && !S.live[S.machine]) refresh(true);
+    if (targets().some(m => !S.live[m])) refresh(true);
   }
 
   function drawSlots() {
@@ -153,16 +171,26 @@
     const st = machineState();
     const files = (S.rep && S.rep.files) || ["1.mp4", "2.mp4", "3.mp4", "4.mp4", "5.mp4", "6.mp4", "7.mp4", "8.mp4", "9.mp4", "10.mp4"];
     const lay = (st && st.layout && st.layout.length ? st.layout : files.map((f, i) => ({pos: i + 1, file: f, kind: "slot"})));
-    const write = S.rep && S.rep.mode === "write" && (S.rep.write_machines || []).includes(S.machine);
+    const ts = targets(), multi = ts.length > 1;
+    const wm = (S.rep && S.rep.mode === "write" && S.rep.write_machines) || [];
+    const on = ts.filter(m => wm.includes(m)), offW = ts.filter(m => !wm.includes(m));
     const n = Object.keys(S.staged).length;
-    const off = st && st.off;
+    const pill = !offW.length ? `<span class="pill ok-pill">${esc(T("העלאה למשקל פעילה"))}</span>`
+      : !on.length ? `<span class="pill wait-pill">${esc(T("מצב בדיקה – שום דבר לא עולה למשקל"))}</span>`
+      : `<span class="pill ok-pill">${esc(T("העלאה פעילה"))}: <span class="num">${esc(on.join(", "))}</span></span><span class="pill wait-pill">${esc(T("מצב בדיקה"))}: <span class="num">${esc(offW.join(", "))}</span></span>`;
+    const readLine = ts.map(m => { const s = stateOf(m);
+      return `<span class="mut">${multi ? `${esc(T("משקל"))} <span class="num">${esc(m)}</span>: ` : ""}${s && s.off ? esc(T("לא עונה (כבוי?) – המצב האחרון")) : esc(T("נקרא")) + " " + esc(hm(s && s.at))}${s && s.free_mb != null ? ` · <span class="num">${s.free_mb}MB</span> ${esc(T("פנויים"))}` : ""}</span>`; }).join("");
+    const difF = multi ? files.filter(f => !S.staged[f] && diffsAt(f).length) : [];
+    const layKey = s => JSON.stringify(((s && s.layout) || []).map(x => x.file));
+    const layDiff = multi && ts.slice(1).some(m => stateOf(m) && stateOf(m).layout && layKey(stateOf(m)) !== layKey(st));
     v.innerHTML = head("slots") + `
-      <p class="sv-top">
-        ${write ? `<span class="pill ok-pill">${esc(T("העלאה למשקל פעילה"))}</span>` : `<span class="pill wait-pill">${esc(T("מצב בדיקה – שום דבר לא עולה למשקל"))}</span>`}
-        <span class="mut">${off ? esc(T("המשקל לא עונה (כבוי?) – מוצג המצב האחרון")) : esc(T("נקרא מהמשקל")) + " " + esc(hm(st && st.at))}</span>
-        ${st && st.free_mb != null ? `<span class="mut num">${esc(T("פנוי במשקל"))} ${st.free_mb}MB</span>` : ""}
+      <p class="sv-top">${pill}${readLine}
         <button type="button" class="link" id="svRef">${esc(T("רענן מהמשקל"))}</button>
       </p>
+      ${multi ? `<p class="sv-both">${esc(T("כל שינוי כאן חל על"))} ${ts.length === 2 ? esc(T("שני המשקלים")) : esc(T("כל המשקלים"))} (<span class="num">${esc(ts.join(" + "))}</span>) ${esc(T("– כרטיס אחד. מוצג משקל"))} <span class="num">${esc(ts[0])}</span>.</p>` : ""}
+      ${layDiff ? `<p class="state bad">${esc(T("רשימת השידור שונה בין המשקלים – הסדר כאן הוא של משקל"))} ${esc(ts[0])}. ${esc(T("כדאי לבחור משקל אחד."))}</p>` : ""}
+      ${difF.length ? `<div class="sv-difbar"><span>${esc(T("המשקלים שונים במקומות"))}: <b class="num">${esc(difF.map(f => f.replace(".mp4", "")).join(", "))}</b></span>
+        <button type="button" class="link" id="svAlign">${esc(T("להשוות את"))} ${esc(ts.slice(1).join(", "))} ${esc(T("למשקל"))} ${esc(ts[0])}</button></div>` : ""}
       <p class="mut sv-hint">${esc(T("הסדר כמו שהמשקל מנגן. סרטון המבצעים נעול. לוחצים על מקום כדי לשים בו סרטון או לרוקן, והחצים מחליפים בין מקומות."))}${st && st.playlist_name ? ` ${esc(T("רשימת השידור"))}: <b>${esc(st.playlist_name)}</b>.` : ""}</p>
       <div class="sv-strip">${lay.map(it => slotCard(it, st, files)).join("")}</div>
       <div class="sv-bar" ${n ? "" : "hidden"}>
@@ -177,6 +205,8 @@
       <p class="mut sv-foot">${esc(T("מסך הלקוח במשקל: 768×996, אנכי, בלי קול. ההמרה נעשית במחשב בחנות. עד"))} ${MAX_MB}MB ${esc(T("לקובץ."))}</p>`;
     bindHead(drawSlots);
     $("#svRef").onclick = () => refresh(false);
+    const al = $("#svAlign");
+    if (al) al.onclick = () => { difF.forEach(f => { S.staged[f] = specOf(nowIn(f, st)); }); drawSlots(); };
     $$(".sv-slot[data-f]").forEach(b => b.onclick = e => {
       const mv = e.target.closest("[data-mv]");
       if (mv) { e.stopPropagation(); return swap(b.dataset.f, +mv.dataset.mv, files, st); }
@@ -188,14 +218,17 @@
   }
 
   async function refresh(quiet) {
-    const m = S.machine;
+    const m = S.machine, ts = targets();
     const b = $("#svRef"); if (b) { b.disabled = true; b.textContent = T("קורא מהמשקל…"); }
     try {
-      const r = await storeTask("scale_videos_task", "scale_videos_state", {machines: [m], thumbs: true}, 90);
+      const r = await storeTask("scale_videos_task", "scale_videos_state", {machines: ts, thumbs: true}, 90 + 60 * (ts.length - 1));
       if (r.state === "done" && r.result && r.result.machines) {
-        const st = r.result.machines[m];
-        S.live[m] = st && st.off ? Object.assign({off: true}, st.last || {}) : st;
-        Object.values((st && st.files) || {}).forEach(e => { if (e.thumbs && e.sha256) S.thumbs[e.sha256] = e.thumbs; });
+        for (const mm of ts) {
+          const st = r.result.machines[mm];
+          if (!st) continue;
+          S.live[mm] = st.off ? Object.assign({off: true}, st.last || {}) : st;
+          Object.values(st.files || {}).forEach(e => { if (e.thumbs && e.sha256) S.thumbs[e.sha256] = e.thumbs; });
+        }
         if (r.result.mode) S.rep = Object.assign({}, S.rep || {}, {mode: r.result.mode, write_machines: r.result.write_machines, files: r.result.files});
       } else if (!quiet) say(T("לא הצלחתי לקרוא מהמשקל: ") + ((r.result && r.result.error) || T("המחשב בחנות לא ענה")));
     } catch (e) { if (!quiet) say(e.message); }
@@ -207,22 +240,27 @@
     if (i < 0 || j < 0 || j >= files.length) return;
     const g = files[j];
     const a = after(f, st), b = after(g, st);
+    const dif = [f, g].filter(x => !S.staged[x] && diffsAt(x).length);
+    if (dif.length && !confirm(T("במשקל") + " " + targets().slice(1).join(", ") + " " + T("יש במקומות") + " " + dif.join(", ") + " " +
+        T("תוכן אחר. ההחלפה תשים בכל המשקלים את מה שיש במשקל") + " " + base() + ". " + T("להמשיך?"))) return;
     S.staged[f] = specOf(b); S.staged[g] = specOf(a);
     clean(st);
     drawSlots();
   }
-  // שינוי שמחזיר את מה שכבר יש – לא שינוי
-  function clean(st) {
+  // שינוי שמחזיר את מה שכבר יש – לא שינוי (רק אם כך בכל המשקלים שהשינוי חל עליהם)
+  const isNow = (s, n) => (s.empty && n.kind === "empty") || (s.scale_sha && s.scale_sha === n.sha) || (s.video && n.kind === "lib" && n.lib && n.lib.id === s.video.id);
+  function clean() {
     for (const [f, s] of Object.entries(S.staged)) {
-      const n = nowIn(f, st);
-      if ((s.empty && n.kind === "empty") || (s.scale_sha && s.scale_sha === n.sha) || (s.video && n.kind === "lib" && n.lib && n.lib.id === s.video.id)) delete S.staged[f];
+      if (targets().every(m => isNow(s, nowIn(f, stateOf(m))))) delete S.staged[f];
     }
   }
 
   function slotSheet(f, st) {
     const a = after(f, st), ready = S.lib.filter(v => v.prepared);
     openSheet(`<div class="sv-sheet"><h3>${esc(T("מקום"))} <bdi dir="ltr" class="num">${esc(f)}</bdi></h3>
-      <p>${esc(T("עכשיו"))}: <b>${esc(a.kind === "empty" ? T("ריק") : a.kind === "lib" && a.lib ? a.lib.name : a.kind === "missing" ? T("אין קובץ") : T("סרטון במשקל"))}</b></p>
+      <p>${esc(T("עכשיו"))}${targets().length > 1 ? ` (${esc(T("משקל"))} <span class="num">${esc(base())}</span>)` : ""}: <b>${esc(a.kind === "empty" ? T("ריק") : a.kind === "lib" && a.lib ? a.lib.name : a.kind === "missing" ? T("אין קובץ") : T("סרטון במשקל"))}</b></p>
+      ${diffsAt(f).map(x => `<p class="sv-diff">${esc(T("במשקל"))} <span class="num">${esc(x.m)}</span>: <b>${esc(x.label)}</b></p>`).join("")}
+      ${targets().length > 1 ? `<p class="mut">${esc(T("מה שבוחרים כאן יעלה לכל המשקלים"))} (<span class="num">${esc(targets().join(" + "))}</span>).</p>` : ""}
       ${ready.length ? `<p class="mut">${esc(T("לשים כאן:"))}</p><div class="sv-pick">${ready.map(v => `<button type="button" data-id="${esc(v.id)}">
         <img alt="" src="${(v.prepared.thumbs || [])[0] ? jpg(v.prepared.thumbs[0]) : ""}"><span>${esc(v.name)}</span><small class="num mut">${esc(secs(v.prepared.seconds))}</small></button>`).join("")}</div>`
         : `<p class="mut">${esc(T("אין עדיין סרטונים מוכנים בספרייה – מעלים סרטון למטה במסך."))}</p>`}
@@ -242,8 +280,8 @@
   }
 
   async function apply(st) {
-    const m = S.machine, files = Object.keys(S.staged);
-    if (!files.length) return;
+    const ts = targets(), files = Object.keys(S.staged);
+    if (!files.length || !ts.length) return;
     const slots = [];
     for (const f of files) {
       const s = S.staged[f];
@@ -252,24 +290,31 @@
         slots.push({file: f, video: Object.assign({}, s.video, {url: await signed(lv.path)})});
       } else slots.push(Object.assign({file: f}, s));
     }
-    const lines = files.map(f => { const a = after(f, st); return `${f}: ${a.kind === "empty" ? "ריק" : a.lib ? a.lib.name : "סרטון שכבר במשקל"}`; });
-    const title = `סרטוני תדמית במשקל ${m}: ${lines.join(" · ")}`.slice(0, 200);
+    const toName = f => { const a = after(f, st); return a.kind === "empty" ? "ריק" : a.lib ? a.lib.name : "סרטון שכבר במשקל"; };
+    const lines = files.map(f => `${f}: ${toName(f)}`);
+    // שורה לכל משקל ולכל מקום: מה יש בו עכשיו → מה יהיה ("כבר שם" כשאין שינוי במשקל הזה)
+    const changes = ts.flatMap(mm => files.map(f => {
+      const n = nowIn(f, stateOf(mm));
+      return {where: `משקל ${mm}`, field: f, from: n.kind === "empty" ? "ריק" : n.kind === "missing" ? "אין קובץ" : n.lib ? n.lib.name : "סרטון שכבר במשקל",
+              to: toName(f) + (isNow(S.staged[f], n) ? " (כבר שם – בלי שינוי)" : "")};
+    }));
+    const where = ts.length > 1 ? `במשקלים ${ts.join(" + ")}` : `במשקל ${ts[0]}`;
+    const title = `סרטוני תדמית ${where}: ${lines.join(" · ")}`.slice(0, 200);
     const box = $("#svRes"), btn = $("#svApply");
     S.res = null;
     btn.disabled = true; btn.textContent = T("שולח…");
     try {
       const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind: "scale_videos",
-        title, summary: lines.join("\n"), changes: files.map(f => ({where: `משקל ${m}`, field: f, to: lines[files.indexOf(f)].split(": ")[1]})),
-        payload: {machines: [m], slots}}).select("id").single();
+        title, summary: lines.join("\n"), changes, payload: {machines: ts, slots}}).select("id").single();
       if (error) throw new Error(error.message);
       if (!owner()) { S.staged = {}; drawSlots(); say(T("נשלח לאישור הבעלים")); return; }
       const d = await rpc("friend_decide", {p_action: ins.id, p_approve: true});
       if (!d || d.status !== "applied") throw new Error((d && d.error) || T("לא בוצע"));
-      box.hidden = false; box.className = "sv-res wait"; box.textContent = T("נשלח למחשב בחנות – גיבוי, העלאה ובדיקה. כמה דקות לכל סרטון…");
+      box.hidden = false; box.className = "sv-res wait"; box.textContent = T(ts.length > 1 ? "נשלח למחשב בחנות – משקל אחרי משקל: גיבוי, העלאה ובדיקה. כמה דקות לכל סרטון…" : "נשלח למחשב בחנות – גיבוי, העלאה ובדיקה. כמה דקות לכל סרטון…");
       btn.remove();
-      const r = await waitFinal(d.result && d.result.task_id, 1800);
+      const r = await waitFinal(d.result && d.result.task_id, 1800 * ts.length);
       showApply(box, r);
-      if (r.state === "done") { S.staged = {}; S.live[m] = null; await load(); refresh(true); }
+      if (r.state === "done") { S.staged = {}; ts.forEach(mm => { S.live[mm] = null; }); await load(); refresh(true); }
     } catch (e) {
       btn.disabled = false; btn.textContent = T(owner() ? "העלה למשקל" : "שלח לאישור הבעלים");
       box.hidden = false; box.className = "sv-res bad"; box.textContent = e.message;
@@ -438,10 +483,11 @@
     return ord.filter(x => g.includes(x)).concat(g.filter(x => !ord.includes(x)));
   }
   function drawDesign() {
-    const v = $("#v"), d = S.design, m = S.machine;
+    const v = $("#v"), d = S.design, m = base(), ts = targets(), multi = ts.length > 1;
     if (!S.promo) { v.innerHTML = head("design") + `<p class="mut">${esc(T("עוד לא הגיע דוח של סרטון המבצעים מהמחשב בחנות."))}</p>`; return; }
     const pm = (S.promo.machines || {})[m] || {};
-    const rows = pm.promos || [];
+    // המבצעים להסתרה – מכל המשקלים שהשינוי חל עליהם (בלי כפולים)
+    const rows = [...new Map(ts.flatMap(mm => (((S.promo.machines || {})[mm] || {}).promos || [])).map(r => [r.name, r])).values()];
     const hidden = new Set(d.hidden || []);
     const col = d.colors || {};
     const gs = groupsOf(m);
@@ -449,7 +495,8 @@
     const txt = (k, t, n) => `<label class="sv-f">${esc(T(t))}<input data-k="${k}" maxlength="${n}" value="${esc(d[k] || "")}"></label>`;
     v.innerHTML = head("design") + `
       <p class="sv-top"><span class="mut">${esc(T("נבנה לאחרונה"))}: ${esc(hm(pm.built && pm.built.built_at))}${pm.built && pm.built.promos != null ? ` · ${pm.built.promos} ${esc(T("מבצעים"))} · ${esc(secs(pm.built.seconds))}` : ""}</span>
-        ${S.promo.mode === "write" && (S.promo.publish_machines || []).includes(m) ? `<span class="pill ok-pill">${esc(T("העלאה למשקל פעילה"))}</span>` : `<span class="pill wait-pill">${esc(T("מצב בדיקה – נבנה בחנות, לא עולה למשקל"))}</span>`}</p>
+        ${ts.map(mm => `${multi ? `<span class="mut">${esc(T("משקל"))} <span class="num">${esc(mm)}</span></span>` : ""}${S.promo.mode === "write" && (S.promo.publish_machines || []).includes(mm) ? `<span class="pill ok-pill">${esc(T("העלאה למשקל פעילה"))}</span>` : `<span class="pill wait-pill">${esc(T("מצב בדיקה – נבנה בחנות, לא עולה למשקל"))}</span>`}`).join("")}</p>
+      ${multi ? `<p class="sv-both">${esc(T("העיצוב יישמר ויעלה ל"))}${ts.length === 2 ? esc(T("שני המשקלים")) : esc(T("כל המשקלים"))} (<span class="num">${esc(ts.join(" + "))}</span>). ${esc(T("התצוגה המקדימה – של משקל"))} <span class="num">${esc(m)}</span>.</p>` : ""}
       <h3>${esc(T("זמנים"))}</h3>
       <div class="sv-grid">${num("hero_seconds", "שניות לכל מבצע", 0.5, 2, 15)}${num("list_seconds", "שניות למסך רשימה (0 = בלי)", 0.5, 0, 15)}${num("list_rows", "שורות במסך רשימה", 1, 4, 12)}</div>
       <h3>${esc(T("עיגול החיסכון"))}</h3>
@@ -461,7 +508,8 @@
       <label class="sv-chk"><input type="checkbox" id="svPhotos" ${d.photos !== false ? "checked" : ""}> ${esc(T("תמונות מוצר בשקופיות"))}</label>
       <h3>${esc(T("צבעים"))}</h3>
       <div class="sv-colors">${COLORS.map(([k, t, def]) => `<label class="sv-col"><input type="color" data-c="${k}" value="${esc((col[k] || def).toLowerCase())}"><span>${esc(T(t))}</span>${col[k] ? `<button type="button" class="link" data-cr="${k}">${esc(T("ברירת מחדל"))}</button>` : ""}</label>`).join("")}</div>
-      ${gs.length > 1 ? `<h3>${esc(T("סדר הקבוצות במשקל"))} <span class="num">${esc(m)}</span></h3>
+      ${multi && gs.length > 1 ? `<h3>${esc(T("סדר הקבוצות"))}</h3><p class="mut">${esc(T("הסדר נקבע לכל משקל בנפרד – בוחרים למעלה משקל אחד."))}</p>` : ""}
+      ${!multi && gs.length > 1 ? `<h3>${esc(T("סדר הקבוצות במשקל"))} <span class="num">${esc(m)}</span></h3>
         <div class="sv-order">${gs.map((g, i) => `<div class="row"><span data-g="${esc(g)}">${esc(gTitle(g))}</span><span>${i ? `<button type="button" class="link" data-up="${i}">▲</button>` : ""}${i < gs.length - 1 ? `<button type="button" class="link" data-up="${i + 1}">▼</button>` : ""}</span></div>`).join("")}</div>` : ""}
       ${rows.length ? `<h3>${esc(T("המבצעים בסרטון"))}</h3><div class="sv-promos">${rows.map(r => `<label class="sv-chk"><input type="checkbox" data-h="${esc(r.name)}" ${hidden.has(r.name) ? "" : "checked"}> ${esc(r.name)} <span class="mut num">${esc(r.offer || "")} ₪${esc(r.price)}</span></label>`).join("")}</div>` : ""}
       <div class="sv-row"><button type="button" class="btn" id="svPrev">${esc(T("תצוגה מקדימה מהחנות"))}</button>
@@ -501,7 +549,7 @@
       b.disabled = true; b.textContent = T("שולח…");
       try {
         const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind: "promo_screen",
-          title: `סרטון המבצעים במשקל ${m} – עיצוב חדש`, summary: "שינוי עיצוב ממסך סרטוני משקל", payload: {machines: [m], design: designPayload(d)}}).select("id").single();
+          title: `סרטון המבצעים ${multi ? "במשקלים " + ts.join(" + ") : "במשקל " + m} – עיצוב חדש`, summary: "שינוי עיצוב ממסך סרטוני משקל", payload: {machines: ts, design: designPayload(d)}}).select("id").single();
         if (error) throw new Error(error.message);
         if (!owner()) { b.textContent = T("נשלח"); say(T("נשלח לאישור הבעלים")); return; }
         const res = await rpc("friend_decide", {p_action: ins.id, p_approve: true});
