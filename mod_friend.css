@@ -12,6 +12,8 @@
 .fr-b.him{justify-self:start}
 .fr-t{padding:10px 14px;border-radius:var(--r);overflow-wrap:anywhere;font-size:16px;line-height:1.55}
 .fr-b.me .fr-t{background:var(--ink);color:var(--paper)}
+/* "✓ אישרתי: …" – נשלח מהמסך אחרי לחיצה על "אשר", לא הוקלד */
+.fr-b.me.auto .fr-t{background:var(--card);color:var(--ink);border:1px solid var(--ink);font-size:14px;padding:6px 12px}
 .fr-b.him .fr-t{background:var(--card);border:1px solid var(--rule);border-inline-start:4px solid var(--ink)}
 .fr-b.him.live .fr-t{border-inline-start-color:var(--amber)}
 .fr-b.err .fr-t{border-inline-start-color:var(--bad)}
