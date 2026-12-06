@@ -57,3 +57,28 @@
 .op-wrap{overflow-x:auto}
 .op-t{min-width:760px}
 .op-flow .row{border-top:1px solid var(--rule)}
+/* מסך הפתיחה "מלאי ורווחיות" ו"מה יש לי עכשיו" (0241) */
+.ih-tile{display:grid;gap:2px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px;margin:0 0 10px;text-decoration:none;color:inherit}
+a.ih-tile:hover,a.ih-tile:focus-visible{border-color:var(--ink)}
+.ih-q{font-weight:600;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+a.ih-tile .ih-q:after{content:"‹";font-size:24px;line-height:1;color:var(--ink-2)}
+.ih-big{font:600 30px/1.15 var(--f-n)}
+.ih-s{font-size:13px}
+.ih-act{border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber)}
+.ih-ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;min-height:44px;border-top:1px solid var(--rule-2);text-decoration:none;color:inherit;font-size:15px}
+.ih-ln:first-of-type{border-top:0}
+.ih-ln b{white-space:nowrap}
+.ih-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--amber);margin-inline-end:7px;vertical-align:1px}
+.ih-dot.bad{background:var(--bad)}
+.ih-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px}
+.ih-grid .ih-tile{margin:0}
+@media (min-width:720px){.ih-grid{grid-template-columns:repeat(3,1fr)}}
+.ih-seg{margin:0 0 8px}
+.ih-kp{grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin:10px 0}
+.ih-t{background:var(--card)}
+.ih-t th.num,.ih-t td.num{text-align:end;white-space:nowrap}
+.ih-grp td{background:var(--rule-2);font-weight:600;cursor:pointer}
+.ih-grp td:first-child{white-space:normal}
+.ih-it td{cursor:pointer}
+.ih-it td:first-child{padding-inline-start:14px}
+.ih-soon{color:#9a6a00;font-weight:700}
