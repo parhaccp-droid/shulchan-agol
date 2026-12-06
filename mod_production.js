@@ -1945,15 +1945,24 @@ if (typeof registerModule === "function") (function () {
   }
 
   /* =============================== הדפסות (planPrint / pmPrint) =============================== */
+  /* הדפסה בתוך אותו דף (06/12): window.open פתח חלון/לשונית חדשה – בטלפון ובאפליקציה המותקנת זה "זרק" את העובד מהמסך
+     (והשינויים שלא נשמרו נשארו מאחור). עכשיו: דף ההדפסה נבנה בתוך הדף, מסתירים את כל השאר רק בהדפסה, ומוחקים אחרי. */
   function printHtml(title, head, rows, total) {
-    const w = window.open("", "_blank"); if (!w) { toast("הדפדפן חסם חלון הדפסה"); return; }
-    w.document.write(`<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-      @page{size:landscape;margin:10mm}body{font:12px Arial,sans-serif;color:#111}h1{font-size:18px;margin:0 0 8px}table{border-collapse:collapse;width:100%}
-      th,td{border:1px solid #999;padding:3px 5px;text-align:center}th{background:#eee}.k-meat{color:#c00000}.k-vegetable{color:#5f9e2f}.k-liquid{color:#5b7fc4}
-      tr.tot td{font-weight:bold;background:#f6f6f6}td.l{text-align:right}.f{margin-top:8px;color:#555}</style></head><body>
-      <h1>${esc(title)}</h1><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table>
-      <p class="f">הודפס ע"י ${esc(ME.name || "")} · ${new Date().toLocaleString("he-IL")}</p><script>window.print()<\/script></body></html>`);
-    w.document.close();
+    document.getElementById("pp-sheet")?.remove(); document.getElementById("pp-style")?.remove();
+    const st = document.createElement("style"); st.id = "pp-style";
+    st.textContent = `@media screen{#pp-sheet{display:none}}
+      @media print{@page{size:landscape;margin:10mm}body>*:not(#pp-sheet){display:none!important}body{background:#fff!important}
+        #pp-sheet{display:block;direction:rtl;font:12px Arial,sans-serif;color:#111}#pp-sheet h1{font-size:18px;margin:0 0 8px}
+        #pp-sheet table{border-collapse:collapse;width:100%}#pp-sheet th,#pp-sheet td{border:1px solid #999;padding:3px 5px;text-align:center}
+        #pp-sheet th{background:#eee}#pp-sheet .k-meat{color:#c00000}#pp-sheet .k-vegetable{color:#5f9e2f}#pp-sheet .k-liquid{color:#5b7fc4}
+        #pp-sheet tr.tot td{font-weight:bold;background:#f6f6f6}#pp-sheet td.l{text-align:right}#pp-sheet .f{margin-top:8px;color:#555}}`;
+    const d = document.createElement("div"); d.id = "pp-sheet"; d.setAttribute("dir", "rtl");
+    d.innerHTML = `<h1>${esc(title)}</h1><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table>
+      <p class="f">הודפס ע"י ${esc(ME.name || "")} · ${new Date().toLocaleString("he-IL")}</p>`;
+    document.head.appendChild(st); document.body.appendChild(d);
+    const old = document.title, clean = () => { document.title = old; d.remove(); st.remove(); window.removeEventListener("afterprint", clean); };
+    document.title = title; window.addEventListener("afterprint", clean);
+    setTimeout(() => { try { window.print(); } catch (e) { toast("ההדפסה לא נפתחה: " + e.message); clean(); } }, 50);
   }
   function partCols(list) {   // רכיבים: בשר, ירק, נוזל; בכל קבוצה מהגדול לקטן לפי סה"כ
     const tot = {}, kinds = {}, names = {}, order = {meat: 0, vegetable: 1, liquid: 2};
