@@ -18,4 +18,32 @@
     s.onerror = () => s.remove();
     document.body.appendChild(s);
   }
+
+  /* "יש עדכון" (אפי 06/12): אפליקציה שנשארה פתוחה ברקע ימים שלמים רצה על קוד ישן (כרטיס 702336 בלי תמונת התג).
+     כשחוזרים לאפליקציה / כל 5 דקות – בודקים את version.json; גרסה אחרת → פס ענבר "לחיצה לרענון".
+     לא מרעננים לבד – אולי באמצע טופס או קבלה; המשתמש מחליט מתי. */
+  let lastCheck = 0, shown = false;
+  async function checkUpdate(force) {
+    if (shown || (!force && Date.now() - lastCheck < 60000)) return;
+    lastCheck = Date.now();
+    let nv = "";
+    try { const j = await (await fetch("version.json", { cache: "no-store" })).json(); nv = j && j.v ? String(j.v) : ""; } catch (_) { return; }
+    if (!nv || nv === v) return;
+    shown = true;
+    const st = document.createElement("style");
+    st.textContent = `#saUpd{position:fixed;inset-inline:0;bottom:calc(70px + env(safe-area-inset-bottom));z-index:50;display:flex;justify-content:center;padding:0 16px;pointer-events:none}
+#saUpd button{pointer-events:auto;width:min(520px,100%);min-height:52px;border:1.5px solid var(--ink,#111);border-radius:var(--r,2px);background:var(--amber,#e8a317);color:var(--amber-ink,#111);font:600 16px/1.3 var(--f-b,inherit);cursor:pointer;padding:10px 16px}
+#saUpd small{display:block;font-weight:400;font-size:13px}`;
+    document.head.appendChild(st);
+    const d = document.createElement("div");
+    d.id = "saUpd"; d.setAttribute("role", "status");
+    d.innerHTML = `<button type="button">יש גרסה חדשה של האפליקציה – לחיצה לרענון<small>באמצע טופס? אפשר לסיים קודם ולרענן אחר כך</small></button>`;
+    d.querySelector("button").onclick = () => location.reload();
+    document.body.appendChild(d);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
+  window.addEventListener("focus", () => checkUpdate());
+  window.addEventListener("online", () => checkUpdate(true));
+  setInterval(() => { if (document.visibilityState === "visible") checkUpdate(true); }, 300000);
+  window.SA_CHECK_UPDATE = checkUpdate;              // לבדיקות
 })();
