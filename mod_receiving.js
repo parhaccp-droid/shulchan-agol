@@ -341,6 +341,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const [sub, id] = String(arg || "").split("~");
     V().innerHTML = `<div class="mob rcv"><div class="empty">טוען…</div></div>`;
     await load(true);
+    if (sub === "today") return todayView($(".rcv"), id);     // 0131: פתוח גם למי שיש לו רק "הסחורה שהתקבלה היום" (השרת בודק)
     if (!D.me.can) { V().innerHTML = `<div class="mob rcv"><h2>קבלת סחורה</h2><p class="mob-note">אין לך הרשאה לקבלת סחורה. הבעלים יכול להוסיף אותה במסך ההרשאות.</p></div>`; return; }
     const box = $(".rcv");
     const go = {"": flowStart, more: home, new: newDoc, form: () => docForm(box, null), carton: () => carton(box, id), nolabel: () => noLabel(box, id), doc: () => docView(box, id),
@@ -528,7 +529,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div class="rf-thumbs" id="ft"></div>
       <label class="btn mob-big rf-add">+ צילום דף<input type="file" accept="image/*" capture="environment" id="fpc" hidden></label>
       <label class="link rcv-pages">לבחור מהגלריה<input type="file" accept="image/*,application/pdf" multiple id="fpg" hidden></label>
-      <button class="btn amber mob-big" type="button" id="fgo3">המשך</button>`;
+      <button class="btn amber mob-big" type="button" id="fgo3">המשך</button>
+      ${F.pages.length ? "" : `<a class="btn ghost mob-big rf-today" href="#receiving:today">הסחורה שהתקבלה היום</a>`}`;
     if (F.job) box.prepend(rfBack("ספק", () => flowPickSupplier(box)));
     const draw = () => {
       $("#ft").innerHTML = F.pages.map((p, i) => `<span class="rf-th"><img src="${p.url}" alt="דף ${i + 1}"><b class="num">${i + 1}</b>${p.path ? "" : `<i class="rf-up">מעלה…</i>`}
@@ -1635,6 +1637,38 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       if ($("#erd").checked && !plu) return toast("חומר שנמכר ישירות צריך מוצר בקופה");
       upsert("raw_materials", id, {name: $("#ern").value.trim(), category: cat, unit, storage, sold_direct: $("#erd").checked, pos_plu: plu ? +plu : null, active: $("#era").checked}, done);
     };
+  }
+  /* 0131 (בקשת יאיר, אפי 06/12): הסחורה שהתקבלה ביום – לפי סדר הקבלה, ולכל קבלה מה התקבל */
+  async function todayView(box, day) {
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const shift = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return iso(d); };
+    const todayIso = iso(new Date()), d0 = /^\d{4}-\d{2}-\d{2}$/.test(day || "") ? day : todayIso;
+    box.innerHTML = `<h2>הסחורה שהתקבלה</h2><div class="empty">טוען…</div>`;
+    let res;
+    try { res = await rpc("receiving_today", {p_store_id: STORE.id, p_day: d0}); }
+    catch (e) { box.innerHTML = `<h2>הסחורה שהתקבלה</h2><p class="mob-note">${/הרשאה/.test(e.message || "") ? "אין לך הרשאה למסך הזה. הבעלים יכול להוסיף אותה במסך ההרשאות (\"הסחורה שהתקבלה היום\")." : esc(e.message || "")}</p>`; return; }
+    const rs = res.receipts || [], d = res.day || d0, isToday = d === todayIso;
+    const hm = s => new Date(s).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"});
+    const dayHe = new Date(d + "T12:00:00").toLocaleDateString("he-IL", {weekday: "long", day: "2-digit", month: "2-digit"});
+    const sups = [...new Set(rs.map(r => r.supplier))];
+    const qty = l => [l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : "", l.units != null ? qn(l.units) + " יח'" : ""].filter(Boolean).join(" · ");
+    const lineHtml = l => { const ret = (String(l.notes || "").match(/הוחזר[^·]*/) || [])[0];
+      return `<div class="rt-line"><span class="pc-h"><b>${esc(l.name)}</b><span class="num">${esc(qty(l))}</span></span>
+        <span class="mut rf-sm">${[l.expires_on && "תוקף " + dmyS(l.expires_on), l.produced_on && "ייצור " + dmyS(l.produced_on), l.lot && "מנה " + esc(l.lot),
+          l.cartons ? `<span class="num">${l.cartons}</span> קרטונים` : ""].filter(Boolean).join(" · ")}</span>
+        ${ret ? `<span class="rt-ret">${esc(ret.trim())}</span>` : ""}
+        ${!l.in_stock ? `<span class="rt-warn">${l.raw ? "עוד לא נכנס למלאי" : "לא במלאי – לא מקושר לחומר גלם"}</span>` : ""}</div>`; };
+    const recHtml = r => { const head = `<span class="pc-h"><b>${esc(r.supplier)}</b><span class="num">${hm(r.at)}</span></span>
+        <span class="mut">${r.who ? "קיבל: " + esc(r.who) + " · " : ""}${r.doc_type === "invoice" ? "חשבונית" : "תעודה"} ${r.doc_no ? `<span class="num">${esc(r.doc_no)}</span>` : "– בלי מסמך"}${r.form_no ? ` · טופס <span class="num">${r.form_no}</span>` : ""}</span>`;
+      return `<div class="rt-rec">${D.me.can ? `<a class="rt-head" href="#receiving:doc~${r.id}">${head}</a>` : `<div class="rt-head">${head}</div>`}
+        ${r.lines.length ? r.lines.map(lineHtml).join("") : `<span class="mut rf-sm">בלי שורות (קרטונים בלבד או תעודה שלא נקראה)</span>`}</div>`; };
+    box.innerHTML = `${D.me.can ? back() : ""}<h2>הסחורה שהתקבלה</h2>
+      <div class="rt-day"><button class="btn ghost" type="button" id="rtp">→ יום קודם</button><b>${isToday ? "היום, " : ""}${esc(dayHe)}</b>
+        ${isToday ? `<span></span>` : `<button class="btn ghost" type="button" id="rtn">יום הבא ←</button>`}</div>
+      <p class="mut" style="margin:0">${rs.length ? `<span class="num">${rs.length}</span> קבלות מ-<span class="num">${sups.length}</span> ספקים: ${sups.map(esc).join(", ")}` : "לא התקבלה סחורה ביום הזה"}</p>
+      <div class="mob-list">${rs.map(recHtml).join("")}</div>`;
+    $("#rtp").onclick = () => { location.hash = "#receiving:today~" + shift(d, -1); };
+    const nx = $("#rtn"); if (nx) nx.onclick = () => { const n = shift(d, 1); location.hash = n === todayIso ? "#receiving:today" : "#receiving:today~" + n; };
   }
   /* 0128 (אפי 06/12): קבלות שלא נכנסו למלאי כי פריט הספק לא קושר לחומר גלם. לחיצה על הצעה = קישור,
      והשורות שחיכו נכנסות למלאי לבד (טריגר rcv_item_linked) */
