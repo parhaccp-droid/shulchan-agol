@@ -73,3 +73,8 @@
 .sv-col .link{margin-inline-start:auto;font-size:12px}
 .sv-order{display:grid;gap:6px;max-width:420px}
 .sv-promos{display:grid;gap:2px}
+/* שני המשקלים בבת אחת (06/12) */
+.sv-both{font-size:14px;margin:0 0 6px;padding:6px 10px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card)}
+.sv-difbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 8px;padding:6px 10px;border:1px solid var(--wait);border-radius:var(--r);font-size:14px}
+.sv-slot.differs{border-color:var(--wait)}
+.sv-diff{display:block;font-size:12px;color:var(--ink-2);line-height:1.3;margin-top:2px}
