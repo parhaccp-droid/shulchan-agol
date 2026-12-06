@@ -265,8 +265,45 @@ const RCV = (function () {
 
   const isDeposit = name => /^\s*(משטח|פלסטון|ארגז|פלטה|מכל להחזרה|פיקדון|פקדון|קרטון ריק)/.test(String(name || ""));   // רק כשהשם מתחיל כך ("כרעיים בפלסטון" – לא)
   const CATS = {raw: "חומר גלם", resale: "למכירה כמו שהוא", packaging: "אריזה", cleaning: "ניקוי וחיטוי", consumable: "ציוד מתכלה"};
+  /* 0129: חיפוש גמיש בעברית – בלי ניקוד וסימנים, אותיות סופיות, בלי ו/י באמצע (מוח=מח), בלי ו/ה בהתחלה ובלי ות/ים בסוף (עצמות=עצם) */
+  const STOP = new Set(["של", "עם", "חלק", "כשר", "קג", "גרם", "יח", "ליח", "אריזה", "מארז", "בקרטון", "קרטון"]);
+  function wkey(w) {
+    let x = String(w || "").toLowerCase().replace(/[֑-ׇ]/g, "").replace(/[ךםןףץ]/g, c => ({"ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"}[c]));
+    for (let k = 0; k < 2 && x.length > 3 && /^[וה]/.test(x); k++) x = x.slice(1);
+    if (x.length > 4 && /(ות|ימ)$/.test(x)) x = x.slice(0, -2);
+    return x.length > 2 ? x[0] + x.slice(1).replace(/[וי]/g, "") : x;
+  }
+  const words = s => String(s || "").replace(/["'״׳]/g, "").split(/[^0-9A-Za-z֐-׿]+/)
+    .filter(w => w.length >= 2 && !/^\d+$/.test(w) && !STOP.has(w)).map(wkey).filter(w => w.length >= 2);
+  const wmatch = (a, b) => a === b || (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a)));
+  const frozenOf = s => /קפוא|הקפאה|frozen/i.test(String(s || "")) ? "frozen" : /טרי|fresh/i.test(String(s || "")) ? "fresh" : null;
+  /* הצעות חומר גלם לשורה: אותו קוד אצל ספק אחר (100), מילים בשם (10, או 6 דרך פריטי ספק שכבר קושרו אליו),
+     הספק כבר מקשר אליו (4), טרי/קפוא תואם (+3) או סותר (−8). מחזיר עד n, רק עם ציון 10 ומעלה */
+  function rankRaw(name, code, supId, raws, items, n = 4) {
+    const ws = words(name), st = frozenOf(name), cd = String(code || "").trim();
+    const byRaw = {}; (items || []).forEach(i => { if (i.raw_material_id) (byRaw[i.raw_material_id] = byRaw[i.raw_material_id] || []).push(i); });
+    return (raws || []).filter(r => r.active !== false).map(r => {
+      const its = byRaw[r.id] || [], rw = words(r.name), hw = its.flatMap(i => words(i.doc_name));
+      let s = cd && its.some(i => i.code === cd && i.supplier_id !== supId) ? 100 : 0;
+      ws.forEach(w => { if (rw.some(x => wmatch(w, x))) s += 10; else if (hw.some(x => wmatch(w, x))) s += 6; });
+      if (s && its.some(i => i.supplier_id === supId)) s += 4;
+      const rs = r.storage === "frozen" || r.storage === "fresh" ? r.storage : frozenOf(r.name);
+      if (s && st && rs) s += st === rs ? 3 : -8;
+      return {raw: r, score: s};
+    }).filter(x => x.score >= 10).sort((a, b) => b.score - a.score || a.raw.name.localeCompare(b.raw.name, "he")).slice(0, n);
+  }
+  /* חיפוש בכל הרשימה: כל מילה בחיפוש צריכה להופיע (חלקית) בשם או בקוד הפנימי */
+  function rawSearch(q, raws) {
+    const qs = words(q), qd = String(q || "").replace(/\D/g, "");
+    return (raws || []).filter(r => r.active !== false).filter(r => {
+      if (!qs.length && !qd) return true;
+      if (qd && r.code != null && String(r.code) === qd) return true;
+      const rw = words(r.name);
+      return qs.length > 0 && qs.every(w => rw.some(x => wmatch(w, x) || x.includes(w)));
+    });
+  }
   return {clean, digits, yymmdd, ddmmyy, julian, dateISO, num, parseGs1, parse729, applyRule, learnRule, matchCarton,
-          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS};
+          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS, wkey, rankRaw, rawSearch};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = RCV;
 
@@ -291,7 +328,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const [me, s, r, i, l] = await Promise.all([
       rpc("receiving_me", {p_store_id: STORE.id}),
       sb.from("suppliers").select("id,name,categories,recv_forms,tax_id,phone,mail_from,notes,active").order("name"),
-      sb.from("raw_materials").select("id,name,category,unit,storage,sold_direct,pos_plu,notes,active").order("name"),
+      sb.from("raw_materials").select("*").order("name"),     // "*": כשקוד פנימי ייכנס (רשימת האב) – יופיע בבחירה ובחיפוש
       sb.from("supplier_items").select("id,supplier_id,raw_material_id,code,barcode,doc_name,country,slaughterhouse,kosher,label_rule,label_status,deposit,active").order("doc_name"),
       sb.from("label_library").select("id,supplier_name,plant,kind,rule")]);
     for (const x of [s, r, i]) if (x.error) throw new Error(x.error.message);
@@ -932,6 +969,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
             ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
             ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
               <div id="frp" hidden><label>כמה הוחזר (${retUnit(l) === "kg" ? "ק\"ג" : "יחידות"})<span class="rf-num"><input id="frq" inputmode="decimal" class="num" dir="ltr" value="${r && !r.full ? esc(r.qty) : ""}"><button class="btn amber" type="button" data-okp="${i}">אישור</button></span></label></div></div>` : ""}
+            ${rawHtml(l, i)}
             <div class="rf-lb">${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
@@ -950,8 +988,51 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         open = null; draw();
       });
       $("#flgo").onclick = () => flowSubmit(box, qs);
+      wireRaw(draw);
     };
     draw();
+  }
+  /* 0129 (אפי 06/12): שורה שפריט הספק שלה לא מקושר לחומר גלם – מי שמקבל בוחר עכשיו, ונכנס ישר למלאי */
+  const needRaw = l => { if (deposit(l) || l.link || l.asked) return false; const it = itemOf(l.supplier_item_id); return !(it && it.raw_material_id); };
+  const linkArgs = (l, raw) => ({p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null, p_name: l.name || null, p_raw: raw});
+  function rawHtml(l, i) {
+    if (l.link) return `<span class="rf-raw ok">חומר גלם: <b>${esc(l.link.name)}</b> ✓ <button class="link" type="button" data-rawx="${i}">שינוי</button></span>`;
+    if (l.asked) return `<span class="rf-raw ok">נשלח לבעלים – הוא יקשר לחומר גלם. הקבלה ממשיכה.</span>`;
+    if (!needRaw(l)) return "";
+    const sug = RCV.rankRaw(l.name, l.code, F.sup.id, D.raw, D.items, 4);
+    return `<div class="rf-rawpick"><b>לאיזה חומר גלם זה נכנס?</b>
+      ${sug.map((s, k) => `<button class="btn ${k ? "ghost" : "amber"}" type="button" data-raw="${i}:${s.raw.id}">${esc(s.raw.name)}${s.raw.code != null ? ` <span class="num">${esc(s.raw.code)}</span>` : ""}</button>`).join("")}
+      ${sug.length ? "" : `<span class="mut rf-sm">לא מצאתי התאמה לפי השם – חפש ברשימה</span>`}
+      <div class="rcv-row2"><button class="btn ghost" type="button" data-rawq="${i}">חיפוש בכל הרשימה</button><button class="btn ghost" type="button" data-rawask="${i}">לא מצאתי – לשלוח לבעלים</button></div></div>`;
+  }
+  function wireRaw(redraw) {
+    const lines = F.lines;
+    const pick = async (i, rid) => {
+      const l = lines[i], r = rawOf(rid); if (!r) return;
+      try {
+        const res = await rpc("receiving_link_item", linkArgs(l, rid));
+        l.link = {id: rid, name: r.name};
+        const it = itemOf(l.supplier_item_id); if (it && res.status !== "pending") it.raw_material_id = rid;
+        toast(`"${l.name || l.code}" ← ${r.name}`); keep(); closeSheet(); redraw();
+      } catch (e) { fail(e); }
+    };
+    $$("[data-raw]").forEach(b => b.onclick = () => { const [i, rid] = b.dataset.raw.split(":"); b.disabled = true; pick(+i, rid); });
+    $$("[data-rawx]").forEach(b => b.onclick = () => { const l = lines[+b.dataset.rawx]; l.link = null; const it = itemOf(l.supplier_item_id); if (it) it.raw_material_id = null; redraw(); });
+    $$("[data-rawask]").forEach(b => b.onclick = async () => {
+      const l = lines[+b.dataset.rawask]; b.disabled = true;
+      try { await rpc("receiving_link_ask", {p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null, p_name: l.name || null});
+        l.asked = true; keep(); toast("נשלח לבעלים"); redraw(); } catch (e) { b.disabled = false; fail(e); }
+    });
+    $$("[data-rawq]").forEach(b => b.onclick = () => {
+      const i = +b.dataset.rawq, l = lines[i];
+      openSheet(`<b>חומר גלם ל"${esc(l.name || l.code)}"</b><input type="search" id="rsq" placeholder="חיפוש – שם או קוד" autocomplete="off" aria-label="חיפוש חומר גלם">
+        <div class="mob-list" id="rsl"></div><button class="btn ghost" type="button" id="rsx">סגירה</button>`);
+      const list = () => { const hits = RCV.rawSearch($("#rsq").value, D.raw).slice(0, 60);
+        $("#rsl").innerHTML = hits.map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b><span class="mut">${r.code != null ? `<span class="num">${esc(r.code)}</span> · ` : ""}${esc(RCV.CATS[r.category] || "")}</span></button>`).join("")
+          || `<div class="empty">לא נמצא. אפשר "לא מצאתי – לשלוח לבעלים"</div>`;
+        $$("#rsl [data-rs]").forEach(x => x.onclick = () => pick(i, x.dataset.rs)); };
+      $("#rsq").oninput = list; list(); $("#rsx").onclick = () => closeSheet(); setTimeout(() => $("#rsq").focus(), 50);
+    });
   }
   async function flowSubmit(box, qs) {
     const A = F.answers, err = t => { const e = $("#fqe"); e ? e.textContent = t : toast(t); };
@@ -980,7 +1061,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       let att = null;
       const cartons = F.cartons.map(c => ({carton_barcode: c.carton_barcode, qty_kg: c.qty_kg, lot: c.lot, expires_on: c.expires_on, produced_on: c.produced_on,
         estimated: !!c.estimated, label_photo: c.label_photo || null, label_pending: !!c.label_pending, label_parse: c.label_parse || null,
-        supplier_item_id: c.supplier_item_id || null, code: c.code || null, name: c.name || null}));
+        supplier_item_id: c.supplier_item_id || null, code: c.code || null, name: c.name || null, line_i: c.line_i != null ? c.line_i : null}));
       if (F.job && fe && !F.attached) {
         att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id, p_supplier: F.sup.id,
           p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null, p_cartons: cartons,
@@ -1569,7 +1650,27 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <span class="mut">${esc(supName(i.supplier_id))} · <span class="num">${i.lines}</span> שורות${i.qty_kg != null ? ` · <span class="num">${qn(i.qty_kg)}</span> ק"ג` : ""}</span>
         <div class="rf-sug">${(i.suggest || []).slice(0, 3).map(s => `<button class="btn ${s === i.suggest[0] ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
           <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button></div></div>`).join("")
-        || `<div class="empty">הכול נכנס למלאי ✓</div>`}</div>`;
+        || `<div class="empty">הכול נכנס למלאי ✓</div>`}</div>
+      <h3>מה העובדים קישרו (30 יום)</h3><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div>`;
+    rpc("receiving_recent_links", {p_store_id: STORE.id}).then(rec => {
+      const el = $("#lkr"); if (!el) return;
+      el.innerHTML = (rec || []).map(k => `<div class="mcard"><span class="pc-h"><b>${esc(k.name || k.code || "")}</b><span class="mut num">${esc(when(k.at))}</span></span>
+        <span class="mut">${esc(supName(k.supplier_id))} · ${esc(k.by || "")}</span>
+        <span>← <b>${esc(k.now_raw || k.raw || "")}</b>${k.status === "fixed" ? ` <span class="mut">(תוקן, במקום "${esc(k.raw)}")</span>` : k.status === "pending" ? ` <span class="mut">(ממתין לקליטת הקבלה)</span>` : ""}</span>
+        ${k.item && k.status !== "pending" ? `<button class="btn ghost" type="button" data-fix="${k.item}" data-nm="${esc(k.name || "")}">תיקון</button>` : ""}</div>`).join("")
+        || `<div class="empty">אין קישורים של עובדים</div>`;
+      $$("#lkr [data-fix]").forEach(b => b.onclick = () => {
+        const item = b.dataset.fix;
+        openSheet(`<b>חומר הגלם הנכון ל"${esc(b.dataset.nm)}"</b><span class="mut rf-sm">הכמות שכבר נכנסה למלאי עוברת אליו</span>
+          <input type="search" id="rsq" placeholder="חיפוש – שם או קוד" autocomplete="off" aria-label="חיפוש חומר גלם"><div class="mob-list" id="rsl"></div>
+          <button class="btn ghost" type="button" id="rsx">סגירה</button>`);
+        const list = () => { $("#rsl").innerHTML = RCV.rawSearch($("#rsq").value, D.raw).slice(0, 60).map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b></button>`).join("") || `<div class="empty">לא נמצא</div>`;
+          $$("#rsl [data-rs]").forEach(x => x.onclick = async () => {
+            try { const res = await rpc("receiving_relink", {p_item: item, p_raw: x.dataset.rs}); closeSheet(); toast(`תוקן${res.lines ? ` – ${res.lines} שורות עברו` : ""}`); redo(); } catch (e) { fail(e); }
+          }); };
+        $("#rsq").oninput = list; list(); $("#rsx").onclick = () => closeSheet();
+      });
+    }, () => { const el = $("#lkr"); if (el) el.innerHTML = ""; });
     $$(".rcv [data-r]").forEach(b => b.onclick = async () => {
       b.disabled = true;
       const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
