@@ -1687,7 +1687,7 @@ if (typeof registerModule === "function") (function () {
   async function pmScreen(date) {
     const m = await me();
     if (!m.plan) { $("#v").innerHTML = head("תכנון ייצור") + `<p class="mut">רק מי שיש לו הרשאת תכנון.</p></div>`; return; }
-    if (PM && PM.dirty && PM.date !== date && !confirm("יש שינויים בתוכנית שלא נשמרו. לצאת בלי לשמור?")) { location.hash = "#production:pm=" + PM.date; return; }
+    // שינויים שלא נשמרו לא הולכים לאיבוד: הם נשמרים כטיוטה במכשיר (pmDraftSave) וחוזרים כשנכנסים שוב ליום הזה
     const d = date || addDays(ME.today, 1);
     $("#v").innerHTML = head("תכנון ייצור") + `<div class="empty">טוען…</div></div>`;
     await pmLoad(d);
@@ -1700,7 +1700,28 @@ if (typeof registerModule === "function") (function () {
       cal: keepCal && PM ? PM.cal : d.slice(0, 7), sig: ids ? pmSig(ids) : null,
       selId: keepCal && PM && PM.sel ? PM.sel.id : null};
     PM.sel = PM.selId ? PM.rows.find(x => x.id === PM.selId) || null : null;    // רענון מהשרת – השורה המסומנת נשארת מסומנת
+    const dr = pmDraftGet(d);
+    if (dr && Array.isArray(dr.rows)) { PM.rows = dr.rows; PM.dirty = true; PM.restored = dr.at; }   // טיוטה שלא נשמרה – חוזרת למסך
     pmRender();
+  }
+  /* טיוטת התוכנית במכשיר: כל שינוי שלא נשמר נכתב מיד; נמחקת רק אחרי שמירה מוצלחת או "ביטול השינויים" */
+  const pmDraftKey = d => `sa_pl_plan_draft_${STORE.id}_${d}`;
+  function pmDraftGet(d) { try { return JSON.parse(localStorage.getItem(pmDraftKey(d)) || "null"); } catch { return null; } }
+  function pmDraftSave() {
+    if (!PM || !PM.dirty) return;
+    try { localStorage.setItem(pmDraftKey(PM.date), JSON.stringify({at: new Date().toISOString(), rows: PM.rows.map(r => { const o = Object.assign({}, r); delete o.bad; return o; })})); }
+    catch { /* מצב פרטי / אין מקום */ }
+  }
+  function pmDraftDrop(d) { try { localStorage.removeItem(pmDraftKey(d)); } catch { /* */ } }
+  // בדיקת שורה לפני שליחה: מחזיר {f: שדה, msg} או null
+  const PM_PCT_MAX = 9999;
+  function pmBad(r) {
+    const name = (prodBy(r.family_id) || {}).name || r.product || "שורה";
+    if (!r.family_id) return {f: "product", msg: (r.product || "").trim() ? `מוצר לא מוכר: ${r.product}. בחר מוצר מהרשימה.` : "בחר מוצר מהרשימה"};
+    const b = +r.batches; if (!(b >= 1) || b !== Math.floor(b)) return {f: "batches", msg: `מספר מנות ל${name} – מספר שלם, 1 ומעלה`};
+    const p = r.pct == null || r.pct === "" ? 100 : +r.pct;
+    if (!(p > 0) || p > PM_PCT_MAX) return {f: "pct", msg: `אחוז מהמנה ל${name} – בין 1 ל-${PM_PCT_MAX.toLocaleString("he-IL")} (הוזן ${r.pct})`};
+    return null;
   }
   /* סדר העבודה: חצים בכל שורה, נשמר מיד (prod_plan_order), ומי שצופה במקביל מתעדכן (pmPoll) */
   let pmPollT = null, pmOT = null, pmBusy = 0, pmLongAt = 0;
@@ -1757,14 +1778,15 @@ if (typeof registerModule === "function") (function () {
     let sumKg = 0, sumSp = 0;
     const body = PM.rows.map((r, i) => {
       const p = prodBy(r.family_id), c = p ? PC.planRow(p, r) : null; if (c) { sumKg += c.tot; sumSp += c.spice; }
-      const locked = r.started > 0;
+      const locked = r.started > 0, bad = pmBad(r), bf = bad && (bad.f !== "product" || PM.tried) ? bad.f : "";
+      const bc = f => bf === f ? ` pm-badf" aria-invalid="true" title="${esc(bad.msg)}` : "";
       return `<tr data-row="${i}" class="${r === PM.sel ? "pm-sel" : ""}"><td class="pm-ord"><b class="num">${i + 1}</b></td>
-        <td class="pm-prod"><input list="pm-dl" data-i="${i}" data-f="product" value="${esc(p ? p.name : r.product || "")}" ${locked ? `disabled title="כבר התחילו לייצר"` : ""}>
+        <td class="pm-prod"><input class="${bc("product")}" list="pm-dl" data-i="${i}" data-f="product" value="${esc(p ? p.name : r.product || "")}" ${locked ? `disabled title="כבר התחילו לייצר"` : ""}>
           ${!p && r.product ? `<small class="tag-err">מוצר לא מוכר</small>` : ""}
           ${p && p.specs.length ? `<select data-i="${i}" data-f="spec_id" ${locked ? "disabled" : ""}><option value="">ברירת מחדל (כמו היום)</option>${p.specs.map(s => `<option value="${s.id}" ${s.id === r.spec_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : ""}</td>
         <td class="num">${p ? p.version : ""}</td><td class="num mut">${c ? qn(c.tot) : ""}</td><td class="num mut">${p ? qn(p.full_kg) : ""}</td>
-        <td><input class="num pm-n" data-i="${i}" data-f="batches" inputmode="numeric" value="${r.batches ?? ""}"></td>
-        <td><input class="num pm-n" data-i="${i}" data-f="pct" inputmode="decimal" placeholder="100" value="${r.pct && +r.pct !== 100 ? r.pct : ""}"></td>
+        <td><input class="num pm-n${bc("batches")}" data-i="${i}" data-f="batches" inputmode="numeric" value="${r.batches ?? ""}">${bf === "batches" ? `<small class="pm-badm">מספר שלם, 1+</small>` : ""}</td>
+        <td><input class="num pm-n${bc("pct")}" data-i="${i}" data-f="pct" inputmode="decimal" placeholder="100" value="${r.pct != null && r.pct !== "" && +r.pct !== 100 ? esc(String(r.pct)) : ""}">${bf === "pct" ? `<small class="pm-badm">1 עד ${PM_PCT_MAX.toLocaleString("he-IL")}</small>` : ""}</td>
         <td class="num mut">${c ? qn(c.act) : ""}</td>
         <td><textarea data-i="${i}" data-f="notes" rows="1">${esc(r.notes || "")}</textarea></td>
         ${cols.map(id => `<td class="num">${c && c.q[id] ? qn(c.q[id]) : "–"}</td>`).join("")}<td class="num">${c ? qn(c.spice) : ""}</td>
@@ -1776,7 +1798,10 @@ if (typeof registerModule === "function") (function () {
     for (let dd = 1; dd <= days; dd++) { const s = `${PM.cal}-${String(dd).padStart(2, "0")}`;
       cal += `<a class="pm-d ${s === PM.date ? "on" : ""} ${s === ME.today ? "today" : ""}" href="#production:pm=${s}"><span class="num">${dd}</span>${PM.month[s] ? `<small>${PM.month[s]} מוצרים</small>` : ""}</a>`; }
     cal += `</div></div>`;
-    $("#v").innerHTML = head("תכנון ייצור") + cal + `<h3>תוכנית ל${dayLong(PM.date)}</h3>${PM.dirty ? `<p class="mob-note">יש שינויים שלא נשמרו</p>` : ""}
+    $("#v").innerHTML = head("תכנון ייצור") + cal + `<h3>תוכנית ל${dayLong(PM.date)}</h3>${PM.dirty ? `<p class="mob-note pm-draft">${PM.restored
+        ? `החזרתי שינויים שלא נשמרו מ־<b class="num">${new Date(PM.restored).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}</b>. בדוק ולחץ "שמירת התוכנית".`
+        : `יש שינויים שלא נשמרו – הם שמורים כטיוטה במכשיר הזה עד שתלחץ "שמירת התוכנית".`} <button class="link" id="pmdiscard">ביטול השינויים</button></p>` : ""}
+      ${PM.err ? `<p class="pm-err" role="alert">${esc(PM.err)}</p>` : ""}
       <datalist id="pm-dl">${PM.products.map(p => `<option value="${esc(p.name)}"></option>`).join("")}</datalist>
       ${PM.rows.length > 1 ? `<div class="pm-move"><button class="pm-ar" id="pmup" aria-label="למעלה (לחיצה ארוכה – לראש הרשימה)">▲</button><button class="pm-ar" id="pmdn" aria-label="למטה">▼</button>
         <button class="btn ghost pm-top" id="pmtop">לראש הרשימה</button><span class="pm-selname" id="pmselname"></span></div>` : ""}
@@ -1787,16 +1812,20 @@ if (typeof registerModule === "function") (function () {
       <div class="pm-bar"><button class="btn" id="pmadd">+ הוספת מוצר</button></div>
       <div class="pm-bar"><button class="btn amber mob-big" id="pmsave">שמירת התוכנית</button><button class="btn ghost" id="pmprint">הדפסת תוכנית</button></div>
       ${PM.rows.some(r => r.id) ? `<div class="pm-bar"><button class="btn" id="pmmove">העברת היום לתאריך אחר</button><button class="btn danger" id="pmdelday">מחיקת יום הייצור</button></div><div id="pmpanel"></div>` : ""}</div>`;
-    qDraw(); pmBind();
+    qDraw(); pmBind(); pmDraftSave();
   }
   function pmBind() {
+    const dc = $("#pmdiscard"); if (dc) dc.onclick = async () => {
+      if (!confirm("לבטל את כל השינויים שלא נשמרו ולחזור לתוכנית השמורה?")) return;
+      pmDraftDrop(PM.date); await pmLoad(PM.date, true);
+    };
     $$(".pm-t [data-f]").forEach(el => el.onchange = () => {
       const r = PM.rows[+el.dataset.i], f = el.dataset.f;
       if (f === "product") { const p = PM.products.find(x => x.name === el.value.trim()); r.product = el.value.trim(); r.family_id = p ? p.family_id : null; r.spec_id = null; }
       else if (f === "spec_id") r.spec_id = el.value || null;
       else if (f === "notes") r.notes = el.value;
       else r[f] = el.value === "" ? (f === "pct" ? 100 : null) : +String(el.value).replace(",", ".");
-      PM.dirty = true; pmRender();
+      PM.dirty = true; PM.err = null; pmRender();
     });
     $$("[data-del]").forEach(b => b.onclick = () => {
       const r = PM.rows[+b.dataset.del];
@@ -1829,14 +1858,27 @@ if (typeof registerModule === "function") (function () {
     $("#pmsave").onclick = async () => {
       PM.rows = PM.rows.filter(r => r.family_id || (r.product || "").trim());     // שורה ריקה לגמרי – לא נשמרת
       PM.rows.forEach((r, i) => { r.order = i + 1; });                           // הסדר = המיקום בטבלה
-      const bad = PM.rows.find(r => !r.family_id); if (bad) { toast(`מוצר לא מוכר: ${bad.product || "(ריק)"}`); return; }
-      const nob = PM.rows.find(r => !(+r.batches > 0)); if (nob) { toast(`חסר מספר מנות ל${nob.product || prodBy(nob.family_id).name}`); return; }
+      // בדיקה לפני שליחה: השורה הבעייתית מסומנת, השדה מסומן באדום, והשינויים נשארים (וגם בטיוטה)
+      PM.tried = true;
+      const i = PM.rows.findIndex(r => pmBad(r));
+      if (i >= 0) {
+        const bad = pmBad(PM.rows[i]); PM.err = bad.msg; PM.sel = PM.rows[i]; pmRender();
+        const el = $(`.pm-t [data-i="${i}"][data-f="${bad.f}"]`); if (el) { el.scrollIntoView({block: "center"}); el.focus(); }
+        toast(bad.msg); return;
+      }
       const b = $("#pmsave"); b.disabled = true; b.textContent = "שומר…";
+      const date = PM.date;
       try {
-        await rpc("prod_plan_save", {p_store: STORE.id, p_date: PM.date, p_rows: PM.rows.map(r => ({id: r.id || null, order: r.order, family_id: r.family_id,
-          batches: r.batches, pct: r.pct || 100, notes: r.notes || null, spec_id: r.spec_id || null, product: r.product}))});
-        toast(`תוכנית הייצור ל-${PM.date.split("-").reverse().join("/")} נשמרה`); PM.dirty = false; pmScreen(PM.date);
-      } catch (e) { b.disabled = false; b.textContent = "שמירת התוכנית"; toast(e.message); }
+        await rpc("prod_plan_save", {p_store: STORE.id, p_date: date, p_rows: PM.rows.map(r => ({id: r.id || null, order: r.order, family_id: r.family_id,
+          batches: r.batches, pct: r.pct === "" || r.pct == null ? 100 : r.pct, notes: r.notes || null, spec_id: r.spec_id || null,
+          product: (prodBy(r.family_id) || {}).name || r.product}))});
+        pmDraftDrop(date); PM.dirty = false; PM.err = null; PM.tried = false; PM.restored = null;
+        toast(`תוכנית הייצור ל-${date.split("-").reverse().join("/")} נשמרה`); pmScreen(date);
+      } catch (e) {
+        // השמירה נכשלה – שום דבר לא נמחק מהמסך; השינויים נשארים בטיוטה במכשיר
+        PM.err = `התוכנית לא נשמרה: ${e.message}. השינויים שלך לא נמחקו – תקן ולחץ שוב "שמירת התוכנית".`;
+        pmRender(); toast("התוכנית לא נשמרה – השינויים נשארו במסך");
+      }
     };
     $("#pmprint").onclick = () => printPlan();
     const mv = $("#pmmove"); if (mv) mv.onclick = () => {
