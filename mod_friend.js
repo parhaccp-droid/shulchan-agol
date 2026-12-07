@@ -24,8 +24,11 @@
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
   const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], employee_screen: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"], promo_screen: ["owner"],
-    packer_change: ["owner"], recipe_change: ["owner"], esl_design: ["owner"] };   // 05/12: שלושת אלה חסרו – בכרטיס לא היה כפתור "אשר"
-  const KIND_HE = { promo_screen: "סרטון המבצעים במשקל", packer_change: "מכונת אריזה", recipe_change: "מתכון", esl_design: "עיצוב תגים", product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", employee_screen: "הרשאת מסך לעובד", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
+    packer_change: ["owner"], recipe_change: ["owner"], esl_design: ["owner"],   // 05/12: שלושת אלה חסרו – בכרטיס לא היה כפתור "אשר"
+    tag_display: ["owner"], scale_videos: ["owner"], scale_format_trial: ["owner", "manager", "worker"] };   // 07/12: גם אלה חסרו (כרטיס "תג תצוגה" בלי "אשר")
+  // 07/12 – סוג שלא ברשימה = הבעלים מאשר (השרת בודק את ההרשאה בכל מקרה) – שכרטיס חדש לא יישאר שוב בלי כפתור
+  const approvers = (kind) => APPROVERS[kind] || ["owner"];
+  const KIND_HE = { tag_display: "תג תצוגה", scale_format_trial: "פורמט ניסיוני במשקל", scale_videos: "סרטוני תדמית במשקל", promo_screen: "סרטון המבצעים במשקל", packer_change: "מכונת אריזה", recipe_change: "מתכון", esl_design: "עיצוב תגים", product_cloud: "כרטיס מוצר", alert_rule: "כלל התראה", screen_access: "הרשאת מסך", employee_screen: "הרשאת מסך לעובד", dev_request: "בקשת פיתוח", label_image: "תמונה במדבקה", scale_format: "פורמט במשקל", reminder: "תזכורת" };
   // מצב משימה בחנות (תמונה במדבקה) – friend_task_state
   const TASK_HE = { approved: "ממתין למחשב בחנות…", delivered: "המחשב בחנות עובד על זה…", reported: "הוכן בחנות – מצב דיווח, לא נכתב למשקל",
     done: "בוצע במשקל ואומת – אפשר להדפיס את מוצר הניסיון", failed: "נכשל בחנות", rejected: "החנות דחתה את המשימה" };
@@ -190,7 +193,7 @@
     wire(box);
   }
   function actionCard(a) {
-    const can = (APPROVERS[a.kind] || []).includes(ROLE);
+    const can = approvers(a.kind).includes(ROLE);
     const ch = Array.isArray(a.changes) ? a.changes : [];
     const live = a.status === "pending";
     return `<article class="fr-act ${esc(a.status)}" data-a="${esc(a.id)}">
