@@ -155,5 +155,13 @@
 .rc2-fp td{padding:2px}.rc2-fp input,.rc2-fp select{width:100%;min-width:0;min-height:40px;padding:4px;font-size:13px}
 .rc2-fp .rc2-x{width:30px;height:36px;padding:0}
 .rc2-fp input:not(.num){font-size:12px}
+/* סדר ההוספה למערבל */
+.rc2-mx{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;margin-top:4px}
+.rc2-mx th{text-align:start;font-weight:600;color:var(--ink-2);font-size:12px;padding:2px}
+.rc2-mx th:nth-child(2){width:72px;text-align:center}.rc2-mx th:nth-child(3){width:96px}
+.rc2-mx td{padding:2px;border-top:1px solid var(--line, #e3e3df);overflow-wrap:anywhere}
+.rc2-mx td:nth-child(2){text-align:center}
+.rc2-mx input[type=checkbox]{width:26px;height:26px}
+.rc2-mx input.num{width:100%;min-width:0;min-height:40px;padding:4px;font-size:13px}
 .rc2 input.num{direction:ltr;text-align:right}
 @media (max-width:400px){.rc2-route{grid-template-columns:1fr}}
