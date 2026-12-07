@@ -222,17 +222,19 @@ const RCV = (function () {
 
   /* התאמת שם ספק מהפענוח לספק קיים (שם זהה / מכיל / ח.פ) */
   // 0134: ספק שאוחד (merged_into) → הספק שאליו אוחד; ספק לא פעיל אחר – לא מוצע. פעיל קודם.
-  function matchSupplier(parsed, suppliers) {
-    const n = (parsed.supplier_name || "").replace(/["'״׳.\s]/g, ""), tax = parsed.supplier_tax_id;
-    if (!n && !tax) return null;
+  // sure = זוהה לפי ח.פ. או שם זהה (לא רק חלק מהשם) – אפשר לבחור לבד
+  function matchSupplierHow(parsed, suppliers) {
+    const n = (parsed.supplier_name || "").replace(/["'״׳.\s]/g, ""), tax = String(parsed.supplier_tax_id || "").replace(/\D/g, "");
+    if (!n && !tax) return {sup: null, sure: false};
     const all = suppliers || [], byId = id => all.find(x => x.id === id);
     const live = s => { for (let k = 0; s && k < 5 && s.merged_into; k++) s = byId(s.merged_into); return s && s.active !== false ? s : null; };
     const order = [...all.filter(x => x.active !== false), ...all.filter(x => x.active === false && x.merged_into)];
-    const hit = order.find(x => tax && x.tax_id && x.tax_id.replace(/\D/g, "") === tax)
-      || order.find(x => x.name.replace(/["'״׳.\s]/g, "") === n)
-      || (n.length >= 3 ? order.find(x => { const m = x.name.replace(/["'״׳.\s]/g, ""); return m.length >= 3 && (m.includes(n) || n.includes(m)); }) : null);
-    return live(hit) || null;
+    let hit = order.find(x => tax && x.tax_id && x.tax_id.replace(/\D/g, "") === tax) || order.find(x => n && x.name.replace(/["'״׳.\s]/g, "") === n), sure = !!hit;
+    if (!hit && n.length >= 3) hit = order.find(x => { const m = x.name.replace(/["'״׳.\s]/g, ""); return m.length >= 3 && (m.includes(n) || n.includes(m)); });
+    const sup = live(hit) || null;
+    return {sup, sure: !!sup && sure};
   }
+  const matchSupplier = (parsed, suppliers) => matchSupplierHow(parsed, suppliers).sup;
 
   /* סיכום שורות: ק"ג, יחידות, סה"כ כסף (מחיר לק"ג × ק"ג, או ליחידה × יחידות, או סה"כ שורה) */
   function totals(lines) {
@@ -337,7 +339,7 @@ const RCV = (function () {
       : rows.length ? `כל מה שצריך לתוכנית${end} התקבל` : `אין צורך בתוכנית הייצור${end}`;
   }
   return {clean, digits, yymmdd, ddmmyy, julian, dateISO, num, parseGs1, parse729, applyRule, learnRule, matchCarton,
-          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS, wkey, rankRaw, rawSearch,
+          normalizeParsed, matchSupplier, matchSupplierHow, totals, openCount, cropBox, isDeposit, dayOfYear, CATS, wkey, rankRaw, rawSearch,
           packKg, lineKg, needRows, needText};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = RCV;
@@ -498,9 +500,16 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       $("#fl").innerHTML = (sug && !q ? `<span class="mut rf-sm">זוהה בתעודה:</span>` : !q && rows.length ? `<span class="mut rf-sm">מגיעים לאחרונה</span>` : "")
         + rows.slice(0, 40).map(s => `<button class="mcard" type="button" data-s="${s.id}"><b>${esc(s.name)}</b><span class="mut">${esc(kinds(s))}</span></button>`).join("")
         || `<div class="empty">${q ? "לא נמצא ספק כזה" : "להקליד שם ספק"}</div>`;
-      $$("#fl [data-s]").forEach(b => b.onclick = () => { clearInterval(F.poll); flowSupplier(box, D.sup.find(s => s.id === b.dataset.s)); });
+      $$("#fl [data-s]").forEach(b => b.onclick = () => { F.supAuto = true; clearInterval(F.poll); flowSupplier(box, D.sup.find(s => s.id === b.dataset.s)); });
+    };
+    // אפי 07/12: ספק שזוהה בוודאות (ח.פ. / שם זהה) – נבחר לבד, פעם אחת לקבלה. "ספק אחר" חוזר לרשימה בלי לבחור שוב
+    const autoPick = () => {
+      if (F.supAuto || F.sup || !F.doc || ($("#fq") && $("#fq").value.trim())) return false;
+      const m = RCV.matchSupplierHow(F.doc, D.sup); if (!m.sure) return false;
+      F.supAuto = true; clearInterval(F.poll); toast("זוהה בתעודה: " + m.sup.name); flowSupplier(box, m.sup); return true;
     };
     $("#fq").oninput = draw; draw();
+    if (autoPick()) return;
     // הקריאה ממשיכה: כשהספק מזוהה – הוא עולה לראש הרשימה
     clearInterval(F.poll);
     const cur = F;
@@ -508,7 +517,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       if (F !== cur || !$("#fl")) return clearInterval(cur.poll);
       const was = F.jobDone, st = await pollJob().catch(() => false);
       const el = $("#fjs"); if (el) el.innerHTML = jobLine();
-      const fq = $("#fq"); if (st && !was && fq && !fq.value.trim()) draw();
+      const fq = $("#fq"); if (st && !was && fq && !fq.value.trim()) { draw(); if (autoPick()) return; }
       if (st) clearInterval(cur.poll);
     }, 3000);
   }
@@ -843,6 +852,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }
   /* מה שזוהה → הערה + קטע לשאלה המתאימה (כשרות → kosher, וטרינרית/משרד הבריאות → vet). רק לשאלות שעוד לא נענו */
   function applyRegions(def, A) {
+    // מספר התעודה מהקריאה (אפי 07/12): שדה עם auto = "doc_no" (או המזהה docno / doc_no) – רק כשהעובד לא מילא בעצמו
+    const dn = F.doc && F.doc.doc_no ? String(F.doc.doc_no).trim() : "";
+    if (dn) def.filter(f => f.type === "text" && (f.auto === "doc_no" || /^doc_?no$/.test(f.id || ""))).forEach(f => { if (!String(A[f.id] || "").trim()) A[f.id] = dn; });
     def.filter(f => f.type === "yesno").forEach(f => {
       const rs = regionsFor(f.id); if (!rs.length || A[f.id] != null) return;
       A[f.id] = "yes";
