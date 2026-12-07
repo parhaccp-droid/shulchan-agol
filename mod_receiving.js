@@ -456,6 +456,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const newF = () => ({sup: null, form: null, pages: [], doc: null, lines: [], cartons: [], answers: {}, regions: [], client_id: uuidv4()});
   async function flowStart(box) {
     box = box || $(".rcv");
+    D.tpls = null;                                   // תבנית שהשתנתה (גרסה חדשה) – נטענת מחדש בכל קבלה חדשה
     await recvTemplates();
     const mine = F = newF();
     flowDocs(box);
@@ -888,6 +889,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const render = () => {
       box.innerHTML = `<h2>${esc(F.form.short)}</h2>${step(4, "בדיקת הסחורה")}<p class="rf-q">בזמן שאני קורא את התעודה – בדוק את הסחורה וענה על השאלות</p>
         <div id="fjs">${progressHtml()}</div>${handHtml()}
+        ${needOn() ? `<div id="fneed">${planBox()}</div>` : needDef().need_check && F.job && !F.jobDone ? `<div id="fneed" class="mut rf-sm">נדרש מול התקבל לפי תוכנית הייצור – יופיע כאן כשהתעודה תיקרא</div>` : ""}
         <div class="mob-list" id="freg">${regsHtml()}</div>
         <form id="fqf" class="rcv-form">${qs.map(f => fieldHtml(f, A)).join("")}
           <label>הערות לקבלה<textarea id="fqn" rows="2" placeholder="חוסר, החזרה, טמפרטורה…">${esc(A._notes != null ? A._notes : F.doc && F.doc.handwritten ? "בכתב יד: " + F.doc.handwritten : "")}</textarea></label>
@@ -924,6 +926,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       $("#fqf").onsubmit = e => { e.preventDefault(); afterQuestions(box, qs); };
       $("#fskip").onclick = () => { if (!checkAnswers(qs)) return; clearInterval(F.poll); flowSubmit(box, qs); };
       gate();
+      loadNeed();
     };
     render();
     // כל 3 שניות: האם הפענוח הסתיים? אם כן – מה שזוהה נכנס לטופס (בלי לאבד מה שכבר נענה)
