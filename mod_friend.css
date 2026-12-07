@@ -1,5 +1,5 @@
 /* "החבר" – שפת "תווית": נייר, דיו, ענבר רק למה שדורש פעולה. בלי צללים ובלי מעברי צבע. */
-.fr{display:grid;gap:10px;max-width:720px;margin:0 auto}
+.fr{display:grid;gap:10px;max-width:720px;margin:0 auto;touch-action:manipulation}  /* 07/12 – לחיצה כפולה על תמונה הגדילה את כל הדף (הכותרת והתפריט זזו). הגדלה – בחלון התמונה */
 .fr-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .fr-head h2{margin:6px 0 4px}
 .fr-hb{display:flex;gap:6px}
