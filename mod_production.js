@@ -606,7 +606,11 @@ if (typeof registerModule === "function") (function () {
     if (st.includes("pack") && m.pack) sts.push(cube("#production:st=pack", "box", "עמדת עיצוב ואריזה", "מעצבת, מעיים, אריזה"));
     if (st.includes("all") && m.plan) sts.push(cube("#production:plan", "list", "כל השלבים במסך אחד", "למנהל – כל המנות של היום"));
     if (mod("safety")) {
-      (k.trace_forms || []).forEach(code => tr.push(cube(`#safety:fill.${code}`, "trace", "דוח עקיבות לחתימה", traceName(code))));
+      (k.trace_forms || []).forEach(code => {
+        // טחונים: הדוח נבנה לבד מהייצור (0149i) – המנהל רק בודק וחותם; השאר – מילוי ידני כמו קודם
+        if (code === "trace_ground") { if (m.boss || m.plan) tr.push(cube("#production:gt", "trace", "דוח עקיבות טחונים", "נבנה לבד מהייצור – לבדיקה וחתימה")); }
+        else tr.push(cube(`#safety:fill.${code}`, "trace", "דוח עקיבות לחתימה", traceName(code)));
+      });
       if (m.boss || m.plan) tr.push(cube("#safety:sign", "sign", "לחתימת מנהל", "דוחות העקיבות שמולאו"));
     }
     $("#v").innerHTML = head(esc(k.name)) + (k.descr ? `<p class="mut pf-sub">${esc(k.descr)}</p>` : "") +
@@ -619,6 +623,13 @@ if (typeof registerModule === "function") (function () {
   const traceName = c => ({trace_ground: "עקיבות מוצרים טחונים", trace_seasoned: "עקיבות מוצרים מתובלנים", trace_processed: "עקיבות מוצרים מעובדים",
                            trace_repack: "עקיבות אריזה מחדש או פריסה"})[c] || c;
   /* "טחונים" הישן → סוג הייצור הראשון שיש לו תחנות טחינה */
+  /* דוח עקיבות טחונים: לבנות עכשיו (3 ימים אחורה עד מחר) ואז "לחתימה". בלי רשת – ישר לחתימה */
+  async function gtNow() {
+    $("#v").innerHTML = head("דוח עקיבות טחונים") + `<div class="empty">בונה את הדוחות מהייצור…</div></div>`;
+    try { const r = await rpc("grind_trace_now", {p_store: STORE.id}); if (r && r.changed) toast(`עודכנו ${r.changed} דוחות`); }
+    catch (e) { if (!/grind_trace_now|function|404/i.test(String(e && e.message || e))) toast(String(e && e.message || e)); }
+    location.hash = "#safety:sign";
+  }
   async function td() { const m = await me(); const k = (m.kinds || []).find(x => (x.stations || []).includes("grind")); location.hash = k ? `#production:k=${k.key}` : "#production"; }
 
   /* מתכון ↔ סוג ייצור (recipes.route): עמדה מראה רק את המוצרים של הסוג, ובכל עמדה רק מה שעובר בה */
@@ -2271,6 +2282,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "id") return idScreen();
       if (k === "setup") return setupScreen();
       if (k === "td") return td();
+      if (k === "gt") return gtNow();
       if (k === "plan") return planScreen(v);
       if (k === "st") { const [s, d] = (v || "").split(","); return station(s, d); }
       if (k === "b") return batchScreen(v);
