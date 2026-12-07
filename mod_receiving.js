@@ -414,7 +414,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }));
   const snap = () => ({v: 1, stage: F.stage || "docs", client_id: F.client_id, sup: F.sup ? F.sup.id : null, form: F.form ? F.form.code : null,
     pages: F.pages.filter(p => p.path).map(p => ({path: p.path, media: p.media})),
-    job: F.job || null, jobAt: F.jobAt || null, jobDone: F.jobDone || null, jobSecs: F.jobSecs == null ? null : F.jobSecs,
+    job: F.job || null, jobAt: F.jobAt || null, jobDone: F.jobDone || null, jobSecs: F.jobSecs == null ? null : F.jobSecs, startedAt: F.startedAt || null,
     doc: F.doc || null, lines: F.lines, cartons: F.cartons, answers: F.answers, regions: F.regions.map(({cropUrl, ...r}) => r),
     fe: F.fe || null, attached: !!F.attached, rid: F.rid || null});
   function keep(stage) {
@@ -437,7 +437,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const s = d.data || {};
     await recvTemplates();
     F = Object.assign(newF(), {client_id: s.client_id || d.key, stage: s.stage || "docs", job: s.job || null, jobAt: s.jobAt || null,
-      jobDone: s.jobDone || null, jobSecs: s.jobSecs, doc: s.doc || null, lines: s.lines || [], cartons: s.cartons || [], answers: s.answers || {},
+      jobDone: s.jobDone || null, jobSecs: s.jobSecs, startedAt: s.startedAt || s.jobAt || null, doc: s.doc || null, lines: s.lines || [], cartons: s.cartons || [], answers: s.answers || {},
       regions: s.regions || [], fe: s.fe || null, attached: !!s.attached, rid: s.rid || null});
     F.sup = s.sup ? (D.sup.find(x => x.id === s.sup) || null) : null;
     F.form = s.form ? (tplOf(s.form) || null) : null;
@@ -453,7 +453,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const rfBack = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "← " + label; b.onclick = fn; return b; };
 
   /* ---------- 1. צילום התעודה – הצעד הראשון, הקריאה מתחילה מיד ---------- */
-  const newF = () => ({sup: null, form: null, pages: [], doc: null, lines: [], cartons: [], answers: {}, regions: [], client_id: uuidv4()});
+  const newF = () => ({sup: null, form: null, pages: [], doc: null, lines: [], cartons: [], answers: {}, regions: [], client_id: uuidv4(), startedAt: Date.now()});
   async function flowStart(box) {
     box = box || $(".rcv");
     D.tpls = null;                                   // תבנית שהשתנתה (גרסה חדשה) – נטענת מחדש בכל קבלה חדשה
@@ -1127,7 +1127,10 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (F.needBusy === key) return;
     F.needBusy = key;
     try {
-      const data = await rpc("receiving_need", {p_store: STORE.id, p_day: isoToday(), p_kind: String(needDef().need_check), p_raws: raws});
+      // 0134c: לפי רגע הגעת הסחורה (הצילום הראשון / פתיחת הקבלה) – עיכוב בקליטה כשכבר ייצרו ממנה לא מקטין את הנדרש
+      const arrived = F.jobAt || F.startedAt;
+      const data = await rpc("receiving_need", {p_store: STORE.id, p_kind: String(needDef().need_check), p_raws: raws,
+        p_at: arrived ? new Date(arrived).toISOString() : null});
       F.need = data; F.needKey = key; F.needErr = null;
     } catch (e) { F.needErr = (e && e.message) || "שגיאה"; }
     F.needBusy = null;
