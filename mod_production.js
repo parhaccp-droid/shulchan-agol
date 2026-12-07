@@ -692,8 +692,8 @@ if (typeof registerModule === "function") (function () {
       trayProd: "זה מגש ארוז – מגשים נספרים רק בספירת מלאי", more: "+ עוד מוצר מאותו פלסטון", moreOn: "בחר עוד מוצר מאותו פלסטון (לחיצה נוספת מבטלת)",
       sameCarton: "✓ אותו קרטון – הברקוד השני צורף לשורה", square: "נקלט רק הברקוד הארוך – כוון כך שגם הריבוע ייכנס למסגרת וסרוק שוב",
       fxTitle: "⚠️ יש פלסטון ישן יותר בפנים – תיקח אותו ראשון", fxSwap: "הבנתי – אקח את הישן", fxNone: "אין פלסטון ישן בפנים", fxGo: "להמשיך עם החדש",
-      fxThis: "סרקת:", fxOld: "בפנים יש ישן יותר:", fxGone: "הוסר מהרשימה – סרוק את הישן"},
-    th: {scan: "สแกน", hint: "นำฉลากเข้าไปในกรอบ – ระบบจะอ่านเอง", hintP: "ใต้สินค้าแต่ละรายการ ให้เลือกว่าจะทำอะไร", typeCode: "พิมพ์บาร์โค้ด", noLabel: "สินค้าไม่มีฉลาก",
+      fxThis: "סרקת:", fxOld: "בפנים יש ישן יותר:", fxGone: "הוסר מהרשימה – סרוק את הישן", noRecent: "לא התקבל מוצר כזה בימים האחרונים"},
+    th: {noRecent: "ไม่ได้รับสินค้านี้ในช่วงไม่กี่วันที่ผ่านมา", scan: "สแกน", hint: "นำฉลากเข้าไปในกรอบ – ระบบจะอ่านเอง", hintP: "ใต้สินค้าแต่ละรายการ ให้เลือกว่าจะทำอะไร", typeCode: "พิมพ์บาร์โค้ด", noLabel: "สินค้าไม่มีฉลาก",
       savedN: "บันทึกแล้ว {n} กล่อง สแกนต่อได้เลย", cartons: "{n} กล่อง", kg: "กก.", sl: "วันเชือด", exp: "หมดอายุ", lot: "ล็อต", manual: "ป้อนเอง", bc: "บาร์โค้ด",
       edit: "แก้ไข", photo: "ถ่ายรูป", what1: "จะทำอะไรกับสินค้านี้?", whatN: "จะทำอะไรกับสินค้าเหล่านี้?", out: "ได้ออกมา:", writeWhat: "เขียนว่าจะทำอะไร", save: "บันทึก",
       unk: "ฉลากที่ไม่รู้จัก", total: "รวม", notRead: "อ่านบาร์โค้ดไม่ได้ – ลองอีกครั้ง", dupC: "กล่องนี้สแกนไปแล้ว", unkSay: "ฉลากที่ไม่รู้จัก – ถ่ายรูปกล่องในแถวสีแดง",
@@ -702,7 +702,7 @@ if (typeof registerModule === "function") (function () {
       shoot: "ถ่ายรูปกล่อง", reshoot: "ถ่ายใหม่", addList: "เพิ่มในรายการ", notList: "(ไม่อยู่ในรายการ)", freeBtn: "สินค้าที่ไม่อยู่ในรายการ", eProd: "ต้องเลือกสินค้า",
       eKg: "ต้องใส่น้ำหนัก", eBadKg: "น้ำหนักไม่ถูกต้อง", eDate: "วันที่ไม่ถูกต้อง", ePhoto: "ต้องถ่ายรูปกล่อง", eRed: "ต้องถ่ายรูปกล่องในแถวสีแดง ({n})",
       eWhat: "ต้องเลือกว่าจะทำอะไรกับ: ", saved: "บันทึกแล้ว: ", leave: "ออกโดยไม่บันทึก {n} รายการที่สแกน?", del: "ลบแถว"},
-    si: {scan: "ස්කෑන්", hint: "ලේබලය රාමුවට ගෙනෙන්න – එය ස්වයංක්‍රීයව කියවේ.", hintP: "එක් එක් භාණ්ඩයට පහළින් කළ යුතු දේ තෝරන්න.", typeCode: "බාර්කෝඩය ටයිප් කරන්න", noLabel: "ලේබලය නැති භාණ්ඩය",
+    si: {noRecent: "මෙම භාණ්ඩය පසුගිය දිනවල ලැබී නැත", scan: "ස්කෑන්", hint: "ලේබලය රාමුවට ගෙනෙන්න – එය ස්වයංක්‍රීයව කියවේ.", hintP: "එක් එක් භාණ්ඩයට පහළින් කළ යුතු දේ තෝරන්න.", typeCode: "බාර්කෝඩය ටයිප් කරන්න", noLabel: "ලේබලය නැති භාණ්ඩය",
       savedN: "පෙට්ටි {n}ක් සුරැකුණා. දිගටම ස්කෑන් කරන්න.", cartons: "පෙට්ටි {n}", kg: "kg", sl: "මස් කැපූ දිනය", exp: "කල් ඉකුත් වීම", lot: "කාණ්ඩය", manual: "අතින් ඇතුළත් කළා", bc: "බාර්කෝඩ්",
       edit: "සංස්කරණය", photo: "ඡායාරූපය", what1: "මෙය සමඟ කුමක් කරන්නද?", whatN: "මේවා සමඟ කුමක් කරන්නද?", out: "ලැබෙන්නේ:", writeWhat: "කළ යුතු දේ ලියන්න", save: "සුරකින්න",
       unk: "නොදන්නා ලේබලය", total: "මුළු", notRead: "බාර්කෝඩය කියවුණේ නැහැ – නැවත උත්සාහ කරන්න", dupC: "මෙම පෙට්ටිය දැනටමත් ස්කෑන් කර ඇත", unkSay: "නොදන්නා ලේබලය – රතු පේළියේ පෙට්ටියේ ඡායාරූපයක් ගන්න",
@@ -738,6 +738,10 @@ if (typeof registerModule === "function") (function () {
     catch (e) { SC.ri = SC.ri || lsGet("recv_items", null); }
     return SC.ri;
   }
+  // "יש פלסטון ישן יותר" – כבוי עד שספירת הפלסטונים אמינה (07/12: נסרקו יותר פלסטונים ממה שבתעודות, ההתראה לא אמינה; אפי – לכבות או בלי ספירה)
+  const FIFO_ALERT = false;
+  // הקישור "תיבול מסחורה בתהליך" – להדליק (true) רק אחרי ש-0245 ו-0149e נפרסו. המסך #production:wip עצמו מציג "עוד לא פעיל" בלעדיהם.
+  const WIP_SEAS = true;
   const C = () => Object.assign({}, SC.cfg, {products: (SC.cfg.products || []).concat(SC.cfg.rule_products || []), today: ME.today});
 
   async function scanCfg() {
@@ -749,7 +753,9 @@ if (typeof registerModule === "function") (function () {
       catch (e) { if (!SC.cfg) throw e; }
     }
     riLoad();
-    if (SC.mode === "prod") rpc("pscan_fifo", {p_store: STORE.id}).then(f => { SC.fifo = f || []; lsSet("pscan_fifo", SC.fifo); }).catch(() => { SC.fifo = lsGet("pscan_fifo", []); });
+    if (SC.mode === "prod" && FIFO_ALERT) rpc("pscan_fifo", {p_store: STORE.id}).then(f => { SC.fifo = f || []; lsSet("pscan_fifo", SC.fifo); }).catch(() => { SC.fifo = lsGet("pscan_fifo", []); });
+    if (SC.mode === "prod") rpc("pscan_recent_lines", {p_store: STORE.id, p_days: 14}).then(f => { SC.recent = f || []; lsSet("pscan_recent", SC.recent); })
+      .catch(e => { SC.recent = /pscan_recent_lines|function|404/i.test(String(e && e.message)) ? null : lsGet("pscan_recent", null); });
   }
   function scReset(mode, kind) {
     Object.assign(SC, {items: [], seen: {}, opt: {}, multi: {}, note: {}, mat: {}, msg: null, mode, kind, grp: "G" + Date.now().toString(36), last: null, square: null});
@@ -846,7 +852,7 @@ if (typeof registerModule === "function") (function () {
     const msg = `✓ ${tr(r.name)}${r.kg !== "" ? " " + (+r.kg).toFixed(2) + " " + t("kg") : ""} · ${SC.items.length}${exp != null && exp < 0 ? " · " + t("expired") : ""}`;
     SC.msg = {text: msg, bad: exp != null && exp < 0};
     // פלסטון ישן יותר בפנים
-    if (SC.mode === "prod") { const old = PX.fifoOlder(SC.fifo, r, PX.family(SC.cfg.families, r.name)); if (old.length) setTimeout(() => fifoAlert(it, old), 50); }
+    if (SC.mode === "prod" && FIFO_ALERT) { const old = PX.fifoOlder(SC.fifo, r, PX.family(SC.cfg.families, r.name)); if (old.length) setTimeout(() => fifoAlert(it, old), 50); }
   }
   function fifoAlert(it, old) {
     if (navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 300]);
@@ -877,7 +883,7 @@ if (typeof registerModule === "function") (function () {
     if (out) h += moPanel();
     h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
     h += `<div class="sc-tools"><button class="btn ghost" id="sc-code">⌨️ ${t("typeCode")}</button><button class="btn ghost" id="sc-man">✍️ ${t("noLabel")}</button></div>`;
-    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}</div>`;
+    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""}</div>`;
     if (SC.done && !SC.items.length) h += `<p class="sc-done">✓ ${out ? `נשמרו ${SC.done} קרטונים ל${dayLabel(SC.out.date)}` : t("savedN", SC.done)}</p>`;
     h += `<p class="sc-sum num">${t("cartons", SC.items.length)} · ${tot.toFixed(2)} ${t("kg")}</p>`;
     gs.forEach((g, gi) => {
@@ -947,8 +953,23 @@ if (typeof registerModule === "function") (function () {
     $("#sc-mv").focus();
     $("#sc-mok").onclick = () => { const v = $("#sc-mv").value.trim(); if (v.replace(/\D/g, "").length < 6) { toast(t("short")); return; } closeSheet(); scAdd([v]); scDraw(true); };
   }
+  /* "מוצר בלי מדבקה" בסריקת העופות (אפי 07/12): רק מה שהתקבל ועדיין בפנים – שורות קבלה מ-14 הימים האחרונים (pscan_fifo)
+     שנשארו מהן פלסטונים שלא נסרקו, בתוקף. בלי תוקף בתעודה – רק אם התקבל בתוך ימי התוקף הרגילים של הסוג (default_days, אחרת 7). */
+  // אפשרות א של אפי (07/12): בלי ספירה שמסתירה – נמצא שנסרקו יותר פלסטונים ממה שבתעודות. מקור: pscan_recent_lines (0149d), החדשה ראשונה.
+  // בלי 0149d (השרת עוד לא עודכן) – SC.recent ריק → החיפוש הקודם, כדי לא להציג "לא התקבל" על הכול
+  const NOLABEL_RECENT = true;
+  function recentLines() {
+    const today = ME.today, dd = SC.cfg.default_days || {};
+    return (SC.recent || []).map(l => {
+      const type = /הודו/.test(l.name || "") ? "הודו" : "עוף", got = l.got ? PX.iso(new Date(l.got)) : "", exp = l.expiry ? String(l.expiry).slice(0, 10) : "";
+      return {code: l.key, name: l.name, sup: l.sup, type, fromRecv: true, line: Object.assign({}, l, {gotDay: got, exp})};
+    }).filter(x => x.line.exp ? x.line.exp >= today : x.line.gotDay && PX.addDays(x.line.gotDay, dd[x.type] != null && dd[x.type] !== "" ? +dd[x.type] : 7) >= today)
+      .sort((a, b) => String(b.line.got || "").localeCompare(String(a.line.got || "")));
+  }
+  const lineSub = l => [l.sup || "", l.gotDay ? "התקבל " + PX.dmy(l.gotDay) : "", l.exp ? "תוקף " + PX.dmy(l.exp) : "",
+    l.grp_units != null ? `נסרקו ${l.grp_scanned || 0} מתוך ${l.grp_units}` : ""].filter(Boolean).join(" · ");
   /* "מוצר בלי מדבקה" / השלמת מדבקה לא מוכרת: חיפוש מוצר (סלחני), משקל, תאריך שחיטה, צילום חובה */
-  const norm = s => String(s || "").toLowerCase().split(/\s+/).map(w => w.replace(/^[הו](?=..)/, "").replace(/(ים|ות|יים)$/, "")).join(" ");
+  const norm =s => String(s || "").toLowerCase().split(/\s+/).map(w => w.replace(/^[הו](?=..)/, "").replace(/(ים|ות|יים)$/, "")).join(" ");
   function prodSheet(it) {
     const isNew = !it, unk = it && it.kind === "unknown";
     const st = {prod: it && it.rec.code ? PX.findProduct(C(), {item: it.rec.code}) : null, free: it && !it.rec.code ? it.rec.name : "", photo: it ? it.photo || "" : ""};
@@ -962,7 +983,7 @@ if (typeof registerModule === "function") (function () {
     if (it) { $("#sc-kg").value = it.rec.kg === "" || it.rec.kg == null ? "" : it.rec.kg; $("#sc-sl").value = it.rec.slaughter ? PX.dmy(it.rec.slaughter) : ""; }
     const dm = d => d ? PX.dmy(d) : "";
     const sel = () => {
-      $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(tr(st.prod.name))}</b> · ${esc(st.prod.ri ? PX.riSub(st.prod.ri) : tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
+      $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(st.prod.line ? st.prod.name : tr(st.prod.name))}</b> · ${esc(st.prod.line ? lineSub(st.prod.line) : st.prod.ri ? PX.riSub(st.prod.ri) : tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
       // קרטונים שהתקבלו ועוד לא יצאו – בוחרים את הקרטון שביד (עקיבות בלי סריקה)
       const used = SC.items.filter(x => x !== it).map(x => x.rec.raw);
       const cs = st.prod && st.prod.ri && !unk ? PX.riCartons(SC.ri, st.prod.ri.sup, st.prod.ri.name, used) : [];
@@ -978,9 +999,16 @@ if (typeof registerModule === "function") (function () {
     const recv = SC.ri && SC.ri.items ? SC.ri.items.map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true, ri: r, codes: (r.codes || []).join(" ")}))
       : (SC.cfg.recv || []).map(r => ({code: r.c, name: r.name, sup: r.sup, fromRecv: true}));
     const list = C().products.concat(recv);
-    // חיפוש סלחני (בלי ה'/ו' בהתחלה ובלי ים/ות בסוף) + "מוצר שלא ברשימה" – בתיבה שנפתחת למטה
+    // בלי מדבקה בסריקת העופות – רק מה שהתקבל ועדיין בפנים, בלי שם חופשי (אפי 07/12)
+    const recent = NOLABEL_RECENT && isNew && SC.mode === "prod" && Array.isArray(SC.recent);
+    if (recent) $("#sc-res").insertAdjacentHTML("afterend", `<p class="sc-none mut" id="sc-none" hidden>${t("noRecent")}</p>`);
     combo($("#sc-q"), $("#sc-res"), q => {
       const nq = norm(q).split(" ").filter(Boolean);
+      if (recent) {
+        const hit = recentLines().filter(x => { const s = norm(`${x.name} ${x.sup} ${x.code}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); });
+        const none = $("#sc-none"); if (none) none.hidden = !!hit.length || !nq.length;
+        return hit.slice(0, 12).map(x => ({label: x.name, sub: lineSub(x.line), data: x}));
+      }
       return list.filter(x => { const s = norm(`${x.name} ${tr(x.name)} ${x.sup} ${x.code} ${x.codes || ""} ${x.ri ? x.ri.raw || "" : ""}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); }).slice(0, 12)
         .map(x => ({label: tr(x.name), sub: x.ri ? PX.riSub(x.ri) : tr(x.sup || ""), data: x})).concat([{label: `➕ "${q}" – ${t("freeBtn")}`, data: {free: q}}]);
     }, x => { st.ctn = null; st.ctnAsked = false; if (x.free) { st.prod = null; st.free = x.free; } else { st.prod = x; st.free = ""; } sel(); });
@@ -1003,6 +1031,7 @@ if (typeof registerModule === "function") (function () {
       const apply = y => {
         if (st.photo) { y.photo = st.photo; y.photoKey = st.photo.length + ":" + st.photo.slice(-24); y.photoPath = ""; }
         if (st.prod) { y.rec.code = st.prod.code; y.rec.name = st.prod.name; y.rec.sup = st.prod.sup || y.rec.sup; y.rec.fromRecv = !!st.prod.fromRecv;
+          if (st.prod.line && st.prod.line.exp && !y.rec.expiry) y.rec.expiry = st.prod.line.exp;
           const days = st.prod.days != null && st.prod.days !== "" ? +st.prod.days : (SC.cfg.default_days || {})[st.prod.type];
           if ((y.rec.slaughter || sl) && days && !y.rec.expiry) y.rec.expiry = PX.addDays(y.rec.slaughter || sl, days); }
         else if (st.free) { y.rec.code = ""; y.rec.name = st.free; }
@@ -1193,6 +1222,14 @@ if (typeof registerModule === "function") (function () {
       <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.when ? " · נסרק " + esc(x.when) : ""}${x.note ? " · " + esc(x.note) : ""}</small><br>
       <small class="num mut" dir="ltr">${(x.codes || []).map(esc).join(" · ")}</small></span></div>`).join("")}</details>`;
   }
+  // "לתבל חלק?" – רק התוצרים המתובלים של אפשרויות התיבול. תוצר שיוצא גם מאפשרות שאינה תיבול
+  // (למשל השוקיים ב"לפרק, ואת הפרגיות לתבל") הוא לא מוצר מתובל ולא מוצג.
+  function seasOuts(p) {
+    const plain = new Set(); (p && p.opts || []).filter(o => o.icon !== "spice").forEach(o => (o.out || []).forEach(y => y.plu && plain.add(+y.plu)));
+    const outs = []; (p && p.opts || []).filter(o => o.icon === "spice").forEach(o => (o.out || []).forEach(y => {
+      if (y.plu && !plain.has(+y.plu) && !outs.some(z => z.plu === y.plu)) outs.push(y); }));
+    return outs;
+  }
   async function myScreen(all) {
     const m = await me();
     $("#v").innerHTML = head("מה סרקתי היום") + `<div class="empty">טוען…</div></div>`;
@@ -1205,7 +1242,7 @@ if (typeof registerModule === "function") (function () {
       (r.rows.length ? r.rows.map((x, i) => {
         const p = x.src === "s" && SC.cfg && x.code ? PX.findProduct(C(), {item: x.code}) : null;
         const chosen = (x.outs || []).map(o => o.plu);
-        const seasOpts = p ? (p.opts || []).filter(o => o.icon === "spice" && (o.out || []).some(y => y.plu && !chosen.includes(y.plu))) : [];
+        const seasOpts = seasOuts(p).filter(y => !chosen.includes(y.plu));
         return `<div class="my-r ${x.twice ? "twice" : ""}"><span><b>${esc(x.name || "")}</b>${x.kg != null ? ` · <span class="num">${qn(x.kg)}</span> ק"ג` : ""}<br>
           <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.opt ? " · " + esc(x.opt) : ""}${x.status === "pending" ? " · ⚠ ממתין לזיהוי" : ""}${x.twice ? " · נסרק פעמיים" : ""}</small></span>
           <span class="mo-acts">${seasOpts.length && x.status !== "deleted" ? `<button class="link" data-part="${i}">לתבל חלק?</button>` : ""}${(x.mine || r.boss) && x.src === "s" && ["open", "pending"].includes(x.status) ? `<button class="link bad" data-del="${i}">מחיקה</button>` : ""}
@@ -1217,7 +1254,7 @@ if (typeof registerModule === "function") (function () {
       try { await rpc("mout_edit", {p_store: STORE.id, p_id: r.rows[+b.dataset.odel].id, p_op: "delete"}); toast("✓ נמחק"); myScreen(all); } catch (e) { toast(e.message); } });
     $$("[data-part]").forEach(b => b.onclick = () => {
       const x = r.rows[+b.dataset.part], p = PX.findProduct(C(), {item: x.code});
-      const outs = []; (p.opts || []).filter(o => o.icon === "spice").forEach(o => (o.out || []).forEach(y => { if (y.plu && !outs.some(z => z.plu === y.plu)) outs.push(y); }));
+      const outs = seasOuts(p);
       const left = x.kg != null ? Math.round((x.kg - (x.seasoned_kg || 0)) * 100) / 100 : null;
       openSheet(`<h3>לתבל חלק מ${esc(x.name)}</h3>${left != null ? `<p class="mut">נשאר מהפלסטון ${qn(left)} ק"ג לתיבול</p>` : ""}
         <div class="sc-opts">${outs.map((y, j) => `<button data-po="${j}"><span>${esc(y.name)}</span></button>`).join("")}</div>
@@ -1230,6 +1267,53 @@ if (typeof registerModule === "function") (function () {
   }
 
   /* =============================== תיבול =============================== */
+  /* ===================== שינוי ייעוד – תיבול מסחורה בתהליך (0149e, מעל 0245) ===================== */
+  // אפי: סחורה מהיום ומאתמול, כל מי שסורק, נרשם מי עשה; בינתיים רק תיבול.
+  const newRef = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : "r" + Date.now() + Math.random().toString(36).slice(2);
+  const dtTxt = s => new Date(s).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+  async function wipSeasScreen() {
+    const H = "תיבול מסחורה בתהליך";
+    $("#v").innerHTML = head(H) + `<div class="empty">טוען…</div></div>`;
+    let L;
+    try { await me(); if (!SC.cfg) await scanCfg(); L = await rpc("pscan_wip_open", {p_store: STORE.id}); }
+    catch (e) { const m = String(e && e.message || ""); $("#v").innerHTML = head(H) + `<p class="tag-err">${/pscan_wip_open|function|404/i.test(m) ? "המסך הזה עוד לא פעיל" : esc(m)}</p></div>`; return; }
+    const rows = (L || []).map(g => {
+      const seas = []; (g.codes || []).forEach(c => seasOuts(PX.findProduct(C(), {item: c})).forEach(y => { if (!seas.some(z => z.plu === y.plu)) seas.push(y); }));
+      const from = (g.expected || []).filter(e => e.plu && e.left > 0);
+      return Object.assign({}, g, {seas, from});
+    }).filter(g => g.seas.length && g.from.length);
+    $("#v").innerHTML = head(H) + `<p class="mut">פלסטונים מהיום ומאתמול שעדיין בעבודה. בוחרים מה מעבירים לתיבול – זה יורד מהסחורה בתהליך ונפתחת משימת תיבול.</p>` +
+      (rows.length ? rows.map((g, i) => `<div class="pl-item"><h3>${esc(g.name || "")}${g.opt ? ` <small class="mut">· ${esc(g.opt)}</small>` : ""}</h3>
+        <p class="mut">${esc(g.sup || "")} · נסרק ${dtTxt(g.at)} · ${esc(g.worker || "")} · <span class="num">${g.n}</span> פלסטונים · <span class="num">${qn(g.in_kg)}</span> ק"ג${g.status === "closed" ? " · <b>נסגר אוטומטית – אם עוד יש ממנו, אפשר לתבל</b>" : ""}</p>
+        <p>${g.from.map(e => `${esc(e.name)}: נשארו בערך <b class="num">${qn(e.left)}</b> ק"ג`).join("<br>")}</p>
+        <div class="pc-b"><button class="btn amber mob-big" data-ws="${i}">להעביר לתיבול</button></div></div>`).join("")
+      : `<div class="empty">אין סחורה בתהליך מהיום ומאתמול שאפשר לתבל</div>`) + `</div>`;
+    $$("[data-ws]").forEach(b => b.onclick = () => wipSeasSheet(rows[+b.dataset.ws]));
+  }
+  function wipSeasSheet(g) {
+    const ref = newRef();
+    let from = g.from.length === 1 ? 0 : -1, to = g.seas.length === 1 ? 0 : -1;
+    openSheet(`<h3>להעביר לתיבול – ${esc(g.name || "")}</h3>
+      <p class="mut">מה לוקחים</p><div class="sc-opts" id="ws-from">${g.from.map((e, j) => `<button data-f="${j}"><span>${esc(e.name)} · עד <span class="num">${qn(e.left)}</span> ק"ג</span></button>`).join("")}</div>
+      <p class="mut">למה מתבלים</p><div class="sc-opts" id="ws-to">${g.seas.map((y, j) => `<button data-t="${j}"><span>${esc(y.name)}</span></button>`).join("")}</div>
+      <label>כמה ק"ג<input id="ws-kg" inputmode="decimal" class="num"></label><button class="btn amber mob-big" id="ws-ok">לתיבול</button>`);
+    const mark = () => { $$("[data-f]").forEach(z => z.classList.toggle("on", +z.dataset.f === from)); $$("[data-t]").forEach(z => z.classList.toggle("on", +z.dataset.t === to)); };
+    mark();
+    $$("[data-f]").forEach(c => c.onclick = () => { from = +c.dataset.f; mark(); });
+    $$("[data-t]").forEach(c => c.onclick = () => { to = +c.dataset.t; mark(); });
+    $("#ws-ok").onclick = async () => {
+      const kg = +String($("#ws-kg").value).replace(",", ".");
+      if (from < 0) return toast("לבחור מה לוקחים"); if (to < 0) return toast("לבחור למה מתבלים");
+      if (!(kg > 0)) return toast("משקל לא תקין");
+      const e = g.from[from];
+      if (kg > e.left + 0.05) return toast(`נשארו בתהליך רק בערך ${qn(e.left)} ק"ג ${e.name}`);
+      const btn = $("#ws-ok"); btn.disabled = true;
+      try { await rpc("pscan_wip_seas", {p_store: STORE.id, p_grp: g.grp, p_from_plu: e.plu, p_seas_plu: g.seas[to].plu, p_kg: kg, p_ref: ref});
+        closeSheet(); toast("✓ נפתחה משימת תיבול"); wipSeasScreen(); }
+      catch (x) { btn.disabled = false; toast(x.message); }
+    };
+  }
+
   async function seasScreen() {
     $("#v").innerHTML = head("תיבול") + `<div class="empty">טוען…</div></div>`;
     let L; try { L = await rpc("pscan_seas_list", {p_store: STORE.id}); } catch (e) { $("#v").innerHTML = head("תיבול") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
@@ -1258,8 +1342,14 @@ if (typeof registerModule === "function") (function () {
       const kg = +String($("#se-kg").value).replace(",", ".");
       if (!(kg > 0 && kg < 1000)) return toast("משקל לא תקין");
       if (R.spices.some((s, i) => !chk[i])) return toast("לסמן את כל התבלינים");
-      try { await rpc("pscan_seas_done", {p_store: STORE.id, p_id: x.id, p_kg: kg, p_spices: R.spices.map(s => ({id: s.id, name: s.name, raw_material_id: s.raw_material_id, q: Math.round(s.per_kg * kg * 1000) / 1000}))});
-        closeSheet(); toast("✓ התיבול נרשם והתבלינים ירדו מהמלאי"); seasScreen(); } catch (e) { toast(e.message); }
+      const used = R.spices.map(s => ({id: s.id, name: s.name, raw_material_id: s.raw_material_id, q: Math.round(s.per_kg * kg * 1000) / 1000}));
+      try { await rpc("pscan_seas_done", {p_store: STORE.id, p_id: x.id, p_kg: kg, p_spices: used});
+        // אישור שנשאר על המסך עד "סגור" – מה ירד מהמלאי (ההודעה הקצרה נעלמה מהר, 07/12)
+        const gr = q => q < 1 ? `${Math.round(q * 1000)} גרם` : `${qn(q)} ק"ג`;
+        openSheet(`<h3>✓ התיבול נרשם</h3><p>${esc(x.product)} · <span class="num">${qn(kg)}</span> ק"ג</p>
+          <p class="mut">ירד מהמלאי:</p><p>${used.map(s => `${esc(s.name)} – <b class="num">${gr(s.q)}</b>${s.raw_material_id ? "" : ` <span class="tag-err">(לא מקושר לחומר גלם – לא ירד)</span>`}`).join("<br>")}</p>
+          <button class="btn amber mob-big" id="sd-ok">סגור</button>`);
+        $("#sd-ok").onclick = () => { closeSheet(); seasScreen(); }; } catch (e) { toast(e.message); }
     };
   }
 
@@ -1318,12 +1408,31 @@ if (typeof registerModule === "function") (function () {
     try { await scanCfg(); } catch (e) { $("#v").innerHTML = head("מוצרי הסריקה") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
     const P = SC.cfg.products || [];
     $("#v").innerHTML = head("מוצרי הסריקה") + `<p class="mut">הקוד = הקוד של המוצר בברקוד של הספק. לכל מוצר – מה אפשר לעשות איתו ומה יוצא (PLU בסוגריים).</p>
-      <input type="search" id="su-q" placeholder="חיפוש" autocomplete="off"><button class="btn ghost" id="su-new">+ מוצר חדש</button><div id="su-l" class="mob-list"></div></div>`;
+      <input type="search" id="su-q" placeholder="חיפוש" autocomplete="off"><button class="btn ghost" id="su-new">+ מוצר חדש</button><div id="su-l" class="mob-list"></div>
+      <h3 class="pf-h">התראה "עדיין לא מוצג בחנות"</h3>
+      <p class="mut">לכל משפחה: האם להתריע כשסחורה שהתקבלה עוד לא נפרסה ונארזה במגשים. משפחה שהולכת לפירוק ולא לתצוגה – לכבות.</p>
+      <div id="su-fam" class="su-fam"><p class="mut">טוען…</p></div></div>`;
+    famDraw();
     const draw = () => { const q = $("#su-q").value.trim();
       $("#su-l").innerHTML = P.filter(p => !q || (p.name + p.sup + p.code).includes(q)).map(p => `<button class="mcard" data-c="${esc(p.code)}"><b>${esc(p.name)}</b><span class="mut">${esc(p.sup || "")} · <span class="num">${esc(p.code)}</span> · ${(p.opts || []).length} אפשרויות${p.days ? ` · ${p.days} ימים` : ""}</span></button>`).join("");
       $$("#su-l [data-c]").forEach(b => b.onclick = () => editProd(P.find(p => p.code === b.dataset.c))); };
     $("#su-q").oninput = draw; draw();
     $("#su-new").onclick = () => editProd(null);
+  }
+  /* 0149b: מתג לכל משפחה – התראת "עדיין לא מוצג בחנות" (אפי 07/12: ירכיים/פרגיות הולכות לפירוק) */
+  async function famDraw() {
+    const box = $("#su-fam"); if (!box) return;
+    let F; try { F = await rpc("pscan_families_get", {p_store: STORE.id}); } catch (e) { box.innerHTML = `<p class="tag-err">${esc(e.message)}</p>`; return; }
+    if (!$("#su-fam")) return;
+    box.innerHTML = F.length ? F.map((f, i) => `<label class="su-fr"><input type="checkbox" data-f="${i}" ${f.alert ? "checked" : ""}><b>${esc(f.name)}</b><small class="mut">${f.alert ? "מתריע" : "בלי התראה (פירוק)"}</small></label>`).join("")
+      : `<p class="mut">עוד לא הוגדרו משפחות</p>`;
+    $$("#su-fam [data-f]").forEach(c => c.onchange = async () => {
+      const f = F[+c.dataset.f], on = c.checked; c.disabled = true;
+      try { await rpc("pscan_family_alert", {p_store: STORE.id, p_name: f.name, p_on: on}); f.alert = on;
+        c.parentElement.querySelector("small").textContent = on ? "מתריע" : "בלי התראה (פירוק)"; toast(`${f.name}: ${on ? "עם התראה" : "בלי התראה"}`); }
+      catch (e) { c.checked = !on; toast(e.message); }
+      c.disabled = false;
+    });
   }
   function editProd(p) {
     openSheet(`<h3>${p ? esc(p.name) : "מוצר חדש"}</h3>
@@ -1550,29 +1659,34 @@ if (typeof registerModule === "function") (function () {
     h += `<div class="bt-pct"><span>משקל המנה <b class="num">${qn(info.batch_kg)} ק"ג</b></span><span>אחוז המנה <b class="num">${qn(info.pct_of_full)}%</b></span></div>`;
     if (show("grind") && hasGrind) {
       h += `<div class="bt-sec"><h3>${st ? "" : "1. "}טמפרטורת הבשר לפני טחינה</h3>${temp != null ? `<span class="tag ok">נרשם ${qn(temp)}°</span>` : ""}
-        <div class="bt-temp"><input id="bttemp" inputmode="decimal" placeholder="°C" value="${temp ?? ""}"><button class="btn" id="pm1">+/−</button><button class="btn amber" id="tsave">שמירה</button></div></div>`;
+        <div class="bt-temp"><input id="bttemp" inputmode="decimal" placeholder="°C" value="${esc(BT.draft.t1 != null ? BT.draft.t1 : temp ?? "")}"><button class="btn" id="pm1">+/−</button><button class="btn amber" id="tsave">שמירה</button></div></div>`;
       h += `<div class="bt-sec"><h3>${st ? "" : "2. "}${S.cut ? "טחינה / חיתוך" : "טחינה"} – מנה ${n}</h3><span class="bt-tot num">${qn(S.groundKg)} ק"ג</span>
         ${S.grind.map(p => row("w:" + p.id, p.name, p.cut ? "בשר – לחיתוך במכונת השווארמה (לא לטחון)" : p.kind === "meat" ? (/שומן/.test(p.name) ? "שומן" : "בשר") : "ירק – נטחן עם הבשר", kg(p.kg))).join("") || `<p class="mut">אין רכיבים לטחינה במוצר הזה</p>`}</div>`;
     }
     if (show("mix") && (hasMix || (!st && !rt))) {
       const secs = info.mix_seconds;
-      h += `<div class="bt-sec"><h3>${st ? "" : "3. "}ערבול</h3><span class="bt-tot">${esc(info.mix_machine || "מכונה לא הוגדרה")}</span>
+      // מערבלים רק במערבל (אפי 07/12). recipes.mix_machine מהאפליקציה הישנה = המכונה של המוצר (מעצבת/נקניקיות…) – מוצג בשלב העיצוב
+      h += `<div class="bt-sec"><h3>${st ? "" : "3. "}ערבול</h3><span class="bt-tot">מערבל</span>
         ${hasGrind ? row("m:meat", "תערובת טחונה לתוך המערבל", "", kg(S.groundKg))
           : S.grind.map(p => row("w:" + p.id, p.name, p.kind === "meat" ? "בשר – ישר למערבל (בלי טחינה)" : "ישר למערבל", kg(p.kg))).join("")}
-        ${S.mixVeg.map(p => row("w:" + p.id, p.name, "ירק", kg(p.kg))).join("")}
+        ${S.mixVeg.map(p => row("w:" + p.id, p.name, atTxt(p, "ירק"), kg(p.kg))).join("")}
         ${row("m:start", "הפעלת המערבל", secs ? `מפעיל טיימר של ${PC.mmss(secs)}` : "צריך להגדיר זמן ערבול", null)}
-        <div class="bt-timer num" id="bttimer">${PC.mmss(BT.left != null ? BT.left : secs)}</div>
+        <div class="bt-timer num${BT.left === 0 ? " done" : ""}" id="bttimer">${PC.mmss(BT.left != null ? BT.left : secs)}</div>
+        ${secs ? `<div class="bt-tctl" id="btctl">${timerCtl()}</div>` : ""}
+        ${secs && mixEvents().length ? `<p class="bt-next" id="btnext"></p>` : ""}
         ${!secs ? `<div class="bt-mach"><p>אין זמן ערבול למוצר הזה. באיזו מכונה עובדים וכמה זמן לערבל?</p>
           <select id="mach"><option value="">מכונה…</option>${(ME.machines || []).map(m => `<option data-s="${m.secs || ""}" ${BT.draft.machine === m.name ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
           <input id="msecs" inputmode="numeric" placeholder="שניות" value="${esc(BT.draft.secs || "")}">
           <button class="btn amber" id="msave">${ME.plan ? "שמירה למוצר" : "להשתמש עכשיו"}</button></div>` : ""}
         ${info.has_spices ? row("m:spice", `שפיכת שקית התבלינים – מנה ${n}`, (it.list.find(x => x.n === n) || {}).bag === "מוכנה" ? `השקית הוכנה ✓ ${(it.list.find(x => x.n === n) || {}).bag_by || ""}` : "מתחנת התבלינים", kg(info.spice_kg)) : ""}
-        ${S.liquids.map(p => row("w:" + p.id, p.name, "נוזל – אחרי שהתבלינים קצת התערבבו", kg(p.kg))).join("")}
-        ${S.others.map(p => row("w:" + p.id, p.name, "אחר", kg(p.kg))).join("")}</div>`;
+        ${(info.bags || []).slice().sort((a, b) => (a.at_s ?? 1e9) - (b.at_s ?? 1e9)).map(b => row("m:bag:" + b.id, `שקית נפרדת: ${b.name}`, atTxt(b, "מתחנת התבלינים"), kg(b.kg))).join("")}
+        ${S.liquids.map(p => row("w:" + p.id, p.name, atTxt(p, "נוזל – אחרי שהתבלינים קצת התערבבו"), kg(p.kg))).join("")}
+        ${S.others.map(p => row("w:" + p.id, p.name, atTxt(p, "אחר"), kg(p.kg))).join("")}</div>`;
     }
     if (show("pack")) {
       const req = [info.unit_g ? `משקל יחידה: ${qn(info.unit_g)} גרם${info.tolerance_g ? ` (±${qn(info.tolerance_g)})` : ""}` : "", info.diameter_mm ? `קוטר: ${qn(info.diameter_mm)} מ"מ` : "",
         info.units ? `יחידות במגש: ${info.units}` : "", info.unit_g && info.units ? `משקל מגש: ${qn(info.unit_g * info.units)} גרם` : "",
+        (info.machine || info.mix_machine) && !/מערבל/.test(info.machine || info.mix_machine) ? `מכונה: ${info.machine || info.mix_machine}` : "",
         (info.pack || []).length ? `אריזה: ${info.pack.join(", ")}` : "", info.former_note || ""].filter(Boolean);
       h += `<div class="bt-sec"><h3>${st ? "" : "4. "}מעצבת ואריזה</h3>${req.length ? `<ul class="bt-req">${req.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
         ${S.shape.length ? `<p class="bt-sub">נכנס בשלב העיצוב:</p>${S.shape.map(p => row("w:" + p.id, p.name, "נכנס בעיצוב – לא מתערבל", kg(p.kg))).join("")}` : ""}
@@ -1586,7 +1700,7 @@ if (typeof registerModule === "function") (function () {
     const notes = [sp ? `לקוח: ${specText(sp)}` : "", it.notes || "", info.instructions || ""].filter(Boolean);
     if (notes.length) h += `<div class="bt-sec"><h3>הערות והוראות</h3>${notes.map(x => `<p>${esc(x)}</p>`).join("")}</div>`;
     const needT2 = hasMeat && BT.temp2 == null && st !== "mix";
-    if (needT2) h += `<div class="bt-sec" id="t2card"><h3>טמפרטורה אחרי טחינה</h3><div class="bt-temp"><input id="bttemp2" inputmode="decimal" placeholder="°C"><button class="btn" id="pm2">+/−</button></div></div>`;
+    if (needT2) h += `<div class="bt-sec" id="t2card"><h3>טמפרטורה אחרי טחינה</h3><div class="bt-temp"><input id="bttemp2" inputmode="decimal" placeholder="°C" value="${esc(BT.draft.t2 || "")}"><button class="btn" id="pm2">+/−</button></div></div>`;
     const fin = st === "grind" ? (hasMix ? "סיום טחינה – להעביר לעירבול" : "סיום טחינה – להעביר לעיצוב ואריזה")
       : st === "mix" ? "סיום עירבול – להעביר לעיצוב ואריזה" : "סיום המנה";
     h += BT.status === "closed" ? `<p class="ok-msg">המנה הסתיימה ✓</p>` : `<button class="btn amber mob-big pl-fin" id="btfin">${fin}</button>`;
@@ -1595,22 +1709,78 @@ if (typeof registerModule === "function") (function () {
     qDraw();
     bindBatch(S, needT2, hasMeat);
   }
-  const pm = id => { const i = $(id); if (!i) return; const v = i.value.trim(); i.value = v.startsWith("-") ? v.slice(1) : "-" + v; };
+  /* מספר מהשדה: סימני כיוון נסתרים, מינוס "אחר" (− – —), פסיק, ומינוס שהוקלד בסוף ("1-" ב-RTL) → "-1" */
+  const numTxt = v => {
+    let s = String(v == null ? "" : v).replace(/[‎‏‪-‮⁦-⁩\s]/g, "").replace(/[−–—‐‑﹣－]/g, "-").replace(",", ".");
+    if (/^\d+(\.\d*)?-$/.test(s)) s = "-" + s.slice(0, -1);
+    return s;
+  };
+  const numVal = v => { const s = numTxt(v); return s === "" || s === "-" || isNaN(+s) ? null : +s; };
+  const pm = id => {
+    const i = $(id); if (!i) return; const v = numTxt(i.value); i.value = v.startsWith("-") ? v.slice(1) : "-" + v;
+    BT.draft[id === "#bttemp" ? "t1" : "t2"] = i.value;
+  };
+  /* סדר ההוספה למערבל (0138): רכיב / שקית נפרדת עם at_s = שניות מהפעלת המערבל */
+  const atTxt = (p, base) => p.at_s != null ? `${base} · להוסיף ב-${PC.mmss(p.at_s)} מתחילת הערבול` : base;
+  function mixEvents() {
+    const info = BT.info || {}, secs = +info.mix_seconds || 0;
+    return ((info.parts || []).filter(p => p.at_s != null && !p.shape).map(p => ({k: "w:" + p.id, name: p.name, at: +p.at_s}))
+      .concat((info.bags || []).filter(b => b.at_s != null).map(b => ({k: "m:bag:" + b.id, name: b.name, at: +b.at_s}))))
+      .filter(e => e.at >= 0 && (!secs || e.at < secs)).sort((a, b) => a.at - b.at);
+  }
+  function mixNext() {
+    const el = $("#btnext"); if (!el) return;
+    const secs = BT.info.mix_seconds, done = BT.left == null ? 0 : secs - BT.left, fired = BT.fired || {};
+    const ev = mixEvents(), nx = ev.find(e => !fired[e.k]);
+    el.innerHTML = ev.map(e => `<span class="${fired[e.k] ? "done" : e === nx ? "nx" : ""}">${PC.mmss(e.at)} ${esc(e.name)}${fired[e.k] ? " ✓" : ""}</span>`).join("")
+      + (nx && timerOn ? `<b>עוד <span class="num">${PC.mmss(Math.max(0, nx.at - done))}</span>: ${esc(nx.name)}</b>` : "");
+  }
+  function mixFire() {
+    const secs = BT.info.mix_seconds, done = secs - BT.left; BT.fired = BT.fired || {};
+    const due = mixEvents().filter(e => !BT.fired[e.k] && done >= e.at);
+    if (!due.length) return;
+    due.forEach(e => { BT.fired[e.k] = 1; const r = document.querySelector(`.bt-row[data-k="${e.k}"]`); if (r) { r.classList.add("due"); r.scrollIntoView({block: "center", behavior: "smooth"}); } });
+    beep(2); if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+    toast("להוסיף עכשיו: " + due.map(e => e.name).join(", "));
+  }
+  /* טיימר הערבול: התחלה / השהיה / המשך / איפוס (אפי 07/12) */
+  function timerCtl() {
+    const secs = BT.info.mix_seconds, run = !!timerOn, left = BT.left != null ? BT.left : secs;
+    if (run) return `<button class="btn" data-tm="pause">⏸ השהיה</button><button class="btn ghost" data-tm="reset">↺ איפוס</button>`;
+    if (left > 0 && left < secs) return `<button class="btn amber" data-tm="go">▶ המשך</button><button class="btn ghost" data-tm="reset">↺ איפוס</button>`;
+    if (left === 0) return `<button class="btn ghost" data-tm="reset">↺ איפוס</button>`;
+    return `<button class="btn" data-tm="go">▶ התחלה</button>`;
+  }
+  function timerDraw() {
+    const c = $("#btctl"); if (c) { c.innerHTML = timerCtl(); $$("#btctl [data-tm]").forEach(b => b.onclick = () => timerOp(b.dataset.tm)); }
+    const el = $("#bttimer"); if (el) { el.textContent = PC.mmss(BT.left != null ? BT.left : BT.info.mix_seconds); el.classList.toggle("done", BT.left === 0); el.classList.toggle("paused", !timerOn && BT.left > 0 && BT.left < BT.info.mix_seconds); }
+    mixNext();
+  }
+  function timerOp(op) {
+    if (op === "pause") { clearInterval(mixT); timerOn = false; }
+    else if (op === "go") startTimer(BT.left > 0 && BT.left < BT.info.mix_seconds ? BT.left : null);
+    else if (op === "reset") { clearInterval(mixT); timerOn = false; BT.left = null; BT.fired = {}; $$(".bt-row.due").forEach(r => r.classList.remove("due")); }
+    timerDraw();
+  }
   function bindBatch(S, needT2, hasMeat) {
     const {st, info} = BT;
+    // מה שהוקלד ועוד לא נשמר – נשאר גם כשהמסך מצויר מחדש (למשל כשפרטי המתכון מגיעים מהשרת)
+    const t1 = $("#bttemp"); if (t1) t1.oninput = () => { BT.draft.t1 = t1.value; };
+    const t2i = $("#bttemp2"); if (t2i) t2i.oninput = () => { BT.draft.t2 = t2i.value; };
+    timerDraw();
     $$(".bt-row").forEach(b => b.onclick = () => {
       const k = b.dataset.k, off = !!BT.checks[k];
       if (off) delete BT.checks[k]; else BT.checks[k] = "✓";
       b.classList.toggle("on", !off); b.querySelector(".bt-box").textContent = off ? "" : "✓";
       bqPush(k, off); saveLocal();
-      if (k === "m:start" && !off) startTimer();
+      if (k === "m:start" && !off && !timerOn) { startTimer(BT.left > 0 && BT.left < BT.info.mix_seconds ? BT.left : null); timerDraw(); }
     });
     const p1 = $("#pm1"); if (p1) p1.onclick = () => pm("#bttemp");
     const p2 = $("#pm2"); if (p2) p2.onclick = () => pm("#bttemp2");
     const ts = $("#tsave"); if (ts) ts.onclick = () => {
-      const v = String($("#bttemp").value).replace(",", ".").trim();
-      if (v === "" || isNaN(+v)) { toast("יש להזין טמפרטורה"); return; }
-      BT.temp = +v; saveLocal();
+      const v = numVal($("#bttemp").value);
+      if (v == null) { toast("יש להזין טמפרטורה (מספר, למשל ‎-1)"); return; }
+      BT.temp = v; delete BT.draft.t1; saveLocal();
       bg("prod_batch_step", {p_store: STORE.id, p_batch: BT.ref, p: {temp: +v}}, "טמפרטורה לפני טחינה");
       toast(ME.max_temp != null && +v > ME.max_temp ? `הטמפרטורה מעל ${ME.max_temp}° – נשלחה הודעה למנהל` : "הטמפרטורה נשמרה");
       renderBatch();
@@ -1626,22 +1796,25 @@ if (typeof registerModule === "function") (function () {
     const fin = $("#btfin"); if (fin) fin.onclick = () => finish(needT2, hasMeat);
   }
   function saveLocal() { lsSet("open_" + BT.plan + "_" + BT.n, {at: Date.now(), b: {id: null, client_id: BT.ref, checks: BT.checks, temp: BT.temp, temp2: BT.temp2, info: BT.info, status: BT.status}}); }
-  function startTimer() {
+  function startTimer(from) {
     const secs = BT.info.mix_seconds; if (!secs) return;
-    clearInterval(mixT); BT.left = secs; timerOn = true;
-    const end = Date.now() + secs * 1000;
+    const n = from > 0 ? from : secs;
+    if (!(from > 0)) BT.fired = {};
+    clearInterval(mixT); BT.left = n; timerOn = true;
+    const end = Date.now() + n * 1000;
     mixT = setInterval(() => {
       BT.left = Math.max(0, Math.round((end - Date.now()) / 1000));
       const el = $("#bttimer"); if (el) el.textContent = PC.mmss(BT.left);
+      mixFire(); mixNext();
       if (BT.left <= 0) {
-        clearInterval(mixT); timerOn = false; if (el) el.classList.add("done");
+        clearInterval(mixT); timerOn = false; timerDraw();
         beep(); if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]); toast("לעצור את הערבול!");
       }
     }, 250);
   }
-  function beep() {
+  function beep(times) {
     try { const a = new (window.AudioContext || window.webkitAudioContext)();
-      for (let i = 0; i < 5; i++) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; o.connect(g); g.connect(a.destination);
+      for (let i = 0; i < (times || 5); i++) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; o.connect(g); g.connect(a.destination);
         g.gain.value = .3; o.start(a.currentTime + i * .5); o.stop(a.currentTime + i * .5 + .3); } } catch {}
   }
   function finish(needT2, hasMeat) {
@@ -1650,9 +1823,9 @@ if (typeof registerModule === "function") (function () {
     if (st === "mix" && !BT.checks["m:start"]) { toast('קודם צריך להפעיל את המערבל ולסמן "הפעלת המערבל"'); const r = document.querySelector('[data-k="m:start"]'); if (r) r.scrollIntoView({block: "center"}); return; }
     let t2 = null;
     if (needT2) {
-      const v = String(($("#bttemp2") || {}).value || "").replace(",", ".").trim();
-      if (v === "" || isNaN(+v) || +v < -30 || +v > 15) { $("#t2card").classList.add("err"); toast("חסרה טמפרטורה אחרי טחינה"); return; }
-      t2 = +v;
+      const v = numVal(($("#bttemp2") || {}).value);
+      if (v == null || v < -30 || v > 15) { $("#t2card").classList.add("err"); toast(v == null ? "חסרה טמפרטורה אחרי טחינה" : "טמפרטורה אחרי טחינה – בין ‎-30 ל-15"); return; }
+      t2 = v;
     }
     const open = $$(".bt-row:not(.on)").length;
     if (open && !confirm(`יש ${open} סעיפים שלא סומנו. לסיים בכל זאת?`)) return;
@@ -1717,7 +1890,7 @@ if (typeof registerModule === "function") (function () {
       $("#v").innerHTML = head("תחנת תבלינים", KH()) + `<p class="pl-sum">${left ? `נשארו <b class="num">${left}</b> שקיות להכין` : "כל השקיות מוכנות ✓"}</p>` +
         daysBar(r.days, d, x => `#production:sp=${x}`) +
         (r.items.length ? r.items.map(it => `<div class="pl-item"><h3>${it.order}. ${esc(it.product)}</h3>
-          <p class="mut"><span class="num">${it.batches}</span> מנות × <span class="num">${qn(it.info.batch_kg)}</span> ק"ג · שקית: <span class="num">${qn(it.info.spice_kg)}</span> ק"ג${it.notes ? `<br>הערה: ${esc(it.notes)}` : ""}</p>
+          <p class="mut"><span class="num">${it.batches}</span> מנות × <span class="num">${qn(it.info.batch_kg)}</span> ק"ג · שקית: <span class="num">${qn(it.info.spice_kg)}</span> ק"ג${(it.info.bags || []).length ? ` + ${it.info.bags.length === 1 ? "שקית נפרדת" : `${it.info.bags.length} שקיות נפרדות`} (${it.info.bags.map(b => esc(b.name)).join(", ")})` : ""}${it.notes ? `<br>הערה: ${esc(it.notes)}` : ""}</p>
           <div class="pl-bts">${it.list.map(l => { const s = bagsLocal[`${it.id},${l.n}`] || l.status;
             return `<a class="pl-bt ${s === "מוכנה" ? "fin" : s === "בהכנה" ? "run" : ""}" href="#production:bag=${it.id},${l.n},${d}">שקית ${l.n}${s === "מוכנה" ? " ✓" : s === "בהכנה" ? " · בהכנה" : ""}</a>`; }).join("")}</div></div>`).join("")
           : `<div class="empty">אין שקיות תבלינים להכין ל${dayLong(d)}</div>`) + `</div>`;
@@ -1731,15 +1904,17 @@ if (typeof registerModule === "function") (function () {
     const it = r.items.find(x => x.id === planId);
     if (!it) { $("#v").innerHTML = head("שקית", `#production:sp=${d}`) + `<p class="mut">השקית לא נמצאה</p></div>`; return; }
     const l = it.list.find(x => x.n === n) || {checks: {}};
-    SP = {plan: planId, n, d, it, checks: Object.assign({}, l.checks), status: (lsGet("bags", {})[`${planId},${n}`]) || l.status};
+    SP = {plan: planId, n, d, it, checks: Object.assign({}, l.checks), status: (lsGet("bags", {})[`${planId},${n}`]) || l.status, lots: lsGet("splots", {})};
     const draw = () => {
       const ready = SP.status === "מוכנה", info = it.info;
       $("#v").innerHTML = head(`${esc(it.product)} – שקית ${n} מתוך ${it.batches}`, `#production:sp=${d}`) +
         `<div class="bt-pct"><span>משקל המנה <b class="num">${qn(info.batch_kg)} ק"ג</b></span><span>אחוז המנה <b class="num">${qn(info.pct_of_full)}%</b></span></div>
         <div class="bt-sec"><h3>שקילת תבלינים – מנה של ${qn(info.batch_kg)} ק"ג</h3>${ready ? `<span class="tag ok">מוכנה ✓</span>` : ""}
-        ${(info.spices || []).map(s => { const k = "s:" + s.id, on = !!SP.checks[k];
-          return `<button class="bt-row ${on ? "on" : ""}" data-k="${esc(k)}"><span class="bt-box">${on ? "✓" : ""}</span><span class="bt-n"><b>${esc(s.name)}</b></span><span class="bt-q num">${kg(s.kg)}</span></button>`; }).join("")}
+        ${(info.spices || []).map(s => { const k = "s:" + s.id, on = !!SP.checks[k], lx = spLotTxt(s);
+          return `<button class="bt-row ${on ? "on" : ""}" data-k="${esc(k)}"><span class="bt-box">${on ? "✓" : ""}</span><span class="bt-n"><b>${esc(s.name)}</b>${lx ? `<small class="sp-lot ${lx.cls}">${esc(lx.txt)}</small>` : ""}</span><span class="bt-q num">${kg(s.kg)}</span></button>`; }).join("")}
         <p class="bt-total">סה"כ בשקית <b class="num">${kg(info.spice_kg)}</b></p></div>
+        ${(info.bags || []).length ? `<div class="bt-sec"><h3>שקיות נפרדות – כל תבלין בשקית משלו (נכנס למערבל בזמן אחר)</h3>${info.bags.map(s => { const k = "b:" + s.id, on = !!SP.checks[k], lx = spLotTxt(s);
+          return `<button class="bt-row ${on ? "on" : ""}" data-k="${esc(k)}"><span class="bt-box">${on ? "✓" : ""}</span><span class="bt-n"><b>${esc(s.name)}</b><small>שקית נפרדת${s.at_s != null ? ` · נכנס ב-${PC.mmss(s.at_s)} של הערבול` : ""}</small>${lx ? `<small class="sp-lot ${lx.cls}">${esc(lx.txt)}</small>` : ""}</span><span class="bt-q num">${kg(s.kg)}</span></button>`; }).join("")}</div>` : ""}
         ${(info.side || []).length ? `<div class="bt-sec"><h3>לבדוק שיש – לא לשקית (נכנס בעיצוב):</h3>${info.side.map(s => { const k = "x:" + s.id, on = !!SP.checks[k];
           return `<button class="bt-row ${on ? "on" : ""}" data-k="${esc(k)}"><span class="bt-box">${on ? "✓" : ""}</span><span class="bt-n"><b>${esc(s.name)}</b></span><span class="bt-q num">${kg(s.kg)}</span></button>`; }).join("")}</div>` : ""}
         ${ready ? `<button class="btn ghost mob-big" id="spundo">ביטול הסימון "מוכנה"</button>`
@@ -1753,7 +1928,7 @@ if (typeof registerModule === "function") (function () {
         b.classList.toggle("on", !off); b.querySelector(".bt-box").textContent = off ? "" : "✓";
       });
       const dn = $("#spdone"); if (dn) dn.onclick = () => {
-        const miss = (info.spices || []).filter(s => !SP.checks["s:" + s.id]).length;
+        const miss = (info.spices || []).filter(s => !SP.checks["s:" + s.id]).length + (info.bags || []).filter(s => !SP.checks["b:" + s.id]).length;
         if (miss && !confirm(`יש ${miss} תבלינים שלא סומנו. לסמן את השקית כמוכנה בכל זאת?`)) return;
         spFlush(); bg("prod_spice_step", {p_store: STORE.id, p_plan: planId, p_n: n, p: {done: true}}, "שקית מוכנה");
         const bl = lsGet("bags", {}); bl[`${planId},${n}`] = "מוכנה"; lsSet("bags", bl);
@@ -1766,6 +1941,27 @@ if (typeof registerModule === "function") (function () {
       };
     };
     draw();
+    // תוקף התבלינים (0149a): מהזיכרון מיד, מהשרת ברקע – ואז מציירים שוב (הסימונים נשמרים ב-SP)
+    const raws = (it.info.spices || []).concat(it.info.bags || []).map(s => s.raw_material_id).filter(Boolean);
+    if (raws.length) rpc("prod_spice_lots", {p_store: STORE.id, p_raw: [...new Set(raws)]}).then(x => {
+      if (!x || !SP || SP.plan !== planId || SP.n !== n) return;
+      SP.lots = Object.assign({}, lsGet("splots", {}), x); lsSet("splots", SP.lots);
+      if (location.hash.includes("bag=")) draw();
+    }).catch(() => {});
+  }
+  /* "תוקף 01/03/27" לתבלין: האצווה שלוקחים עכשיו (הכי קרובה לפוג שנשארה), ואם לא מספיקה למנה – גם הבאה. הצגה בלבד (אפי 07/12) */
+  function spLotTxt(s) {
+    const L = SP && SP.lots && s.raw_material_id ? SP.lots[s.raw_material_id] : null;
+    if (!L) return null;
+    const lots = L.lots || [], dm = x => x ? PX.dmy(String(x).slice(0, 10)) : "";
+    if (!lots.length) return {txt: "לפי המערכת אין במלאי", cls: "mut"};
+    const a = lots[0], dd = a.exp ? PX.daysTo(String(a.exp).slice(0, 10), ME.today) : null;
+    let txt = a.exp ? `תוקף ${dm(a.exp)}` : "תוקף לא ידוע – לבדוק על השק", cls = a.exp ? "" : "unk";
+    if (dd != null && dd < 0) { txt = `פג תוקף ${dm(a.exp)}! לא להשתמש`; cls = "bad"; }
+    else if (dd != null && dd <= 30) { txt += ` (עוד ${dd} ימים)`; cls = "warn"; }
+    const b = lots[1];
+    if (b && +a.left < +s.kg) txt += ` · נשאר ממנה ${qn(a.left)} ק"ג, אחר כך ${b.exp ? "תוקף " + dm(b.exp) : "בלי תוקף ידוע"}`;
+    return {txt, cls};
   }
 
   /* =============================== תכנון ייצור (pmScreen) =============================== */
@@ -2052,6 +2248,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "qb") return qbScreen(v);
       if (k === "my") return myScreen(v === "all");
       if (k === "seas") return seasScreen();
+      if (k === "wip") return wipSeasScreen();
       if (k === "id") return idScreen();
       if (k === "setup") return setupScreen();
       if (k === "td") return td();
