@@ -257,7 +257,8 @@ if (typeof registerModule === "function") (function () {
     return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, ver: r.version,
       unit_g: r.unit_g == null ? "" : +r.unit_g, units: r.units == null ? "" : +r.units, notes: r.notes || "", ins: r.instructions || "",
       kit: r.kit_name || "", variants: r.variants || [],
-      lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, stage: l.stage || stOf(l.station_key)})),
+      lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, stage: l.stage || stOf(l.station_key),
+        bag: !!l.own_bag, at: l.mix_at_s == null ? "" : +l.mix_at_s})),
       pack: (r.pack || []).map(p => ({id: p.item_id, q: +p.qty})),
       route: r.route || null, shaping: r.shaping || "", fp: (r.former_params || []).map(x => ({k: x.k || "", v: x.v == null ? "" : String(x.v), g: x.g || "former"})),
       fnote: r.former_note || "", diam: r.diameter_mm == null ? "" : +r.diameter_mm, tol: r.tolerance_g == null ? "" : +r.tolerance_g,
@@ -274,6 +275,15 @@ if (typeof registerModule === "function") (function () {
   const stDefault = x => !x ? "" : ["packaging", "other"].includes(x.kind) ? "" : x.kind === "casing" ? "form"
     : (x.kind === "meat" || x.ground_with_meat) ? "grind" : "mix";
   const noStage = x => !!x && ["packaging", "other"].includes(x.kind);
+  /* זמן בדק':שנ' – "3:45" או מספר שניות */
+  const mmss = s => s === "" || s == null || isNaN(+s) ? "" : Math.floor(+s / 60) + ":" + String(Math.round(+s) % 60).padStart(2, "0");
+  const secOf = v => { v = String(v == null ? "" : v).trim(); if (!v) return "";
+    const m = v.match(/^(\d+)\s*[:.']\s*(\d{1,2})$/); if (m) return +m[1] * 60 + +m[2];
+    return /^\d+$/.test(v) ? +v : NaN; };
+  /* מכונת המוצר (מהאפליקציה הישנה: "מכונה") – מוצגת בעיצוב; הערבול תמיד במערבל */
+  const MACHINES = ["מכונת המבורגר קטנה", "מכונת נקניקיות", "מכונת קבב", "משטחת"];
+  /* שורות שנכנסות בעירבול (לסדר ההוספה) */
+  const mixLines = c => c.lines.filter(l => l.id && S.ing[l.id] && !noStage(S.ing[l.id]) && (l.stage || stDefault(S.ing[l.id])) === "mix");
   /* התחנות במתכון (קובע אילו מסכים נפתחים בייצור) – כמו private.rc_route_auto */
   const ROUTE = [["spices", "תחנת תבלינים"], ["grind", "שקילת חומרי גלם וחיתוך/טחינה"], ["mix", "עירבול"], ["form", "עיצוב ואריזה"]];
   function routeAuto(c) {
@@ -508,8 +518,10 @@ if (typeof registerModule === "function") (function () {
   /* הוראות ייצור: התחנות (קובעות אילו מסכים נפתחים בייצור), הוראות הכנה בקצרה, עירבול, עיצוב, אריזה */
   function prodBox(c) {
     const route = routeOf(c), auto = !(c.route && c.route.length);
-    const mms = (S.m.mix_machines || []).map(m => m.name);
+    const mms = MACHINES.slice();
+    (S.m.mix_machines || []).forEach(m => { if (!mms.includes(m.name)) mms.push(m.name); });
     if (c.mm && !mms.includes(c.mm)) mms.push(c.mm);
+    const ml = mixLines(c);
     const pms = PACK_MACHINES.slice(); if (c.pm && !pms.includes(c.pm)) pms.push(c.pm);
     const skin = /סקין/.test(c.pm || "");
     const prep = c.prep && c.prep.steps;
@@ -521,11 +533,19 @@ if (typeof registerModule === "function") (function () {
       <div class="rc2-card rc2-prep"><b class="rc2-lbl">הוראות הכנה בקצרה (נבנות מהמתכון)</b>
         ${prep && !S.dirty ? `<ol>${prep.map(s => `<li><b>${esc(s.title)}:</b> ${esc(s.text)}</li>`).join("")}</ol>`
           : `<p class="rc2-hint">${c.isNew ? "ייבנו אחרי השמירה הראשונה." : "יתעדכנו אחרי השמירה."}</p>${prep ? `<ol class="rc2-old">${prep.map(s => `<li><b>${esc(s.title)}:</b> ${esc(s.text)}</li>`).join("")}</ol>` : ""}`}</div>
-      ${route.includes("mix") ? `<div class="rc2-card rc2-f"><b class="full">עירבול</b>
-        <label>מכונה<select data-rf="mm"><option value="">—</option>${mms.map(m => `<option${m === c.mm ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
-        <label>זמן ערבול (שניות)<input class="num" inputmode="numeric" data-rf="ms" value="${esc(c.ms)}"></label></div>` : ""}
+      ${route.includes("mix") ? `<div class="rc2-card rc2-f"><b class="full">עירבול במערבל</b>
+        <label>טיימר (דק':שנ')<input class="num" inputmode="numeric" id="rcms" value="${esc(mmss(c.ms))}" placeholder="3:45"></label>
+        ${ml.length ? `<div class="full"><b class="rc2-lbl">סדר ההוספה למערבל</b>
+          <p class="rc2-hint">0:00 – מפעילים את המערבל ושופכים את שקית התבלינים. "אחרי" ריק = בהתחלה. שקית נפרדת – תבלין שלא נכנס לשקית התבלינים.</p>
+          <table class="rc2-mx"><thead><tr><th>רכיב</th><th>שקית נפרדת</th><th>אחרי (דק':שנ')</th></tr></thead><tbody>
+          ${ml.map(l => { const i = c.lines.indexOf(l), x = S.ing[l.id];
+            return `<tr><td>${esc(x.name)}</td>
+              <td>${x.kind === "spice" ? `<input type="checkbox" data-lbag="${i}"${l.bag ? " checked" : ""} aria-label="שקית נפרדת">` : ""}</td>
+              <td><input class="num" inputmode="numeric" data-lat="${i}" value="${esc(mmss(l.at))}" placeholder="בהתחלה"></td></tr>`; }).join("")}
+          </tbody></table></div>` : ""}</div>` : ""}
       <div class="rc2-card rc2-f"><b class="full">עיצוב</b>
         <label class="full">איך מעצבים<select data-rf="shaping">${SHAPING.map(([k, n]) => `<option value="${k}"${k === (c.shaping || "") ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="full">מכונה<select data-rf="mm"><option value="">—</option>${mms.map(m => `<option${m === c.mm ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
         ${c.shaping && c.shaping !== "none" ? `<div class="full"><table class="rc2-fp"><thead><tr><th>הגדרה</th><th>ערך</th><th>במכונה</th><th></th></tr></thead><tbody>
           ${c.fp.map((p, i) => `<tr><td><input data-fpk="${i}" value="${esc(p.k)}" placeholder="למשל: עובי (מ״מ)"></td>
             <td><input class="num" data-fpv="${i}" value="${esc(p.v)}"></td>
@@ -598,6 +618,13 @@ if (typeof registerModule === "function") (function () {
     all("[data-fpg]", el => { el.onchange = () => { c.fp[+el.dataset.fpg].g = el.value; touch(); }; });
     all("[data-fpd]", el => { el.onclick = () => { c.fp.splice(+el.dataset.fpd, 1); touch(); }; });
     on("#rcfpadd", () => { c.fp.push({k: "", v: "", g: c.shaping === "manual" ? "manual" : "former"}); touch(); const a = $$("[data-fpk]"); a[a.length - 1].focus(); });
+    const ms = $("#rcms");
+    if (ms) ms.onchange = () => { const s = secOf(ms.value); if (Number.isNaN(s)) { toast("זמן ערבול: דקות:שניות, למשל 3:45"); ms.value = mmss(c.ms); return; } c.ms = s; touch(); };
+    all("[data-lbag]", el => { el.onchange = () => { c.lines[+el.dataset.lbag].bag = el.checked; touch(); }; });
+    all("[data-lat]", el => { el.onchange = () => {
+      const s = secOf(el.value), l = c.lines[+el.dataset.lat];
+      if (Number.isNaN(s)) { toast("זמן: דקות:שניות, למשל 0:30"); el.value = mmss(l.at); return; }
+      l.at = s; touch(); }; });
     all("[data-pp]", el => { el.onchange = () => { const v = el.value.trim(); if (v) c.ppar[el.dataset.pp] = v; else delete c.ppar[el.dataset.pp]; touch(); }; });
     $("#rcaddl").onclick = () => { c.lines.push({id: "", q: "", stage: ""}); touch(); const a = $$("[data-li]"); a[a.length - 1].click(); };
     $("#rcaddp").onclick = () => { c.pack.push({id: "", q: 1}); touch(); const a = $$("[data-pi]"); a[a.length - 1].click(); };
@@ -642,11 +669,16 @@ if (typeof registerModule === "function") (function () {
     const lines = c.lines.filter(l => l.id), pack = c.pack.filter(l => l.id);
     if (lines.some(l => !(pmN(l.q) > 0))) { toast("יש רכיב בלי כמות"); return; }
     if (pack.some(l => !(pmN(l.q) > 0))) { toast("יש פריט אריזה בלי כמות"); return; }
+    const inMix = l => !noStage(S.ing[l.id]) && (l.stage || stDefault(S.ing[l.id])) === "mix";
+    const late = lines.find(l => inMix(l) && l.at !== "" && l.at != null && (c.ms === "" || +l.at > +c.ms));
+    if (late) { toast(c.ms === "" ? "יש זמן הוספה – חסר טיימר לערבול" : `${S.ing[late.id].name}: אחרי סוף הערבול (${mmss(c.ms)})`); return; }
     b.disabled = true; b.textContent = "שומר…";
     try {
       const r = await rpc("recipe_save", {p: {mode: c.isNew ? "new" : "save", tenant_id: STORE.tenant_id, family_id: c.family_id || null,
         from: c.from || "", name: c.name, unit_g: pmN(c.unit_g), units: pmN(c.units), notes: c.notes, instructions: c.ins, kit_name: c.kit || "",
-        lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), stage: noStage(S.ing[l.id]) ? null : (l.stage || stDefault(S.ing[l.id]))})),
+        lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), stage: noStage(S.ing[l.id]) ? null : (l.stage || stDefault(S.ing[l.id])),
+          own_bag: inMix(l) && S.ing[l.id].kind === "spice" && !!l.bag,
+          mix_at_s: inMix(l) && l.at !== "" && l.at != null ? +l.at : null})),
         pack: pack.map(l => ({item_id: l.id, qty: pmN(l.q)})),
         route: c.route && c.route.length ? c.route : null, shaping: c.shaping || null,
         former_params: c.shaping && c.shaping !== "none" ? c.fp.filter(p => p.k) : [], former_note: c.fnote,
@@ -815,7 +847,8 @@ if (typeof registerModule === "function") (function () {
   }
   function rhList(L) {
     const b = $("#rhbody"), c = S.cur; if (!b) return;
-    const H = L.map(h => ({...h, ln: (h.lines || []).map(l => ({id: l.ingredient_id, q: +l.qty_kg, name: l.name, st: l.station_key, stage: l.stage}))}));
+    const H = L.map(h => ({...h, ln: (h.lines || []).map(l => ({id: l.ingredient_id, q: +l.qty_kg, name: l.name, st: l.station_key, stage: l.stage,
+      bag: !!l.own_bag, at: l.mix_at_s == null ? "" : +l.mix_at_s}))}));
     const cur = sig(c.lines.filter(l => l.id));
     b.innerHTML = `<p class="mut rc2-hint">בוחרים גרסה → היא נטענת לעורך → בודקים ולוחצים "שמירה". מרגע השמירה היא הגרסה הקובעת (מקבלת מספר גרסה חדש).</p>
       ${H.length ? H.map((h, i) => {
@@ -837,7 +870,7 @@ if (typeof registerModule === "function") (function () {
     }; });
     $$("[data-rhl]").forEach(x => { x.onclick = () => {
       const h = H[+x.dataset.rhl];
-      c.lines = h.ln.map(l => ({id: l.id, q: l.q, stage: l.stage || stOf(l.st) || stDefault(S.ing[l.id])}));
+      c.lines = h.ln.map(l => ({id: l.id, q: l.q, stage: l.stage || stOf(l.st) || stDefault(S.ing[l.id]), bag: l.bag, at: l.at}));
       if (h.pack) c.pack = h.pack.map(l => ({id: l.item_id, q: +l.qty}));
       if (h.unit_g) c.unit_g = +h.unit_g;
       if (h.units) c.units = +h.units;
