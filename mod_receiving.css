@@ -54,7 +54,10 @@ a.rt-head .pc-h b{text-decoration:underline;text-decoration-color:var(--amber);t
 .rf-rawpick{display:grid;gap:6px;margin-top:6px;padding:10px;border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);background:var(--card)}
 .rf-rawpick > b{font-size:17px}
 .rf-rawpick .btn{min-height:50px;font-size:17px}
-.rf-raw{font-size:15px}.rf-raw.ok{color:var(--ink-2)}.rf-raw b{color:var(--ink)}
+.rf-raw{font-size:15px}.rf-raw.ok{color:var(--ink-2)}.rf-raw b{color:var(--ink)}.rf-raw.mut{color:var(--ink-2)}
+/* 0134e: "לא יודע" גדול וברור; שורה שנשכחה – אדום */
+.rf-rawpick .rf-dunno{min-height:58px;font-size:19px;font-weight:600;border:2px solid var(--ink);background:var(--paper);color:var(--ink)}
+.rf-rawpick.rf-miss{border-color:var(--bad,#D22F27);border-inline-start-color:var(--bad,#D22F27)}
 .rf-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rf-sug .btn{min-height:46px}
 .rf-thumbs{display:flex;flex-wrap:wrap;gap:8px}
