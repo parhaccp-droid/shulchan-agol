@@ -82,3 +82,21 @@ a.ih-tile .ih-q:after{content:"‹";font-size:24px;line-height:1;color:var(--ink
 .ih-it td{cursor:pointer}
 .ih-it td:first-child{padding-inline-start:14px}
 .ih-soon{color:#9a6a00;font-weight:700}
+/* ספירת טריים – סריקה מהירה (0244) */
+.inv-fr-go{display:block;width:100%;text-align:start;margin:4px 0 14px;line-height:1.35}
+.inv-fr-go .inv-sub{font-weight:400}
+.inv-fmsg{min-height:44px;padding:10px 12px;margin:8px 0;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);font-size:16px}
+.inv-fmsg:empty{display:none}
+.inv-fmsg.ok{border-inline-start:6px solid var(--ok)}
+.inv-fmsg.warn{border-inline-start:6px solid var(--amber)}
+.inv-fmsg.bad{border-inline-start:6px solid var(--bad)}
+.inv-fmsg .btn{margin-top:8px}
+.inv-miss label.row{cursor:pointer}
+.inv-miss input{width:20px;height:20px;vertical-align:-4px;margin-inline-end:6px}
+
+/* שלוש שכבות (0245) */
+.ly-t td:first-child{max-width:46%}
+.ly-s{font-size:12.5px;line-height:1.5}
+.ly-run{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--rule)}
+.ly-run>div{flex:1;min-width:0}
+.ly-run .btn{flex:none;width:auto;white-space:nowrap;padding:8px 12px;min-height:44px}
