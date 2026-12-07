@@ -4,8 +4,8 @@
    INVC = חישובים טהורים (בלי מסך) – אותם כללים כמו בפונקציות SQL, ונבדקים ב-node (cloud/tests/inventory_calc.test.js). */
 "use strict";
 
-/* ספירת טריים (0244) – מוסתרת עד שתספור לפי שלוש השכבות (אפי 07/12, "1") */
-const FRESH_COUNT = false;
+/* ספירת טריים (0244) – נפרסה 07/12 (אפי "כן"). false = מוסתרת */
+const FRESH_COUNT = true;
 
 const INVC = (() => {
   const r3 = v => Math.round((+v || 0) * 1000) / 1000;
