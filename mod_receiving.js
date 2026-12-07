@@ -221,13 +221,17 @@ const RCV = (function () {
   }
 
   /* התאמת שם ספק מהפענוח לספק קיים (שם זהה / מכיל / ח.פ) */
+  // 0134: ספק שאוחד (merged_into) → הספק שאליו אוחד; ספק לא פעיל אחר – לא מוצע. פעיל קודם.
   function matchSupplier(parsed, suppliers) {
     const n = (parsed.supplier_name || "").replace(/["'״׳.\s]/g, ""), tax = parsed.supplier_tax_id;
     if (!n && !tax) return null;
-    return (suppliers || []).find(x => tax && x.tax_id && x.tax_id.replace(/\D/g, "") === tax)
-      || (suppliers || []).find(x => x.name.replace(/["'״׳.\s]/g, "") === n)
-      || (n.length >= 3 ? (suppliers || []).find(x => { const m = x.name.replace(/["'״׳.\s]/g, ""); return m.length >= 3 && (m.includes(n) || n.includes(m)); }) : null)
-      || null;
+    const all = suppliers || [], byId = id => all.find(x => x.id === id);
+    const live = s => { for (let k = 0; s && k < 5 && s.merged_into; k++) s = byId(s.merged_into); return s && s.active !== false ? s : null; };
+    const order = [...all.filter(x => x.active !== false), ...all.filter(x => x.active === false && x.merged_into)];
+    const hit = order.find(x => tax && x.tax_id && x.tax_id.replace(/\D/g, "") === tax)
+      || order.find(x => x.name.replace(/["'״׳.\s]/g, "") === n)
+      || (n.length >= 3 ? order.find(x => { const m = x.name.replace(/["'״׳.\s]/g, ""); return m.length >= 3 && (m.includes(n) || n.includes(m)); }) : null);
+    return live(hit) || null;
   }
 
   /* סיכום שורות: ק"ג, יחידות, סה"כ כסף (מחיר לק"ג × ק"ג, או ליחידה × יחידות, או סה"כ שורה) */
@@ -302,8 +306,39 @@ const RCV = (function () {
       return qs.length > 0 && qs.every(w => rw.some(x => wmatch(w, x) || x.includes(w)));
     });
   }
+  /* 0134b: "נדרש מול התקבל" – ק"ג לאריזה מהשם ("(2 KG)", "1KG", "2 ק"ג", "500 גרם") */
+  function packKg(name) {
+    const s = String(name || "");
+    let m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:KG|K\.G|ק["״'׳]?ג|קילו)(?![A-Za-zא-ת])/i);
+    if (m) return +m[1].replace(",", ".");
+    m = s.match(/(\d+(?:[.,]\d+)?)\s*(?:גרם|גר['׳]?|GR?)(?![A-Za-zא-ת])/i);
+    return m ? +m[1].replace(",", ".") / 1000 : null;
+  }
+  // ק"ג שהתקבלו בשורה: משקל אם יש, אחרת יחידות × ק"ג לאריזה מהשם (של השורה או של פריט הספק); null = לא ידוע
+  function lineKg(l, itemName) {
+    const kg = num(l.qty_kg); if (kg != null && kg > 0) return kg;
+    const u = num(l.units), pk = packKg(l.name) || packKg(itemName);
+    return u != null && pk ? Math.round(u * pk * 1000) / 1000 : null;
+  }
+  // שורות הטבלה: נדרש (פחות מלאי), התקבל, פער. state: short (אדום) / over (כתום, מעל overPct%) / ok
+  function needRows(items, got, overPct = 20) {
+    const r2 = v => Math.round(v * 100) / 100;
+    return (items || []).map(x => {
+      const need = r2(Math.max(0, (+x.need_kg || 0) - Math.max(0, +x.stock_kg || 0))), g = r2(got[x.raw_id] || 0), short = r2(Math.max(0, need - g));
+      const state = short > 0.005 ? "short" : (need > 0 ? g > need * (1 + overPct / 100) : g > 0) ? "over" : "ok";
+      return {raw_id: x.raw_id, code: x.code, name: x.name, plan: r2(+x.need_kg || 0), stock: r2(+x.stock_kg || 0), need, got: g, short, state};
+    }).filter(r => r.plan > 0 || r.got > 0).sort((a, b) => ({short: 0, over: 1, ok: 2}[a.state] - {short: 0, over: 1, ok: 2}[b.state]) || a.name.localeCompare(b.name, "he"));
+  }
+  const kgT = v => (Math.round(v * 100) / 100).toLocaleString("he-IL", {maximumFractionDigits: 2});
+  function needText(rows, to) {
+    const end = to ? ` עד ${["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][new Date(to + "T12:00:00").getDay()]} ${to.slice(8, 10)}/${to.slice(5, 7)}` : "";
+    const sh = rows.filter(r => r.state === "short");
+    return sh.length ? `חסרים ${sh.map(r => `${kgT(r.short)} ק"ג ${r.name}`).join(", ")} לתוכנית${end}`
+      : rows.length ? `כל מה שצריך לתוכנית${end} התקבל` : `אין צורך בתוכנית הייצור${end}`;
+  }
   return {clean, digits, yymmdd, ddmmyy, julian, dateISO, num, parseGs1, parse729, applyRule, learnRule, matchCarton,
-          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS, wkey, rankRaw, rawSearch};
+          normalizeParsed, matchSupplier, totals, openCount, cropBox, isDeposit, dayOfYear, CATS, wkey, rankRaw, rawSearch,
+          packKg, lineKg, needRows, needText};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = RCV;
 
@@ -327,7 +362,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (D.sup && !force) return;
     const [me, s, r, i, l] = await Promise.all([
       rpc("receiving_me", {p_store_id: STORE.id}),
-      sb.from("suppliers").select("id,name,categories,recv_forms,tax_id,phone,mail_from,notes,active").order("name"),
+      sb.from("suppliers").select("id,name,categories,recv_forms,tax_id,phone,mail_from,notes,active,merged_into").order("name"),
       sb.from("raw_materials").select("*").order("name"),     // "*": כשקוד פנימי ייכנס (רשימת האב) – יופיע בבחירה ובחיפוש
       sb.from("supplier_items").select("id,supplier_id,raw_material_id,code,barcode,doc_name,country,slaughterhouse,kosher,label_rule,label_status,deposit,active").order("doc_name"),
       sb.from("label_library").select("id,supplier_name,plant,kind,rule")]);
@@ -525,7 +560,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* ---------- 3. צילום המסמכים (כמה דפים) ---------- */
   function flowDocs(box) {
     box.innerHTML = `<h2>קבלת סחורה</h2>${step(1, "צילום התעודה")}
-      <p class="mut" style="margin:0">תעודת משלוח / חשבונית, וגם תעודה וטרינרית ותעודת כשרות אם הן בדף נפרד – כל דף בצילום.</p>
+      <p class="mut" style="margin:0">תעודת משלוח / חשבונית, וגם תעודה וטרינרית, תעודת כשרות ודיאגנוסטיקה מהספק (תוקף ומנה) אם הן בדף נפרד – כל דף בצילום.</p>
       <div class="rf-thumbs" id="ft"></div>
       <label class="btn mob-big rf-add">+ צילום דף<input type="file" accept="image/*" capture="environment" id="fpc" hidden></label>
       <label class="link rcv-pages">לבחור מהגלריה<input type="file" accept="image/*,application/pdf" multiple id="fpg" hidden></label>
@@ -963,6 +998,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const draw = () => {
       const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id))).length;
       box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}<div id="fdup">${dupHtml()}</div>${handHtml()}
+        ${needOn() ? `<div id="fneed">${planBox()}</div>` : ""}
         ${unk ? `<p class="mut" style="margin:0">ליד מוצר שעוד לא מכירים את המדבקה שלו – צלם קרטון אחד. בפעם הבאה לא נבקש.</p>` : ""}
         <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
           return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
@@ -971,7 +1007,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
             ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
             ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
               <div id="frp" hidden><label>כמה הוחזר (${retUnit(l) === "kg" ? "ק\"ג" : "יחידות"})<span class="rf-num"><input id="frq" inputmode="decimal" class="num" dir="ltr" value="${r && !r.full ? esc(r.qty) : ""}"><button class="btn amber" type="button" data-okp="${i}">אישור</button></span></label></div></div>` : ""}
-            ${rawHtml(l, i)}
+            ${rawHtml(l, i)}${expHtml(l, i)}
             <div class="rf-lb">${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
@@ -989,10 +1025,110 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         if (max != null && q >= max) l.ret = {full: true, qty: max, unit: retUnit(l)}; else l.ret = {full: false, qty: q, unit: retUnit(l)};
         open = null; draw();
       });
-      $("#flgo").onclick = () => flowSubmit(box, qs);
+      $("#flgo").onclick = () => {
+        const miss = lines.filter(l => needExp(l) && !l.expires_on);
+        if (miss.length && !confirm(`חסר תוקף ל: ${miss.map(l => l.name || l.code).join(", ")}.\nלשלוח בלי? (אפשר לצלם את התאריך על השק)`)) return;
+        flowSubmit(box, qs);
+      };
       wireRaw(draw);
+      wireExp(draw);
+      loadNeed();
     };
     draw();
+  }
+  /* 0134 (אפי 07/12): חומר גלם שצריך תוקף ומנה בקבלה (raw_materials.recv_expiry – תבלינים לייצור).
+     מהתעודה / מהדיאגנוסטיקה של הספק (נקרא עם הדפים), או צילום התאריך על השק, או הקלדה. נשלח עם הטופס (p_line_info) */
+  const lineRaw = l => { const it = itemOf(l.supplier_item_id); return rawOf(l.link ? l.link.id : it && it.raw_material_id); };
+  const needExp = l => { if (deposit(l)) return false; const r = lineRaw(l); return !!(r && r.recv_expiry); };
+  let expOpen = null;
+  function expHtml(l, i) {
+    if (!needExp(l)) return "";
+    if (l.expires_on && expOpen !== i) return `<span class="rf-raw ok">תוקף <b class="num">${esc(dmyS(l.expires_on))}</b>${l.lot ? ` · מנה <span class="num">${esc(l.lot)}</span>` : ""}${l.exp_photo ? " · מצילום" : l.exp_user ? "" : " · מהתעודה"} ✓
+      <button class="link" type="button" data-expx="${i}">שינוי</button></span>`;
+    return `<div class="rf-rawpick"><b>צריך תוקף ומנה</b>
+      <span class="mut rf-sm">צלם את התאריך על השק (או דיאגנוסטיקה מהספק בשלב הצילום – נקרא לבד)</span>
+      <div class="rcv-row2"><label class="btn amber">צילום התאריך<input type="file" accept="image/*" capture="environment" data-expph="${i}" hidden></label>
+        <button class="btn ghost" type="button" data-expin="${i}">הקלדה</button></div>
+      <div id="fex${i}">${expOpen === i ? expForm(l, i) : ""}</div></div>`;
+  }
+  const expForm = (l, i) => `<div class="rcv-2"><label>תוקף<input type="date" id="fexd" value="${esc(l.expires_on || "")}"></label>
+      <label>מנה / אצווה<input id="fexl" class="num" dir="ltr" value="${esc(l.lot || "")}"></label></div>
+      <button class="btn amber" type="button" data-expok="${i}">אישור</button>`;
+  function wireExp(redraw) {
+    const lines = F.lines;
+    const open = i => { expOpen = i; redraw(); const d = $("#fexd"); if (d) d.focus(); };
+    $$("[data-expin]").forEach(b => b.onclick = () => open(+b.dataset.expin));
+    $$("[data-expx]").forEach(b => b.onclick = () => open(+b.dataset.expx));
+    $$("[data-expok]").forEach(b => b.onclick = () => {
+      const l = lines[+b.dataset.expok], d = $("#fexd").value, lot = $("#fexl").value.trim();
+      if (!d) return toast("חסר תאריך תוקף");
+      Object.assign(l, {expires_on: d, lot: lot || l.lot || "", exp_user: true}); expOpen = null; keep(); redraw();
+    });
+    $$("[data-expph]").forEach(inp => inp.onchange = async e => {
+      const i = +inp.dataset.expph, l = lines[i], f = e.target.files[0]; if (!f) return;
+      const out = $("#fex" + i); if (out) out.innerHTML = `<div class="empty">קורא את התאריך…</div>`;
+      try {
+        const data = await shrink(f), path = photoPath();
+        const {error: ue} = await sb.storage.from("safety").upload(path, await (await fetch(data)).blob(), {contentType: "image/jpeg", upsert: false});
+        if (ue) throw ue;
+        const {data: res} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, mode: "label", images: [{data, media_type: "image/jpeg"}]}}).catch(() => ({data: null}));
+        const lb = res && res.ok ? res.label : {}, d = RCV.dateISO(lb.expires_on);
+        Object.assign(l, {exp_photo: path, exp_user: true, lot: lb.lot || l.lot || ""});
+        if (d) { l.expires_on = d; expOpen = null; toast(`תוקף ${dmyS(d)}${lb.lot ? " · מנה " + lb.lot : ""}`); }
+        else { expOpen = i; toast("התאריך לא נקרא – להקליד אותו (הצילום נשמר)"); }
+        keep(); redraw();
+      } catch (err) { if (out) out.innerHTML = `<p class="tag-err">${esc(err.message || "הצילום לא נשמר")} – לנסות שוב</p>`; }
+    });
+  }
+  /* 0134b (אפי 07/12): "נדרש מול התקבל" – תבנית עם definition.need_check (למשל 'vegetable').
+     נדרש = תוכנית הייצור של השבוע (ראשון–שבת) פחות המלאי; התקבל = מהתעודה; חוסר = אדום (והתראה בשליחה), עודף מעל need_over_pct = כתום */
+  const needDef = () => ((F && F.form && F.form.definition) || {});
+  const needOn = () => !!needDef().need_check && F.lines.length > 0;
+  function needGot() {
+    const got = {};
+    F.lines.forEach(l => {
+      if (deposit(l)) return;
+      const r = lineRaw(l); if (!r) return;
+      let kg = RCV.lineKg(l, (itemOf(l.supplier_item_id) || {}).doc_name);
+      if (kg == null) return;
+      if (l.ret) kg = l.ret.full ? 0 : l.ret.unit === "kg" ? Math.max(0, kg - l.ret.qty) : (l.units ? kg * Math.max(0, l.units - l.ret.qty) / l.units : kg);
+      got[r.id] = (got[r.id] || 0) + kg;
+    });
+    return got;
+  }
+  function needCalc() {
+    if (!F.need) return null;
+    const rows = RCV.needRows(F.need.items, needGot(), needDef().need_over_pct != null ? +needDef().need_over_pct : 20);
+    const last = rows.filter(r => r.state === "short").map(r => (F.need.items.find(x => x.raw_id === r.raw_id) || {}).last_day).filter(Boolean).sort().pop();
+    return {from: F.need.from, to: F.need.to, rows, text: RCV.needText(rows, last || F.need.to)};
+  }
+  function planBox() {
+    if (F.needErr) return `<p class="tag-err rf-sm">החישוב מול תוכנית הייצור לא נטען: ${esc(F.needErr)}</p>`;
+    const c = needCalc(); if (!c) return `<div class="empty">מחשב מול תוכנית הייצור…</div>`;
+    const unk = F.lines.filter(l => !deposit(l) && lineRaw(l) && RCV.lineKg(l, (itemOf(l.supplier_item_id) || {}).doc_name) == null).length;
+    const nolink = F.lines.filter(l => !deposit(l) && !lineRaw(l)).length;
+    const mark = {short: "חסר", over: "עודף", ok: "✓"};
+    return `<div class="rf-plan ${c.rows.some(r => r.state === "short") ? "bad" : "ok"}"><b>${esc(c.text)}</b>
+      <span class="mut rf-sm">לפי תוכנית הייצור ${esc(dmyS(c.from))}–${esc(dmyS(c.to))}${c.rows.some(r => r.stock > 0) ? ", פחות מה שבמלאי" : ""}</span>
+      ${c.rows.length ? `<table class="rf-plant"><thead><tr><th></th><th>נדרש</th><th>התקבל</th><th>פער</th></tr></thead><tbody>
+        ${c.rows.map(r => `<tr class="n-${r.state}"><td>${esc(r.name)}</td><td class="num">${qn(r.need)}</td><td class="num">${qn(r.got)}</td>
+          <td class="num">${r.state === "short" ? "−" + qn(r.short) : r.state === "over" ? "+" + qn(Math.round((r.got - r.need) * 100) / 100) : ""} ${mark[r.state]}</td></tr>`).join("")}
+      </tbody></table>` : ""}
+      ${nolink ? `<span class="rf-sm">${nolink} שורות עוד בלי חומר גלם – לבחור למטה, והחישוב יתעדכן</span>` : ""}
+      ${unk ? `<span class="rf-sm">ב־${unk} שורות לא ידוע המשקל – לא נספרו</span>` : ""}</div>`;
+  }
+  async function loadNeed() {
+    if (!needOn()) return;
+    const raws = [...new Set(F.lines.map(l => (lineRaw(l) || {}).id).filter(Boolean))].sort(), key = raws.join(",");
+    if (F.need && F.needKey === key) return;
+    if (F.needBusy === key) return;
+    F.needBusy = key;
+    try {
+      const data = await rpc("receiving_need", {p_store: STORE.id, p_day: isoToday(), p_kind: String(needDef().need_check), p_raws: raws});
+      F.need = data; F.needKey = key; F.needErr = null;
+    } catch (e) { F.needErr = (e && e.message) || "שגיאה"; }
+    F.needBusy = null;
+    const el = $("#fneed"); if (el) el.innerHTML = planBox();
   }
   /* 0129 (אפי 06/12): שורה שפריט הספק שלה לא מקושר לחומר גלם – מי שמקבל בוחר עכשיו, ונכנס ישר למלאי */
   const needRaw = l => { if (deposit(l) || l.link || l.asked) return false; const it = itemOf(l.supplier_item_id); return !(it && it.raw_material_id); };
@@ -1049,6 +1185,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         answers.returns = returns.map(r => ({name: r.name, text: retText(r)}));
         answers.notes = [answers.notes, "הוחזר לספק: " + returns.map(r => `${r.name} – ${retText(r)}`).join(" · ")].filter(Boolean).join("\n");
       }
+      // 0134: תוקף ומנה (תבלינים) – לשורה בקבלה, וגם בטופס ובמייל
+      const lineInfo = F.lines.map((l, i) => l.exp_user ? {i, expires_on: l.expires_on || null, lot: l.lot || null, photo: l.exp_photo || null} : null).filter(Boolean);
+      const expLines = F.lines.filter(needExp);
+      if (expLines.length) {
+        answers.expiry = expLines.map(l => ({name: l.name || l.code, expires_on: l.expires_on || null, lot: l.lot || null}));
+        answers.notes = [answers.notes, "תוקף ומנה: " + expLines.map(l => `${l.name || l.code} – ${l.expires_on ? "תוקף " + dmyS(l.expires_on) : "חסר תוקף"}${l.lot ? ", מנה " + l.lot : ""}`).join(" · ")]
+          .filter(Boolean).join("\n");
+      }
+      // 0134b: נדרש מול התקבל – נשמר בטופס כנתון (וגם כטקסט לפירוט, כמו באפליקציה הישנה)
+      const need = needOn() ? needCalc() : null;
+      if (need) {
+        answers.need_check = {from: need.from, to: need.to, text: need.text,
+          rows: need.rows.map(({raw_id, code, name, plan, stock, need: nd, got, short, state}) => ({raw_id, code, name, plan, stock, need: nd, got, short, state}))};
+        answers.detail = [need.text, ...need.rows.map(r => `${r.name}: נדרש ${r.need} / התקבל ${r.got} ק"ג${r.state === "short" ? ` – חסר ${r.short}` : r.state === "over" ? " – עודף" : ""}`)].join("\n");
+      }
       // 1. הטופס (רשומת הבטיחות). בשליחה חוזרת אחרי תקלה – לא שולחים שוב מה שכבר נשמר
       if (!F.fe) {
         const {data: fe0, error: fe1} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: F.form.id,
@@ -1058,6 +1209,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         keep();                                  // הטופס נשמר – אם השליחה תיעצר כאן, ההמשך מהטיוטה לא ישלח אותו שוב
       }
       const fe = F.fe.id ? F.fe : null;
+      if (need && fe && !F.needReported) {        // חוסר → התראה (לא עוצר את השליחה)
+        await rpc("receiving_need_report", {p_store: STORE.id, p_form_entry: fe.id, p_supplier: F.sup.id,
+          p_check: {from: need.from, to: need.to, rows: need.rows.map(r => ({name: r.name, need: r.need, got: r.got, short: r.short}))}}).catch(() => null);
+        F.needReported = true;
+      }
       // 2. הקבלה: מהמשימה – עכשיו (אם הפענוח הסתיים) או לבד בשרת כשהוא יסתיים
       // הקרטונים שנסרקו נשלחים עם הטופס; השרת משייך כל קרטון לשורה שלו כשהקבלה נקלטת (עכשיו או ברקע)
       let att = null;
@@ -1067,7 +1223,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       if (F.job && fe && !F.attached) {
         att = await rpc("receiving_job_attach", {p_job: F.job, p_form_entry: fe.id, p_supplier: F.sup.id,
           p_regions: F.regions.length ? F.regions.map(({cropUrl, ...x}) => x) : null, p_cartons: cartons,
-          p_returns: returns.map(({name, ...x}) => x)});
+          p_returns: returns.map(({name, ...x}) => x), ...(lineInfo.length ? {p_line_info: lineInfo} : {})});
         F.attached = true;
       } else if (!F.job && fe && cartons.length && !F.attached) {
         await rpc("receiving_job_without_parse", {p_store: STORE.id, p_form_entry: fe.id, p_supplier: F.sup.id, p_cartons: cartons});
