@@ -24,6 +24,10 @@
   background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;font:inherit;color:inherit;cursor:pointer}
 div.pf-r{cursor:default;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr)}
 .pf-r:hover{border-color:var(--ink)}
+div.pf-r.pf-static{grid-template-columns:minmax(0,1fr) auto}
+div.pf-r.pf-static:hover{border-color:var(--rule)}
+.pf-static b{font-family:var(--f-n);font-weight:600}
+.pf-tot{border-top:2px solid var(--ink)}
 .pf-n{font-weight:600;overflow-wrap:anywhere}
 .pf-n small,.pf-v small{display:block;font:400 12px var(--f-b);color:var(--ink-2)}
 .pf-v{text-align:end;font-weight:600}
