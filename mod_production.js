@@ -1358,8 +1358,14 @@ if (typeof registerModule === "function") (function () {
     const m = await me();
     if (!m.boss) { location.hash = "#production"; return; }
     $("#v").innerHTML = head("מדבקות לזיהוי") + `<div class="empty">טוען…</div></div>`;
-    let L; try { L = await rpc("pscan_pending", {p_store: STORE.id}); await scanCfg(); } catch (e) { $("#v").innerHTML = head("מדבקות לזיהוי") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
-    $("#v").innerHTML = head("מדבקות לזיהוי") + (L.length ? L.map((x, i) => `<div class="pl-item"><h3>${x.src === "o" ? "הוצאת בשר · " + esc(x.material || "") : "סריקה"} · ${esc(x.worker || "")}</h3>
+    let L, rc = 0; try {
+      const [l, chk, pc] = await Promise.all([rpc("pscan_pending", {p_store: STORE.id}),
+        rpc("receiving_day_check", {p_store_id: STORE.id}).catch(() => null), rpc("receiving_pending_cartons", {p_store_id: STORE.id}).catch(() => 0), scanCfg()]);
+      L = l; rc = ((chk && +chk.pending_labels) || 0) + (+pc || 0);
+    } catch (e) { $("#v").innerHTML = head("מדבקות לזיהוי") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    // מסך אחד עם "מדבקות לאישור" של הקבלה (#receiving:labels) – פס לשוניות זהה בשני המסכים
+    const tabs = `<div class="seg id-tabs"><button data-go="#receiving:labels">מהקבלה${rc ? ` <span class="num">(${rc})</span>` : ""}</button><button class="on">מהייצור${L.length ? ` <span class="num">(${L.length})</span>` : ""}</button></div>`;
+    $("#v").innerHTML = head("מדבקות לזיהוי") + tabs + (L.length ? L.map((x, i) => `<div class="pl-item"><h3>${x.src === "o" ? "הוצאת בשר · " + esc(x.material || "") : "סריקה"} · ${esc(x.worker || "")}</h3>
         <p class="mut">${new Date(x.at).toLocaleString("he-IL")} · ${esc(x.sup || "")}${x.note ? " · " + esc(x.note) : ""}</p><p class="num sc-codes">${esc((x.codes || []).filter(Boolean).join(" | "))}</p>
         <div class="id-ph" data-ph="${i}"></div><div class="pc-b"><button class="btn amber" data-id="${i}">זיהוי</button><button class="btn ghost" data-ign="${i}">מחיקה – לא להתייחס</button></div></div>`).join("")
       : `<div class="empty">אין מדבקות שממתינות לזיהוי ✓</div>`) + `</div>`;
@@ -1367,6 +1373,7 @@ if (typeof registerModule === "function") (function () {
     $$("[data-ign]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח? לחץ שוב"; return; }
       const x = L[+b.dataset.ign]; try { await rpc("pscan_dismiss", {p_store: STORE.id, p_src: x.src, p_id: x.id}); idScreen(); } catch (e) { toast(e.message); } });
     $$("[data-id]").forEach(b => b.onclick = () => idSheet(L[+b.dataset.id]));
+    $$(".id-tabs [data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
   }
   function idSheet(x) {
     const raw = (x.codes || []).map(PX.digits).sort((a, b) => b.length - a.length)[0] || "";
@@ -1608,19 +1615,19 @@ if (typeof registerModule === "function") (function () {
     let b;
     // מה שנשמר בטלפון ב-12 השעות האחרונות קודם (יש בו סימונים שאולי עוד לא נשלחו), אחר כך מהשרת
     if (local && Date.now() - local.at < 12 * 3600e3 && l.status !== "הסתיימה") b = Object.assign({}, local.b, l.batch_id ? {id: l.batch_id} : {});
-    else if (l.batch_id) b = {id: l.batch_id, client_id: l.client_id, checks: l.checks || {}, temp: l.temp, temp2: l.temp2, info: l.snap || it.info, status: l.status === "הסתיימה" ? "closed" : "open"};
+    else if (l.batch_id) b = {id: l.batch_id, client_id: l.client_id, checks: l.checks || {}, temp: l.temp, temp2: l.temp2, temp3: l.temp3, info: l.snap || it.info, status: l.status === "הסתיימה" ? "closed" : "open"};
     if (!b) {
       const client = uuid();
       try { b = await rpc("prod_batch_start", {p_store: STORE.id, p_plan: planId, p_n: n, p_client: client, p_station: st || null}); }
       catch (e) {
         if (!/Failed to fetch|NetworkError/i.test(e.message)) { $("#v").innerHTML = head("מנה", st ? `#production:st=${st}` : "#production:plan") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
         // בלי רשת – הטלפון פותח את המנה בעצמו ושולח ברקע (כמו optSnap באפליקציה)
-        b = {id: null, client_id: client, checks: {}, temp: null, temp2: null, info: it.info, status: "open"};
+        b = {id: null, client_id: client, checks: {}, temp: null, temp2: null, temp3: null, info: it.info, status: "open"};
         bg("prod_batch_start", {p_store: STORE.id, p_plan: planId, p_n: n, p_client: client, p_station: st || null}, `התחלת מנה – ${it.product} ${n}`);
       }
       lsSet("open_" + planId + "_" + n, {at: Date.now(), b});
     }
-    BT = {plan: planId, n, st, it, ref: b.client_id || b.id, checks: Object.assign({}, b.checks), temp: b.temp, temp2: b.temp2, info: b.info || it.info, status: b.status, draft: {}};
+    BT = {plan: planId, n, st, it, ref: b.client_id || b.id, checks: Object.assign({}, b.checks), temp: b.temp, temp2: b.temp2, temp3: b.temp3, info: b.info || it.info, status: b.status, draft: {}};
     // פרטי המתכון לייצור (0137/0145): תחנות, הוראות לכל תחנה, שיטת עיצוב, מכונת אריזה – מהזיכרון מיד, ומהשרת ברקע
     const rid = BT.info && BT.info.recipe_id;
     BT.extra = rid ? lsGet("rx_" + rid, null) : null;
@@ -1701,13 +1708,16 @@ if (typeof registerModule === "function") (function () {
     if (notes.length) h += `<div class="bt-sec"><h3>הערות והוראות</h3>${notes.map(x => `<p>${esc(x)}</p>`).join("")}</div>`;
     const needT2 = hasMeat && BT.temp2 == null && st !== "mix";
     if (needT2) h += `<div class="bt-sec" id="t2card"><h3>טמפרטורה אחרי טחינה</h3><div class="bt-temp"><input id="bttemp2" inputmode="decimal" placeholder="°C" value="${esc(BT.draft.t2 || "")}"><button class="btn" id="pm2">+/−</button></div></div>`;
+    // טמפרטורה אחרי ערבול (0149h) – חובה בסיום הערבול; מעל הסף (4°) הודעה למנהל, בלי חסימה
+    const needT3 = BT.temp3 == null && (st === "mix" || (!st && hasMix));
+    if (needT3) h += `<div class="bt-sec" id="t3card"><h3>טמפרטורה אחרי ערבול</h3><div class="bt-temp"><input id="bttemp3" inputmode="decimal" placeholder="°C" value="${esc(BT.draft.t3 || "")}"><button class="btn" id="pm3">+/−</button></div></div>`;
     const fin = st === "grind" ? (hasMix ? "סיום טחינה – להעביר לעירבול" : "סיום טחינה – להעביר לעיצוב ואריזה")
       : st === "mix" ? "סיום עירבול – להעביר לעיצוב ואריזה" : "סיום המנה";
     h += BT.status === "closed" ? `<p class="ok-msg">המנה הסתיימה ✓</p>` : `<button class="btn amber mob-big pl-fin" id="btfin">${fin}</button>`;
     h += `</div>`;
     $("#v").innerHTML = head(`${esc(it.product)} – מנה ${n}${st ? ` · ${ST_SHORT[st]}` : ` מתוך ${it.batches}`}`, st ? `#production:st=${st}` : "#production:plan") + h + `</div>`;
     qDraw();
-    bindBatch(S, needT2, hasMeat);
+    bindBatch(S, needT2, hasMeat, needT3);
   }
   /* מספר מהשדה: סימני כיוון נסתרים, מינוס "אחר" (− – —), פסיק, ומינוס שהוקלד בסוף ("1-" ב-RTL) → "-1" */
   const numTxt = v => {
@@ -1718,7 +1728,7 @@ if (typeof registerModule === "function") (function () {
   const numVal = v => { const s = numTxt(v); return s === "" || s === "-" || isNaN(+s) ? null : +s; };
   const pm = id => {
     const i = $(id); if (!i) return; const v = numTxt(i.value); i.value = v.startsWith("-") ? v.slice(1) : "-" + v;
-    BT.draft[id === "#bttemp" ? "t1" : "t2"] = i.value;
+    BT.draft[id === "#bttemp" ? "t1" : id === "#bttemp3" ? "t3" : "t2"] = i.value;
   };
   /* סדר ההוספה למערבל (0138): רכיב / שקית נפרדת עם at_s = שניות מהפעלת המערבל */
   const atTxt = (p, base) => p.at_s != null ? `${base} · להוסיף ב-${PC.mmss(p.at_s)} מתחילת הערבול` : base;
@@ -1762,11 +1772,12 @@ if (typeof registerModule === "function") (function () {
     else if (op === "reset") { clearInterval(mixT); timerOn = false; BT.left = null; BT.fired = {}; $$(".bt-row.due").forEach(r => r.classList.remove("due")); }
     timerDraw();
   }
-  function bindBatch(S, needT2, hasMeat) {
+  function bindBatch(S, needT2, hasMeat, needT3) {
     const {st, info} = BT;
     // מה שהוקלד ועוד לא נשמר – נשאר גם כשהמסך מצויר מחדש (למשל כשפרטי המתכון מגיעים מהשרת)
     const t1 = $("#bttemp"); if (t1) t1.oninput = () => { BT.draft.t1 = t1.value; };
     const t2i = $("#bttemp2"); if (t2i) t2i.oninput = () => { BT.draft.t2 = t2i.value; };
+    const t3i = $("#bttemp3"); if (t3i) t3i.oninput = () => { BT.draft.t3 = t3i.value; };
     timerDraw();
     $$(".bt-row").forEach(b => b.onclick = () => {
       const k = b.dataset.k, off = !!BT.checks[k];
@@ -1777,6 +1788,7 @@ if (typeof registerModule === "function") (function () {
     });
     const p1 = $("#pm1"); if (p1) p1.onclick = () => pm("#bttemp");
     const p2 = $("#pm2"); if (p2) p2.onclick = () => pm("#bttemp2");
+    const p3 = $("#pm3"); if (p3) p3.onclick = () => pm("#bttemp3");
     const ts = $("#tsave"); if (ts) ts.onclick = () => {
       const v = numVal($("#bttemp").value);
       if (v == null) { toast("יש להזין טמפרטורה (מספר, למשל ‎-1)"); return; }
@@ -1793,9 +1805,9 @@ if (typeof registerModule === "function") (function () {
       if (ME.plan) toast("נשמר למוצר"); renderBatch();
     };
     const fe = $("#fpedit"); if (fe) fe.onclick = formerSheet;
-    const fin = $("#btfin"); if (fin) fin.onclick = () => finish(needT2, hasMeat);
+    const fin = $("#btfin"); if (fin) fin.onclick = () => finish(needT2, hasMeat, needT3);
   }
-  function saveLocal() { lsSet("open_" + BT.plan + "_" + BT.n, {at: Date.now(), b: {id: null, client_id: BT.ref, checks: BT.checks, temp: BT.temp, temp2: BT.temp2, info: BT.info, status: BT.status}}); }
+  function saveLocal() { lsSet("open_" + BT.plan + "_" + BT.n, {at: Date.now(), b: {id: null, client_id: BT.ref, checks: BT.checks, temp: BT.temp, temp2: BT.temp2, temp3: BT.temp3, info: BT.info, status: BT.status}}); }
   function startTimer(from) {
     const secs = BT.info.mix_seconds; if (!secs) return;
     const n = from > 0 ? from : secs;
@@ -1817,7 +1829,7 @@ if (typeof registerModule === "function") (function () {
       for (let i = 0; i < (times || 5); i++) { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; o.connect(g); g.connect(a.destination);
         g.gain.value = .3; o.start(a.currentTime + i * .5); o.stop(a.currentTime + i * .5 + .3); } } catch {}
   }
-  function finish(needT2, hasMeat) {
+  function finish(needT2, hasMeat, needT3) {
     const {st, info} = BT;
     if ((!st || st === "grind") && hasMeat && BT.temp == null) { toast("חסרה טמפרטורה לפני טחינה"); return; }
     if (st === "mix" && !BT.checks["m:start"]) { toast('קודם צריך להפעיל את המערבל ולסמן "הפעלת המערבל"'); const r = document.querySelector('[data-k="m:start"]'); if (r) r.scrollIntoView({block: "center"}); return; }
@@ -1827,16 +1839,23 @@ if (typeof registerModule === "function") (function () {
       if (v == null || v < -30 || v > 15) { $("#t2card").classList.add("err"); toast(v == null ? "חסרה טמפרטורה אחרי טחינה" : "טמפרטורה אחרי טחינה – בין ‎-30 ל-15"); return; }
       t2 = v;
     }
+    let t3 = null;
+    if (needT3) {
+      const v = numVal(($("#bttemp3") || {}).value);
+      if (v == null || v < -30 || v > 30) { $("#t3card").classList.add("err"); toast(v == null ? "חסרה טמפרטורה אחרי ערבול" : "טמפרטורה אחרי ערבול – בין ‎-30 ל-30"); return; }
+      t3 = v;
+    }
     const open = $$(".bt-row:not(.on)").length;
     if (open && !confirm(`יש ${open} סעיפים שלא סומנו. לסיים בכל זאת?`)) return;
     bqFlush();
-    const p = {}; if (t2 != null) p.temp2 = t2;
+    const p = {}; if (t2 != null) p.temp2 = t2; if (t3 != null) p.temp3 = t3;
     if (st) p.stage = st; else p.done = true;
     bg("prod_batch_step", {p_store: STORE.id, p_batch: BT.ref, p}, st ? `סיום ${ST_SHORT[st]}` : "סיום המנה");
     const rt = btRoute(), hasMix = rt ? rt.includes("mix") : !!info.has_spices;
     const pend = lsGet("pend", {}); const k = `${BT.plan},${BT.n}`; pend[k] = Object.assign(pend[k] || {}, st === "grind" ? {grind: true, mix: !hasMix} : st === "mix" ? {mix: true} : {status: "הסתיימה"}, st ? {[st]: true} : {});
     lsSet("pend", pend); localStorage.removeItem(LSK("open_" + BT.plan + "_" + BT.n));
-    toast(st && st !== "pack" ? "נשמר – המנה עוברת לעמדה הבאה" : "המנה הסתיימה");
+    const hot = t3 != null && t3 > (ME.max_mix_temp != null ? ME.max_mix_temp : 4);
+    toast((hot ? `טמפרטורה אחרי ערבול מעל ${ME.max_mix_temp != null ? ME.max_mix_temp : 4}° – נשלחה הודעה למנהל. ` : "") + (st && st !== "pack" ? "נשמר – המנה עוברת לעמדה הבאה" : "המנה הסתיימה"));
     guard(false); location.hash = st ? `#production:st=${st}` : "#production:plan";
   }
   /* פרמטרים לעיצוב לפי השיטה במתכון (recipes.shaping): מעצבת / מעצבת + משטחת / ידני / בלי עיצוב. g חסר = מעצבת (פורמט ישן) */
