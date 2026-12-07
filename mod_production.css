@@ -53,6 +53,24 @@
 .bt-temp input{min-height:58px;font:600 24px var(--f-n);text-align:center}
 .bt-temp .btn{width:auto;min-height:58px}
 .bt-timer{text-align:center;font:600 64px/1 var(--f-n);padding:10px;border:1.5px solid var(--ink);border-radius:var(--r)}
+.su-fam{display:flex;flex-direction:column;gap:6px;margin:6px 0 12px}
+.su-fr{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line,#d8d8d2);border-radius:var(--r);min-height:48px}
+.su-fr input{width:22px;height:22px}
+.su-fr small{margin-inline-start:auto}
+.sp-lot{display:block;font-family:var(--f-n);font-size:14px;color:var(--ink-2,#62625E)}
+.sp-lot.warn{color:#9a6a00;font-weight:600}
+.sp-lot.bad{color:var(--bad);font-weight:700}
+.sp-lot.unk{color:var(--ink-2,#62625E);font-style:italic}
+.bt-timer.paused{color:var(--ink-2,#62625E);border-style:dashed}
+.bt-tctl{display:flex;gap:8px;justify-content:center;margin:8px 0 4px}
+.bt-tctl .btn{min-height:48px;min-width:120px;font-size:17px}
+/* סדר ההוספה למערבל (0138) */
+.bt-next{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:4px 0 8px;font-size:14px}
+.bt-next span{border:1px solid var(--line,#ddd);border-radius:2px;padding:2px 8px;font-family:"IBM Plex Mono",monospace}
+.bt-next span.nx{border-color:#E8A317;color:#111}
+.bt-next span.done{color:var(--ink-2,#62625E);text-decoration:line-through}
+.bt-next b{flex-basis:100%;text-align:center;font-size:18px;color:#B07A0E}
+.bt-row.due:not(.on){border-color:#E8A317;background:rgba(232,163,23,.18)}
 .bt-timer.done{color:#fff;background:var(--bad);border-color:var(--bad);animation:bt-blink .6s steps(2) infinite}
 @keyframes bt-blink{50%{opacity:.4}}
 .bt-mach{display:grid;gap:6px;padding:10px;border:1px dashed var(--amber);border-radius:var(--r)}
