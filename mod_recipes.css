@@ -165,3 +165,9 @@
 .rc2-mx input.num{width:100%;min-width:0;min-height:40px;padding:4px;font-size:13px}
 .rc2 input.num{direction:ltr;text-align:right}
 @media (max-width:400px){.rc2-route{grid-template-columns:1fr}}
+
+/* קודי מוצר נוספים (0139b) */
+.rc2-plus { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rc2-plus #rcaplu { width: 9em; }
+.rc2-plus .rc2-x { border: 0; background: none; color: var(--ink-2); font-size: 1rem; padding: 0 2px; cursor: pointer; }
+.rc2-plus .rc2-hint { flex-basis: 100%; font-size: .85em; }
