@@ -100,3 +100,15 @@ a.ih-tile .ih-q:after{content:"‹";font-size:24px;line-height:1;color:var(--ink
 .ly-run{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--rule)}
 .ly-run>div{flex:1;min-width:0}
 .ly-run .btn{flex:none;width:auto;white-space:nowrap;padding:8px 12px;min-height:44px}
+
+/* "מה יש לי" (סדר במסכי המלאי 07/12) */
+button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule-2);font:inherit;text-align:start;cursor:pointer;padding-inline:0}
+.ih-act>.ih-ln:first-of-type,.ih-act>.ih-q+.ih-ln{border-top:0}
+.hv-chev{display:inline-block;font-size:12px;color:var(--ink-2);transition:transform .15s}
+.hv-ln[aria-expanded="true"] .hv-chev{transform:rotate(180deg)}
+.hv-td{margin:0 0 6px}
+.hv-td .row{padding:8px 4px;min-height:44px}
+.hv-tabs{margin-top:12px}
+.hv-tabs button{min-height:44px}
+.hv-det{margin:14px 0 4px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);padding:8px 12px}
+.hv-det summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
