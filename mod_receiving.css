@@ -90,3 +90,13 @@ a.rt-head .pc-h b{text-decoration:underline;text-decoration-color:var(--amber);t
 .rf-dup{border-color:var(--bad,#D22F27);color:var(--bad,#D22F27)}
 .rf-dup span{color:var(--ink,#111)}
 .rf-ret{border-inline-start-color:var(--bad)}.rf-retline{color:var(--bad);font-size:15px}.rf-retbox{display:grid;gap:8px;padding:6px 0}
+
+/* 0134b: נדרש מול התקבל (קליטה לפי תוכנית הייצור) */
+.rf-plan{display:grid;gap:6px;margin-top:8px;padding:10px;border:1.5px solid var(--rule);border-inline-start:6px solid var(--ok);border-radius:var(--r);background:var(--card)}
+.rf-plan.bad{border-color:var(--bad,#D22F27);border-inline-start-color:var(--bad,#D22F27)}
+.rf-plant{width:100%;border-collapse:collapse;font-size:.95em}
+.rf-plant th,.rf-plant td{padding:4px 6px;border-bottom:1px solid var(--rule);text-align:start}
+.rf-plant th{font-weight:400;color:var(--ink2,#62625E)}
+.rf-plant tr.n-short td{color:var(--bad,#D22F27);font-weight:700}
+.rf-plant tr.n-over td:last-child{color:var(--amber-ink,#8a5a00);background:color-mix(in srgb,var(--amber) 25%,transparent)}
+.rf-plant tr.n-ok td:last-child{color:var(--ok)}
