@@ -482,6 +482,7 @@
       : `<div class="empty">${ALERT_ST === "open" ? "אין התראות פתוחות." : ALERT_ST === "acked" ? "אין התראות בטיפול." : "אין התראות שטופלו."}</div>`;
     bindAlertButtons($("#tmL"), () => alerts(ALERT_ST, kioskMode));
   }
+  const GO_KIND = {receiving_link_ask: ["#receiving:link", "לתיקון"]};
   function alertCard(a, full) {
     const L = T.LEVEL[a.level] || T.LEVEL.info;
     const meta = [a.store_name, T.kindLabel(a.kind), a.urgency && T.URGENCY[a.urgency], a.group_count ? `+${a.group_count} דומות` : "", a.step ? `הסלמה שלב ${a.step}` : ""].filter(Boolean);
@@ -492,6 +493,8 @@
     else if (a.status === "open") b = btn("take", "אני מטפל/ת", "amber") + btn("close", "טופל") + btn("remind", "הזכר לי");
     else if (a.status === "acked") b = btn("close", "טופל", "amber") + btn("remind", "הזכר לי");
     else if (can("alerts.manage")) b = btn("reopen", "לפתוח מחדש");
+    const go = a.status !== "closed" && GO_KIND[a.kind];                // 0134e: קישור ישיר למסך שבו מתקנים
+    if (go) b = `<a class="btn amber" href="${go[0]}">${go[1]}</a>` + b;
     return `<article class="tm-al ${L.cls}">
       <div class="tm-al-h"><span class="tm-lv">${L.word}</span><a class="num mut" href="#team:alert-${a.id}">${when(a.created_at)}</a></div>
       <p class="tm-al-d">${esc(a.detail)}</p>
