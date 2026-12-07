@@ -254,7 +254,7 @@ if (typeof registerModule === "function") (function () {
     m.kits.forEach(k => { S.kits[k.name] = k; });
   }
   function fromLoad(r) {
-    return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, ver: r.version,
+    return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, also: (r.also_plu || []).map(Number), ver: r.version,
       unit_g: r.unit_g == null ? "" : +r.unit_g, units: r.units == null ? "" : +r.units, notes: r.notes || "", ins: r.instructions || "",
       kit: r.kit_name || "", variants: r.variants || [],
       lines: (r.lines || []).map(l => ({id: l.ingredient_id || "", q: +l.qty_kg, stage: l.stage || stOf(l.station_key),
@@ -397,6 +397,10 @@ if (typeof registerModule === "function") (function () {
     // פרטים
     h += `<div class="rc2-card rc2-f">
         <label class="full">שם המוצר<input id="rcname" value="${esc(c.name)}"${c.isNew ? "" : " readonly"}></label>
+        ${c.isNew ? "" : `<div class="full rc2-plus"><span class="mut">קוד מוצר</span> <span class="rc2-chip num">${esc(c.plu || "—")}</span>
+          ${(c.also || []).map(p => `<span class="rc2-chip num">${esc(p)} <button class="rc2-x" data-unplu="${esc(p)}" aria-label="הסרת הקוד">×</button></span>`).join("")}
+          <input class="num" id="rcaplu" inputmode="numeric" placeholder="קוד נוסף"><button class="rc2-b" id="rcaplub">הוספה</button>
+          <span class="mut rc2-hint">קוד נוסף = מוצר אחר שמשתמש באותו מתכון (סריקה, תיבול, ייצור)</span></div>`}
         <label>משקל יחידה (גרם)<input class="num" inputmode="decimal" data-rf="unit_g" value="${esc(c.unit_g)}"></label>
         <label>יחידות במגש<input class="num" inputmode="decimal" data-rf="units" value="${esc(c.units)}"></label>
         <label class="full">הערות (פנימי – לא מוצג לעובדים)<textarea data-rf="notes" rows="2">${esc(c.notes)}</textarea></label></div>`;
@@ -659,6 +663,16 @@ if (typeof registerModule === "function") (function () {
     });
     on("#vrbtn", vrOpen);
     on("#rhbtn", rhOpen);
+    const plink = async (plu, onOff) => {
+      try { const r = await rpc("recipe_plu_link", {p_family: c.family_id, p_plu: plu, p_on: onOff}); c.also = (r.also_plu || []).map(Number); render(); toast(onOff ? "נוסף קוד " + plu : "הוסר קוד " + plu); }
+      catch (e) { toast(e.message); }
+    };
+    on("#rcaplub", () => {
+      const el = document.getElementById("rcaplu"), v = (el && el.value || "").trim();
+      if (!/^[0-9]{1,13}$/.test(v)) { toast("קוד מוצר – ספרות בלבד"); return; }
+      plink(+v, true);
+    });
+    document.querySelectorAll("[data-unplu]").forEach(b => b.onclick = () => plink(+b.dataset.unplu, false));
   }
 
   /* ---------- שמירה (recipesave) ---------- */
