@@ -4,6 +4,9 @@
    INVC = חישובים טהורים (בלי מסך) – אותם כללים כמו בפונקציות SQL, ונבדקים ב-node (cloud/tests/inventory_calc.test.js). */
 "use strict";
 
+/* ספירת טריים (0244) – מוסתרת עד שתספור לפי שלוש השכבות (אפי 07/12, "1") */
+const FRESH_COUNT = false;
+
 const INVC = (() => {
   const r3 = v => Math.round((+v || 0) * 1000) / 1000;
   const num = s => { if (s == null || s === "") return null; const v = +String(s).replace(/,/g, ".").replace(/[^\d.\-]/g, ""); return isFinite(v) ? v : null; };
@@ -284,11 +287,13 @@ if (typeof registerModule === "function") (() => {
     const v = $("#v");
     if (id) return countRun(+id);
     v.innerHTML = head("ספירת מלאי", true) + `<div class="empty">טוען…</div>`;
-    const {data, error} = await sb.from("stock_counts").select("id,title,status,started_at,closed_at,report").eq("store_id", STORE.id).order("started_at", {ascending: false}).limit(30);
+    const {data, error} = await sb.from("stock_counts").select("id,title,status,started_at,closed_at,report" + (FRESH_COUNT ? ",mode" : "")).eq("store_id", STORE.id).order("started_at", {ascending: false}).limit(30);
     if (error) throw error;
     const open = data.filter(c => c.status === "open"), done = data.filter(c => c.status === "closed");
+    const freshOpen = open.some(c => c.mode === "fresh");
     v.innerHTML = head("ספירת מלאי", true) + `
       ${open.map(c => `<a class="row" href="#inventory:count:${c.id}"><span><b>${esc(c.title)}</b><br><span class="mut">נפתחה ${when(c.started_at)}</span></span><span class="btn amber">להמשיך לספור</span></a>`).join("")}
+      ${FRESH_COUNT && isBoss() && !freshOpen ? `<button class="btn amber mob-big inv-fr-go" id="cfresh" type="button">ספירת טריים – סריקה מהירה<br><span class="inv-sub">סורקים כל מגש, פלסטון ותפזורת – ובסוף "זה מה שיש לי עכשיו"</span></button>` : ""}
       ${isBoss() ? `<h3>ספירה חדשה</h3><div class="inv-nav">${["אחרי חגי תשרי", "אחרי פסח–שבועות", "סוף שנה 31/12", "ספירת תבלינים", "ספירת אריזות"].map(t => `<button class="btn" data-t="${t}" type="button">${t}</button>`).join("")}</div>` : ""}
       ${done.length ? `<h3>ספירות שנסגרו</h3>${done.map(c => `<a class="row" href="#inventory:gaps:${c.id}"><span>${esc(c.title)}<br><span class="mut">${when(c.closed_at)}</span></span><b>${(c.report && c.report.with_gap) || 0} פערים</b></a>`).join("")}` : ""}`;
     $$("[data-t]").forEach(b => b.onclick = async () => {
@@ -296,6 +301,10 @@ if (typeof registerModule === "function") (() => {
       try { const r = await rpc("inv_count_start", {p_store: STORE.id, p_title: t, p_reason: t, p_types: types}); location.hash = "#inventory:count:" + r.id; }
       catch (e) { toast(e.message); }
     });
+    const cf = $("#cfresh"); if (cf) cf.onclick = async () => {
+      try { const r = await rpc("inv_fresh_start", {p_store: STORE.id, p_title: null}); location.hash = "#inventory:count:" + r.id; }
+      catch (e) { toast(e.message); }
+    };
   }
   let SI = null;   // פריטי ספק (0010) לזיהוי ברקוד של קרטון
   async function supplierItems() {
@@ -324,6 +333,7 @@ if (typeof registerModule === "function") (() => {
       sb.from("stock_count_lines").select("*").eq("count_id", id).order("counted_at", {ascending: false}), overview(true)]);
     if (!c) { v.innerHTML = `<p class="mut">הספירה לא נמצאה</p>`; return; }
     if (c.status !== "open") { location.hash = "#inventory:gaps:" + id; return; }
+    if (c.mode === "fresh") return freshRun(c);
     const nm = l => (ov.find(o => o.item_type === l.item_type && String(o.item_id) === String(l.item_id)) || {}).name || l.item_id;
     v.innerHTML = head(c.title, "count") + `<div class="mob">
       <div id="cam"></div>
@@ -349,6 +359,108 @@ if (typeof registerModule === "function") (() => {
       try { camStop(); await rpc("inv_count_cancel", {p_count: id}); location.hash = "#inventory:count"; } catch (e) { toast(e.message); }
     };
   }
+  /* ---------- ספירת טריים: סריקה רציפה בלי שאלת כמות (0244) ----------
+     כל מדבקה = מגש (ק"ג מהברקוד). אותה מדבקה פעמיים → שואלים "מגש נוסף זהה?". תפזורת: שוקלים במשקל הדלפק
+     ומדפיסים מדבקה (נסרקת כרגיל), או "תפזורת" ומקלידים ק"ג. בסוף "זה מה שיש לי עכשיו" – נכון לרגע הספירה. */
+  const norm = s => String(s || "").replace(/["'״׳\s-]/g, "");
+  async function freshRun(c) {
+    const v = $("#v"); let S = {items: [], recent: [], missing: []}, pick = null;
+    v.innerHTML = head(c.title, "count") + `<div class="mob inv-fr">
+      <p class="mut">סורקים כל מגש ופלסטון – בלי להקליד כמות. רגע הספירה: <b class="num">${when(c.started_at)}</b>. מה שנארז או נמכר אחרי – נשאר מעל.</p>
+      <div id="cam"></div>
+      <div id="fmsg" class="inv-fmsg" aria-live="polite"></div>
+      <div id="fsum"></div>
+      <div class="tbar"><button class="btn" id="fbulk" type="button">+ תפזורת</button><button class="btn" id="fundo" type="button">ביטול סריקה אחרונה</button></div>
+      <h3>לפי מוצר</h3><div class="list" id="flist"></div>
+      ${isBoss() ? `<div class="tbar"><button class="btn" id="cc" type="button">ביטול הספירה</button><button class="btn amber mob-big" id="fz" type="button">זה מה שיש לי עכשיו</button></div>` : ""}</div>`;
+    const say = (html, cls) => { const m = $("#fmsg"); if (m) { m.className = "inv-fmsg " + (cls || ""); m.innerHTML = html; } };
+    const qty = x => x.unit === "unit" ? Q(x.units, "unit") : Q(x.kg, "kg");
+    const draw = () => {
+      const trays = S.items.reduce((a, x) => a + (+x.trays || 0), 0), kg = S.items.reduce((a, x) => a + (x.unit === "kg" ? +x.kg || 0 : 0), 0);
+      $("#fsum").innerHTML = `<div class="kpis"><div class="kpi"><span class="k">מגשים</span><b class="num">${trays}</b></div>
+        <div class="kpi"><span class="k">ק"ג</span><b class="num">${qn(INVC.r3(kg))}</b></div><div class="kpi"><span class="k">מוצרים</span><b class="num">${S.items.length}</b></div></div>`;
+      $("#flist").innerHTML = S.items.map(x => `<div class="row"><span>${esc(x.name)}<br><span class="mut inv-sub"><span class="num">${x.trays}</span> מגשים${+x.bulk_kg ? ` · תפזורת <span class="num">${qn(x.bulk_kg)}</span> ק"ג` : ""}${+x.late ? ` · <span class="num">${x.late}</span> כבר נכנסו אחרי רגע הספירה` : ""}</span></span><b>${qty(x)}</b></div>`).join("")
+        || `<div class="empty">עוד לא נסרק כלום</div>`;
+      const l = S.recent[0], u = $("#fundo");
+      u.disabled = !l; u.textContent = l ? `ביטול: ${l.name} ${l.src === "bulk" ? "(תפזורת)" : ""}` : "ביטול סריקה אחרונה";
+    };
+    const load = async () => { S = await rpc("inv_fresh_state", {p_count: c.id}); draw(); };
+    const scan = async (code, again) => {
+      try {
+        const r = await rpc("inv_fresh_scan", {p_count: c.id, p_code: code, p_again: !!again});
+        if (r.status === "dup") {
+          if (navigator.vibrate) navigator.vibrate([90, 60, 90]);
+          say(`<b>${esc(r.name)}</b> – המדבקה הזו כבר נסרקה (${when(r.at)}).<br><button class="btn amber" id="fagain" type="button">זה מגש נוסף זהה – לספור</button>`, "warn");
+          $("#fagain").onclick = () => scan(code, true); return;
+        }
+        if (r.status === "unknown") { say(`לא זוהה: <span class="num" dir="ltr">${esc(code)}</span>${r.plu ? ` – קוד <span class="num">${r.plu}</span> לא בקופה` : ""}. אפשר "+ תפזורת" ולבחור מוצר`, "bad"); return; }
+        say(`✓ <b>${esc(r.name)}</b> ${r.unit === "unit" ? "יחידה" : `<span class="num">${qn(r.kg)}</span> ק"ג`}${r.warn ? `<br><span class="tag warn">${esc(r.warn)}</span>` : ""}`, "ok");
+        await load();
+      } catch (e) { say(esc(e.message), "bad"); }
+    };
+    // סריקה כשחלון התפזורת פתוח = בחירת המוצר שם
+    camBox($("#cam"), code => { if (pick && $("#bq")) return pick(code); pick = null; scan(code); }, "סורקים מדבקה של מגש / פלסטון");
+    await load();
+    $("#fundo").onclick = async () => {
+      const l = S.recent[0]; if (!l) return;
+      if (!confirm(`לבטל את הסריקה: ${l.name}${l.unit === "kg" && +l.kg ? " " + qn(l.kg) + ' ק"ג' : ""}?`)) return;
+      try { await rpc("inv_fresh_undo", {p_count: c.id, p_scan: l.id}); say("הסריקה בוטלה"); await load(); } catch (e) { say(esc(e.message), "bad"); }
+    };
+    $("#fbulk").onclick = () => bulkSheet(c, f => { pick = f; }, async () => { pick = null; await load(); });
+    const cc = $("#cc"); if (cc) cc.onclick = async () => {
+      if (!confirm("לבטל את ספירת הטריים? שום דבר לא יירשם במלאי.")) return;
+      try { camStop(); await rpc("inv_count_cancel", {p_count: c.id}); location.hash = "#inventory:count"; } catch (e) { toast(e.message); }
+    };
+    const fz = $("#fz"); if (fz) fz.onclick = async () => { await load(); closeFresh(c, S); };
+  }
+  // תפזורת: בוחרים מוצר (חיפוש בשם / סריקת ברקוד המוצר) ומקלידים כמות
+  async function bulkSheet(c, setPick, done) {
+    const all = await loadProducts();
+    let sel = null;
+    openSheet(`<h3>תפזורת</h3><p class="mut">עדיף: לשקול במשקל הדלפק, להדפיס מדבקה ולסרוק אותה. או – לבחור מוצר ולכתוב כמה יש.</p>
+      <input type="search" id="bq" placeholder="שם המוצר או קוד – או לסרוק את הברקוד שלו" autocomplete="off"><div class="list" id="bl"></div>
+      <div id="bsel"></div><p class="err" id="bx"></p>`);
+    const choose = p => {
+      sel = p; const u = p.pos && p.pos.weighable === false ? "unit" : "kg";
+      $("#bl").innerHTML = ""; $("#bsel").innerHTML = `<p><b>${esc(pname(p))}</b> <span class="mut num">${p.plu}</span></p>
+        <label class="mut">כמה יש? (${U(u)})</label><input id="bk" inputmode="decimal" class="inv-bignum" autocomplete="off">
+        <button class="btn primary mob-big" id="bok" type="button">הוספה לספירה</button>`;
+      setTimeout(() => $("#bk") && $("#bk").focus(), 50);
+      const save = async () => {
+        const q = INVC.num($("#bk").value);
+        if (!(q > 0)) return $("#bx").textContent = "לכתוב כמות (יותר מ-0)";
+        try { await rpc("inv_fresh_bulk", {p_count: c.id, p_plu: p.plu, p_qty: q}); closeSheet(); setPick(null); toast("נוסף: " + pname(p)); done(); }
+        catch (e) { $("#bx").textContent = e.message; }
+      };
+      $("#bok").onclick = save; $("#bk").onkeydown = e => { if (e.key === "Enter") save(); };
+    };
+    const byCode = code => { const plu = INVC.pluOfCode(code); return all.find(p => p.barcode === String(code).trim() || (plu != null && p.plu === plu)); };
+    setPick(code => { const p = byCode(code); if (p) choose(p); else $("#bx").textContent = "לא נמצא מוצר לברקוד " + code; });
+    $("#bq").oninput = e => {
+      const q = norm(e.target.value); $("#bx").textContent = "";
+      const rows = !q ? [] : /^\d+$/.test(q) ? all.filter(p => String(p.plu).startsWith(q) || String(p.barcode || "") === q)
+        : all.filter(p => norm(pname(p)).includes(q));
+      $("#bl").innerHTML = rows.slice(0, 10).map((p, i) => `<button type="button" class="row" data-b="${i}"><span>${esc(pname(p))}</span><b class="num">${p.plu}</b></button>`).join("");
+      $$("#bl [data-b]").forEach(b => b.onclick = () => choose(rows[+b.dataset.b]));
+    };
+    $("#bq").onkeydown = e => { if (e.key === "Enter") { const p = byCode(e.target.value); if (p) choose(p); } };
+  }
+  // סגירה: טריים שלא נספרו – לאפס או להשאיר (ברירת מחדל: להשאיר)
+  function closeFresh(c, S) {
+    const miss = S.missing || [];
+    openSheet(`<h3>זה מה שיש לי עכשיו</h3>
+      <p>נספרו <b class="num">${S.items.length}</b> מוצרים. המלאי שלהם יתיישר לפי מה שנספר, נכון לרגע הספירה (<span class="num">${when(c.started_at)}</span>). מה שנארז או נמכר אחרי – נשאר מעל.</p>
+      ${miss.length ? `<h3>מוצרים טריים שלא נספרו (${miss.length})</h3><p class="mut">במערכת יש להם מלאי. לסמן את מה שבאמת אין בחנות – יתאפס. מה שלא מסומן – נשאר כמו שהוא.</p>
+        <div class="list inv-miss">${miss.map(m => `<label class="row"><span><input type="checkbox" data-z="${m.plu}"> ${esc(m.name)}</span><b>${Q(m.level, m.unit)}</b></label>`).join("")}</div>
+        <div class="tbar"><button class="btn" id="zall" type="button">לסמן הכול</button></div>` : `<p class="mut">כל הטריים שיש להם מלאי – נספרו.</p>`}
+      <p class="err" id="zx"></p><button class="btn amber mob-big" id="zok" type="button">לסגור את הספירה</button>`);
+    const za = $("#zall"); if (za) za.onclick = () => $$("[data-z]").forEach(i => { i.checked = true; });
+    $("#zok").onclick = async () => {
+      const z = $$("[data-z]").filter(i => i.checked).map(i => +i.dataset.z);
+      try { camStop(); await rpc("inv_fresh_close", {p_count: c.id, p_zero: z}); closeSheet(); ST.ov = null; location.hash = "#inventory:gaps:" + c.id; }
+      catch (e) { $("#zx").textContent = e.message; }
+    };
+  }
   function qtySheet(c, x, done) {
     openSheet(`<h3>${esc(x.name)}</h3><p class="mut">כמה יש בפועל? (${U(x.unit)})</p>
       <input id="qq" inputmode="decimal" autocomplete="off" class="inv-bignum" autofocus>
@@ -369,7 +481,10 @@ if (typeof registerModule === "function") (() => {
     const r = c.report || {gaps: []};
     const nm = g => (ov.find(o => o.item_type === g.item_type && String(o.item_id) === String(g.item_id)) || {}).name || g.item_id;
     v.innerHTML = head(c.title + " – פערים", "count") + `
-      <div class="kpis"><div class="kpi"><span class="k">נספרו</span><b>${r.lines || 0}</b></div><div class="kpi ${r.with_gap ? "warn" : ""}"><span class="k">עם פער</span><b>${r.with_gap || 0}</b></div></div>
+      <div class="kpis"><div class="kpi"><span class="k">נספרו</span><b>${r.lines || 0}</b></div><div class="kpi ${r.with_gap ? "warn" : ""}"><span class="k">עם פער</span><b>${r.with_gap || 0}</b></div>
+        ${r.trays != null ? `<div class="kpi"><span class="k">מגשים שנסרקו</span><b>${r.trays}</b></div>` : ""}</div>
+      ${c.mode === "fresh" ? `<p class="mut">נכון לרגע הספירה (<span class="num">${when(c.started_at)}</span>).${r.bulk ? ` תפזורת: <span class="num">${r.bulk}</span> שורות.` : ""}${r.late ? ` <span class="num">${r.late}</span> מגשים נכנסו למלאי אחרי רגע הספירה – לא נספרו פעמיים.` : ""}${r.zeroed ? ` <span class="num">${r.zeroed}</span> טריים שלא נספרו – אופסו.` : ""}</p>
+        ${(r.no_weight || []).length ? `<p class="tag warn">בלי משקל – לא עודכנו: ${(r.no_weight || []).map(p => esc(nm({item_type: "product", item_id: String(p)}))).join(", ")}</p>` : ""}` : ""}
       <h3>הפערים הגדולים ראשונים</h3>
       <div class="list">${(r.gaps || []).map(g => `<a class="row" href="#inventory:item:${g.item_type}:${encodeURIComponent(g.item_id)}"><span>${esc(nm(g))}<br><span class="mut inv-sub">נספרו ${qn(g.counted)} · במערכת ${qn(g.system)}${g.pct != null ? ` · ${g.pct}%` : ""}</span></span>
         <b class="num ${g.diff < 0 ? "down" : "up"}" dir="ltr">${g.diff > 0 ? "+" : ""}${qn(g.diff)} ${U(g.unit)}</b></a>`).join("") || `<div class="empty">אין פערים</div>`}</div>
@@ -483,6 +598,7 @@ if (typeof registerModule === "function") (() => {
         ${boss ? link("#profit", "רווחיות", "עלות, מחיר ומרווח") : ""}
         ${boss ? link("#profit:raw", "מה התייקר", "עלות חומרי הגלם") : ""}
         ${link("#inventory:count", "פחת ופערים", "ספירות ופערים שנמצאו")}
+        ${link("#inventory:layers", "טריים – גלם / בתהליך / מגשים", "עופות והודו טריים")}
         ${link("#inventory:wip", "בתהליך", `<span class="num">${wipL.length}</span> אצוות פתוחות`)}
       </div>
       <div class="inv-nav">
@@ -546,6 +662,99 @@ if (typeof registerModule === "function") (() => {
     $$("#nvG button").forEach(b => b.onclick = () => { N.g = b.dataset.k; $$("#nvG button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
     $$("#nvM button").forEach(b => b.onclick = () => { N.mode = b.dataset.m; $$("#nvM button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
     $("#nvQ").oninput = e => { N.q = e.target.value; draw(); };
+    draw();
+  }
+
+  /* ---------- שלוש שכבות (0245): חומר גלם / בתהליך / מגשים ---------- */
+  const K1 = v => qn(Math.round((+v || 0) * 10) / 10);
+  const hmL = iso => iso ? new Date(iso).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : "";
+  async function layers() {
+    const v = $("#v"); v.innerHTML = head("טריים – שלוש שכבות", true) + `<div class="empty">טוען…</div>`;
+    let L; try { L = await rpc("inv_layers", {p_store: STORE.id}); } catch (e) { v.innerHTML = head("טריים – שלוש שכבות", true) + `<p class="err">${esc(e.message)}</p>`; return; }
+    ST.ly = ST.ly || {q: ""};
+    const P = L.products || [], RAW = L.raw || [], RUNS = L.runs || [];
+    const tot = k => P.reduce((s, x) => s + (+x[k] || 0), 0);
+    const rawN = RAW.reduce((s, x) => s + (+x.n || 0), 0), rawKg = RAW.reduce((s, x) => s + (+x.kg || 0), 0);
+    const pname = Object.fromEntries(P.map(x => [String(x.plu), x.name]));
+    const draw = () => {
+      const q = ST.ly.q.trim();
+      const rows = P.filter(x => !q || String(x.name).includes(q) || String(x.plu).startsWith(q))
+        .sort((a, b) => (+b.raw_kg + +b.wip_kg + +b.tray_kg) - (+a.raw_kg + +a.wip_kg + +a.tray_kg));
+      $("#lyT").innerHTML = rows.map(x => `<tr><td>${esc(x.name)} <span class="mut num">${x.plu}</span></td>
+          <td class="num">${+x.raw_kg ? `~${K1(x.raw_kg)}` : "—"}</td>
+          <td class="num">${+x.wip_kg ? `~${K1(x.wip_kg)}` : "—"}</td>
+          <td class="num">${+x.tray_kg ? K1(x.tray_kg) : "—"}${+x.tray_pending_n ? `<span class="mut ly-s"> (${x.tray_pending_n} מגשים ממתינים)</span>` : ""}</td></tr>`).join("")
+        || `<tr><td colspan="4" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי בשכבות"}</td></tr>`;
+    };
+    v.innerHTML = head("טריים – שלוש שכבות", true) + `
+      <div class="kpis ih-kp">
+        <div class="kpi"><span class="k">חומר גלם</span><b>${K1(rawKg)}</b><span class="s"><span class="num">${rawN}</span> פלסטונים</span></div>
+        <div class="kpi"><span class="k">בתהליך (הערכה)</span><b>~${K1(tot("wip_kg"))}</b><span class="s"><span class="num">${RUNS.length}</span> פתוחים</span></div>
+        <div class="kpi"><span class="k">מגשים</span><b>${K1(tot("tray_kg"))}</b><span class="s">ק"ג</span></div></div>
+      <input type="search" id="lyQ" placeholder="חיפוש מוצר לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(ST.ly.q)}">
+      <div class="op-wrap"><table class="inv-t ly-t"><thead><tr><th>מוצר</th><th class="num">חומר גלם</th><th class="num">בתהליך</th><th class="num">מגשים</th></tr></thead><tbody id="lyT"></tbody></table></div>
+      <h3>בתהליך עכשיו</h3>
+      <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
+          <div><b>${esc(g.name || "")}</b> <span class="mut">${esc(g.opt || "")}</span>
+            <div class="mut ly-s">${esc(g.sup || "")}${g.worker ? " · " + esc(g.worker) : ""} · <span class="num">${hmL(g.at)}</span> · <span class="num">${g.n}</span> פלסטונים · נכנס <span class="num">${K1(g.in_kg)}</span> ק"ג</div>
+            ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname[e.plu] || e.plu)}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}</div>
+          <button class="btn" data-frz="${g.grp}" type="button">הוקפא בתפזורת</button></div>`).join("") || `<p class="mut">אין פלסטונים פתוחים בתהליך.</p>`}</div>
+      <h3>חומר גלם – פלסטונים שלא נסרקו</h3>
+      <div class="op-wrap"><table class="inv-t"><thead><tr><th>פלסטון</th><th>ספק</th><th class="num">פלסטונים</th><th class="num">ק"ג</th><th class="num">תוקף</th></tr></thead><tbody>
+        ${RAW.map(r => `<tr><td>${esc(r.fam || "")}</td><td>${esc(r.sup || "")}</td><td class="num">${r.n}</td><td class="num">${K1(r.kg)}</td><td class="num">${dm(r.ek)}</td></tr>`).join("") || `<tr><td colspan="5" class="mut">אין פלסטונים שממתינים לסריקה.</td></tr>`}</tbody></table></div>
+      <div class="inv-nav">${isBoss() ? `<a class="btn" href="#inventory:yields">ניצולת לפי תהליך, ספק ועובד</a>` : ""}</div>
+      <div class="foot"><span>חומר גלם = פלסטונים מהקבלה שעוד לא נסרקו, ובשורת המוצר – כמה צפוי לצאת מהם לפי מה שיצא בעבר.
+        בתהליך = פלסטונים שנסרקו ועוד לא נארזו, לפי הניצולת שנלמדה. מגשים = מה שבמלאי (מחסן + חנות) ומגשים מהמכונה שממתינים.</span></div>`;
+    $("#lyQ").oninput = e => { ST.ly.q = e.target.value; draw(); };
+    $$("#lyR [data-frz]").forEach(b => b.onclick = () => frozenSheet(+b.dataset.frz));
+    draw();
+  }
+
+  async function frozenSheet(grp) {
+    const prods = await loadProducts();
+    openSheet(`<h3>הוקפא בתפזורת</h3><p class="mut">המוצר הקפוא נכנס למלאי, והכמות יורדת מהפלסטון שבתהליך.</p>
+      <input type="search" id="fzQ" placeholder="המוצר הקפוא – שם או קוד" autocomplete="off"><div class="list" id="fzL"></div>
+      <div id="fzP" class="ly-s"></div>
+      <label>ק"ג <input id="fzK" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      <div class="tbar"><button class="btn" type="button" id="fzC">ביטול</button><button class="btn amber" type="button" id="fzS">רישום</button></div>`);
+    let pick = null;
+    $("#fzQ").oninput = e => {
+      const q = e.target.value.trim();
+      $("#fzL").innerHTML = q ? prods.filter(p => String(pname(p)).includes(q) || String(p.plu).startsWith(q)).slice(0, 8)
+        .map(p => `<button type="button" class="row" data-p="${p.plu}">${esc(pname(p))} <span class="mut num">${p.plu}</span></button>`).join("") : "";
+      $$("#fzL [data-p]").forEach(b => b.onclick = () => { pick = +b.dataset.p; $("#fzP").textContent = "נבחר: " + b.textContent; $("#fzL").innerHTML = ""; $("#fzK").focus(); });
+    };
+    $("#fzC").onclick = closeSheet;
+    $("#fzS").onclick = async () => {
+      const kg = +$("#fzK").value;
+      if (!pick) return toast("לבחור את המוצר הקפוא");
+      if (!(kg > 0)) return toast("לרשום כמה ק\"ג");
+      try { await rpc("inv_wip_bulk", {p_store: STORE.id, p_grp: grp, p_plu: pick, p_kg: kg, p_note: null}); closeSheet(); toast("נרשם"); layers(); }
+      catch (e) { toast(e.message); }
+    };
+  }
+
+  async function yieldsView() {
+    const v = $("#v"); v.innerHTML = head("ניצולת לפי תהליך", "layers") + `<div class="empty">טוען…</div>`;
+    const [Y, prods] = await Promise.all([rpc("inv_yields", {p_store: STORE.id}), loadProducts()]);
+    const nm = Object.fromEntries(prods.map(p => [String(p.plu), pname(p)]));
+    ST.yv = ST.yv || {by: "sup"};
+    const draw = () => {
+      const by = ST.yv.by, rows = Y.filter(y => by === "sup" ? y.who === "" : y.who !== "" && y.sup === "");
+      const P = {};
+      rows.forEach(y => { (P[y.process] = P[y.process] || {}); const k = by === "sup" ? (y.sup || "כל הספקים") : y.who; (P[y.process][k] = P[y.process][k] || []).push(y); });
+      $("#yvB").innerHTML = Object.entries(P).map(([proc, ks]) => `<h3>${esc(proc)}</h3><div class="op-wrap"><table class="inv-t"><thead><tr><th>${by === "sup" ? "ספק" : "עובד"}</th><th>תוצר</th><th class="num">ניצולת</th><th class="num">פלסטונים</th><th class="num">נכנס ק"ג</th><th class="num">דקות</th></tr></thead><tbody>
+        ${Object.entries(ks).sort((a, b) => (a[0] === "כל הספקים") - (b[0] === "כל הספקים")).map(([k, ys]) => ys.map((y, i) => `<tr class="${k === "כל הספקים" ? "mut" : ""}">
+          <td>${i ? "" : esc(k)}</td><td>${esc(nm[y.plu] || y.plu)} <span class="mut num">${y.plu}</span></td><td class="num">${qn(Math.round(+y.pct * 1000) / 10)}%</td>
+          <td class="num">${y.runs}</td><td class="num">${K1(y.in_kg)}</td><td class="num">${y.minutes != null ? qn(y.minutes) : "—"}</td></tr>`).join("")).join("")}</tbody></table></div>`).join("")
+        || `<p class="mut">עוד אין ניצולת שנלמדה.</p>`;
+    };
+    v.innerHTML = head("ניצולת לפי תהליך", "layers") + `
+      <div class="seg ih-seg" id="yvS"><button type="button" data-b="sup" class="${ST.yv.by === "sup" ? "on" : ""}">לפי ספק</button><button type="button" data-b="who" class="${ST.yv.by === "who" ? "on" : ""}">לפי עובד</button></div>
+      <div id="yvB"></div>
+      <div class="foot"><span>ניצולת = ק"ג שנארז מכל תוצר ÷ ק"ג הפלסטון, מהפלסטונים שנסגרו ב־60 הימים האחרונים. כולל רק מה שעבר במכונות האריזה או נרשם כהוקפא בתפזורת.
+        פלסטונים שנסרקו ביחד מתחלקים לפי המשקל. דקות = מהסריקה ועד המגש האחרון.</span></div>`;
+    $$("#yvS button").forEach(b => b.onclick = () => { ST.yv.by = b.dataset.b; $$("#yvS button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
     draw();
   }
 
@@ -679,6 +888,8 @@ if (typeof registerModule === "function") (() => {
       if (sub === "alerts") return alertsView();
       if (sub === "opening" && isBoss()) return opening(a);
       if (sub === "now") return nowView(a);
+      if (sub === "layers") return layers();
+      if (sub === "yields" && isBoss()) return yieldsView();
       if (sub === "list") return main();
       return home();
     }});
