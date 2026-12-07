@@ -51,6 +51,15 @@ a.rt-head .pc-h b{text-decoration:underline;text-decoration-color:var(--amber);t
 .rt-line:last-child{border-bottom:0}
 .rt-ret{font-weight:700;color:var(--bad)}
 .rt-warn{font-size:13px;color:var(--ink);border-inline-start:4px solid var(--amber);padding-inline-start:6px}
+/* "מה נכנס היום": שורה שמחכה לתיקון – כפתורי הבחירה בתוך השורה */
+.rt-line.rt-fixme{gap:6px;padding:8px;margin:2px 0;border:1px solid var(--amber);border-radius:var(--r);background:color-mix(in srgb,var(--amber) 7%,transparent)}
+.mcard.rt-fixme{border-color:var(--amber)}
+.rt-fixme .rf-sug{display:flex;flex-wrap:wrap;gap:6px}
+.rt-fixme .rf-sug .btn{min-height:44px}
+.rt-h-warn{border-inline-start:4px solid var(--amber);padding-inline-start:8px}
+.rt-recent{margin-top:6px}
+.rcv .id-tabs{margin:0 0 4px}
+.rt-recent summary{cursor:pointer;font-weight:700;padding:10px 0;min-height:44px}
 .rf-rawpick{display:grid;gap:6px;margin-top:6px;padding:10px;border:1.5px solid var(--amber);border-inline-start:6px solid var(--amber);border-radius:var(--r);background:var(--card)}
 .rf-rawpick > b{font-size:17px}
 .rf-rawpick .btn{min-height:50px;font-size:17px}
