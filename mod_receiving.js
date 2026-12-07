@@ -378,11 +378,16 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const [sub, id] = String(arg || "").split("~");
     V().innerHTML = `<div class="mob rcv"><div class="empty">טוען…</div></div>`;
     await load(true);
+    // "מה נכנס היום" (אפי 07/12) = היום + בדיקת סוף יום + לא נכנס למלאי. הכתובות הישנות מפנות אליו (קישורים והתראות קיימים)
     if (sub === "today") return todayView($(".rcv"), id);     // 0131: פתוח גם למי שיש לו רק "הסחורה שהתקבלה היום" (השרת בודק)
+    if (sub === "check" || sub === "more") { history.replaceState(null, "", "#receiving:today"); return todayView($(".rcv"), null); }
+    if (sub === "link") { history.replaceState(null, "", "#receiving:today"); return todayView($(".rcv"), null, "link"); }
     if (!D.me.can) { V().innerHTML = `<div class="mob rcv"><h2>קבלת סחורה</h2><p class="mob-note">אין לך הרשאה לקבלת סחורה. הבעלים יכול להוסיף אותה במסך ההרשאות.</p></div>`; return; }
     const box = $(".rcv");
-    const go = {"": flowStart, more: home, new: newDoc, form: () => docForm(box, null), carton: () => carton(box, id), nolabel: () => noLabel(box, id), doc: () => docView(box, id),
-      check: () => dayCheck(box), admin: () => admin(box, id || "sup"), labels: () => labels(box), link: () => linkItems(box)}[sub || ""];
+    // new / form / nolabel (המסכים הישנים) → הקבלה עצמה
+    if (sub === "new" || sub === "form" || sub === "nolabel") history.replaceState(null, "", "#receiving");
+    const go = {"": flowStart, carton: () => carton(box, id), doc: () => docView(box, id),
+      admin: () => admin(box, id || "sup"), labels: () => labels(box)}[sub || ""];
     if (!go) return flowStart(box);
     return go(box);
   }
@@ -393,6 +398,12 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
      ===================================================================================== */
   let F = null;                                     // מצב הקבלה הנוכחית (נשמר עד השליחה)
   const uuidv4 = () => (crypto.randomUUID ? crypto.randomUUID() : "x" + Date.now().toString(16) + Math.random().toString(16).slice(2));
+  /* 0134f (אפי 07/12): למה הטופס מחכה לחתימה – או שנחתם במילוי כי הממלא מנהל/בעלים */
+  const signLine = fe => !fe ? ""
+    : fe.status === "signed" && /^נחתם במילוי/.test(fe.sign_note || "") ? "<p>נחתם – מילאת כמנהל, אין צורך בחתימה נוספת.</p>"
+    : fe.status !== "submitted" ? ""
+    : fe.has_deviation ? "<p>ממתין לחתימת מנהל – בגלל החריגה צריך לכתוב פעולה מתקנת ולחתום.</p>"
+    : "<p>ממתין לחתימת מנהל – מי שמילא את הטופס אינו מנהל.</p>";
   const isoToday = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const photoPath = () => `${STORE.tenant_id}/${STORE.id}/${isoToday().slice(0, 7)}/${uuidv4()}.jpg`;
   async function recvTemplates() {
@@ -483,10 +494,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       ${F.pages.length ? `<p class="rf-job mut rf-sm" id="fjs">${jobLine()}</p>` : ""}
       <div class="pc-top"><input type="search" id="fq" placeholder="חיפוש ספק" autocomplete="off" aria-label="חיפוש ספק"></div>
       <div class="mob-list" id="fl"></div>
-      ${D.me.admin ? `<div class="rf-more"><a href="#receiving:check" class="${open ? "rf-warn" : ""}">סוף יום${open ? ` (<span class="num">${open}</span>)` : ""}</a>
+      ${D.me.admin ? `<div class="rf-more"><a href="#receiving:today" class="${open + (stuck || []).length ? "rf-warn" : ""}">מה נכנס היום${open + (stuck || []).length ? ` (<span class="num">${open + (stuck || []).length}</span> לטיפול)` : ""}</a>
         <a href="#receiving:labels" class="${labelsN ? "rf-warn" : ""}">מדבקות${labelsN ? ` (<span class="num">${labelsN}</span>)` : ""}</a>
-        ${(stuck || []).length ? `<a href="#receiving:link" class="rf-warn">לא במלאי (<span class="num">${stuck.length}</span>)</a>` : ""}
-        <a href="#receiving:admin">ספקים</a><a href="#receiving:more">עוד</a></div>` : ""}`;
+        <a href="#receiving:admin">ספקים</a></div>` : ""}`;
     box.prepend(rfBack("צילום", () => flowDocs(box)));
     keep("sup");
     const kinds =s => formsOf(s).map(c => tplOf(c).short.replace(/^קבלת (סחורה )?/, "")).join(" · ") || "לבחור טופס";
@@ -575,7 +585,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <label class="btn mob-big rf-add">+ צילום דף<input type="file" accept="image/*" capture="environment" id="fpc" hidden></label>
       <label class="link rcv-pages">לבחור מהגלריה<input type="file" accept="image/*,application/pdf" multiple id="fpg" hidden></label>
       <button class="btn amber mob-big" type="button" id="fgo3">המשך</button>
-      ${F.pages.length ? "" : `<a class="btn ghost mob-big rf-today" href="#receiving:today">הסחורה שהתקבלה היום</a>`}`;
+      ${F.pages.length ? "" : `<a class="btn ghost mob-big rf-today" href="#receiving:today">מה נכנס היום</a>`}`;
     if (F.job) box.prepend(rfBack("ספק", () => flowPickSupplier(box)));
     const draw = () => {
       $("#ft").innerHTML = F.pages.map((p, i) => `<span class="rf-th"><img src="${p.url}" alt="דף ${i + 1}"><b class="num">${i + 1}</b>${p.path ? "" : `<i class="rf-up">מעלה…</i>`}
@@ -1310,7 +1320,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       // 1. הטופס (רשומת הבטיחות). בשליחה חוזרת אחרי תקלה – לא שולחים שוב מה שכבר נשמר
       if (!F.fe) {
         const {data: fe0, error: fe1} = await sb.from("form_entries").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, template_id: F.form.id,
-          for_date: isoToday(), answers, client_id: F.client_id}).select("id,no,has_deviation,status").single();
+          for_date: isoToday(), answers, client_id: F.client_id}).select("id,no,has_deviation,status,sign_note").single();
         if (fe1 && !/duplicate|unique/i.test(fe1.message || "")) throw fe1;
         F.fe = fe0 || {id: null};
         keep();                                  // הטופס נשמר – אם השליחה תיעצר כאן, ההמשך מהטיוטה לא ישלח אותו שוב
@@ -1338,7 +1348,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       }
       if (att && att.receipt_id) F.rid = att.receipt_id;
       const head = `<h2>נשלח</h2><div class="mob-note"><b>הטופס נשמר${fe ? ` · מספר <span class="num">${fe.no}</span>` : ""}.</b>
-        ${fe && fe.has_deviation ? "<p><b>נרשמה חריגה ונשלחה התראה למנהל</b></p>" : ""}${fe && fe.status === "submitted" ? "<p>ממתין לחתימת מנהל.</p>" : ""}`;
+        ${fe && fe.has_deviation ? "<p><b>נרשמה חריגה ונשלחה התראה למנהל</b></p>" : ""}${signLine(fe)}`;
       const rid = F.rid, nc = cartons.length;
       const msg = F.rid ? `<p>הקבלה נקלטה: <span class="num">${F.lines.length}</span> שורות${nc ? `, <span class="num">${nc}</span> קרטונים` : ""}${att && att.cartons_left ? ` (<span class="num">${att.cartons_left}</span> לא שויכו – המנהל ישייך)` : ""}.</p>`
         : !F.job ? (F.pages.length ? "<p>התעודה לא נקראה – הצילומים נשמרו בטופס.</p>" : "") + (nc ? `<p><span class="num">${nc}</span> קרטונים נשמרו לשיוך של המנהל.</p>` : "")
@@ -1352,74 +1362,6 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     }
   }
   /* ---------- בית ---------- */
-  async function home(box) {
-    box = box || $(".rcv");
-    const [{data: docs}, chk] = await Promise.all([
-      sb.from("receipts").select("id,supplier_id,doc_type,doc_no,status,source,received_at,matched_invoice_id,goods,receipt_lines(count)")
-        .eq("store_id", STORE.id).gte("received_at", today0()).order("received_at", {ascending: false}),
-      rpc("receiving_day_check", {p_store_id: STORE.id}).catch(() => null)]);
-    const open = RCV.openCount(chk);
-    const unl = (D.items || []).filter(i => i.active && !i.raw_material_id).length;
-    const stuck = D.me.admin ? await rpc("receiving_unlinked", {p_store_id: STORE.id}).catch(() => []) : [];
-    box.innerHTML = `<h2>קבלת סחורה</h2>
-      <div class="cubes">
-        <a class="cube" href="#receiving:new">${ICONS.doc}<b>קליטה חדשה</b><span>צילום תעודה, בחירה מהרשימה או הקלדה</span></a>
-        <a class="cube" href="#receiving:carton">${ICONS.scan}<b>סריקת קרטון</b><span>ברקוד הקרטון – משקל, תוקף ומנה</span></a>
-      </div>
-      <div class="rcv-row2">
-        <a class="btn ghost mob-big" href="#receiving:nolabel">קרטון בלי מדבקה</a>
-        <a class="btn ${open ? "amber" : "ghost"} mob-big" href="#receiving:check">בדיקת סוף יום${open ? ` <span class="num">(${open})</span>` : ""}</a>
-      </div>
-      ${(stuck || []).length ? `<a class="btn amber mob-big" href="#receiving:link">לא נכנס למלאי – לקשר לחומר גלם <span class="num">(${stuck.length})</span></a>` : ""}
-      ${D.me.admin ? `<div class="rcv-row2">
-        <a class="btn ghost" href="#receiving:labels">מדבקות לאישור${chk && chk.pending_labels ? ` <span class="num">(${chk.pending_labels})</span>` : ""}</a>
-        <a class="btn ghost" href="#receiving:admin">ספקים וחומרי גלם${unl ? ` <span class="num">(${unl} לקישור)</span>` : ""}</a></div>` : ""}
-      <h3>היום</h3>
-      <div class="mob-list">${(docs || []).map(docRow).join("") || `<div class="empty">עוד לא נקלטה סחורה היום</div>`}</div>`;
-  }
-  function docRow(r) {
-    const n = (r.receipt_lines && r.receipt_lines[0] && r.receipt_lines[0].count) || 0;
-    const kind = r.doc_no == null ? "קרטונים בלי תעודה" : (r.doc_type === "invoice" ? "חשבונית " : "תעודה ") + r.doc_no;
-    const st = r.status === "draft" ? `<span class="tag warn">טיוטה – לא נקלטה</span>`
-      : r.doc_no == null ? `<span class="tag warn">חסרה תעודה</span>`
-      : r.doc_type === "delivery" && !r.matched_invoice_id ? `<span class="tag">ממתינה לחשבונית</span>`
-      : r.doc_type === "delivery" ? `<span class="tag ok">הותאמה חשבונית</span>` : r.goods ? "" : `<span class="tag">מחירים לתעודה</span>`;
-    return `<a class="mcard rcv-doc" href="#receiving:doc~${r.id}"><span class="pc-h"><b>${esc(supName(r.supplier_id))}</b><span class="num">${when(r.received_at)}</span></span>
-      <span>${esc(kind)} · <span class="num">${n}</span> שורות</span>${st}</a>`;
-  }
-
-  /* ---------- קליטה חדשה: שלוש דרכים ---------- */
-  function newDoc(box) {
-    box.innerHTML = `${back()}<h2>קליטה חדשה</h2>
-      <label class="cube rcv-photo">${ICONS.camera}<b>צילום תעודה</b><span>המערכת קוראת את התעודה – בודקים ומאשרים</span>
-        <input type="file" accept="image/*,application/pdf" capture="environment" id="rph" hidden></label>
-      <label class="link rcv-pages">תעודה של כמה עמודים? לבחור את הצילומים מהגלריה
-        <input type="file" accept="image/*,application/pdf" multiple id="rpm" hidden></label>
-      <div class="rcv-row2"><button class="btn ghost mob-big" id="rlist" type="button">בחירה מהרשימה</button>
-        <button class="btn ghost mob-big" id="rman" type="button">הקלדה</button></div>
-      <p class="cloud-wait">הצילום נשלח לפענוח ולא נשמר. אם אין פענוח – ממשיכים בהקלדה.</p>`;
-    $("#rman").onclick = () => docForm(box, {source: "manual"});
-    $("#rlist").onclick = () => pickSupplier(box, sid => docForm(box, {source: "manual", supplier_id: sid, fromList: true}));
-    $("#rph").onchange = $("#rpm").onchange = async e => {
-      const fs = [...(e.target.files || [])].slice(0, 5); if (!fs.length) return;
-      if (e.target.files.length > 5) toast("נקראים 5 העמודים הראשונים");
-      box.innerHTML = `${back()}<h2>קליטה חדשה</h2><div class="empty">קורא את התעודה${fs.length > 1 ? ` (<span class="num">${fs.length}</span> עמודים)` : ""}… זה לוקח כחצי דקה</div>`;
-      let model = {source: "photo"};
-      try {
-        const images = await Promise.all(fs.map(async f => f.type === "application/pdf"
-          ? {data: await fileB64(f), media_type: "application/pdf"} : {data: await shrink(f), media_type: "image/jpeg"}));
-        let {data, error} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, images}});
-        if (error && !data && error.context && typeof error.context.json === "function") data = await error.context.json().catch(() => null);  // 4xx/5xx – ההודעה מהשרת
-        if (!data || !data.ok) { toast((data && data.message) || "הפענוח לא זמין כרגע – ממשיכים בהקלדה"); model.source = "manual"; }
-        else {
-          const p = RCV.normalizeParsed(data.doc), s = RCV.matchSupplier(p, D.sup);
-          Object.assign(model, p, {supplier_id: s ? s.id : null, parsed: true});
-          if (p.unreadable) toast("לא קריא: " + p.unreadable);
-        }
-      } catch (err) { toast("הפענוח נכשל – ממשיכים בהקלדה"); model.source = "manual"; }
-      docForm(box, model);
-    };
-  }
   const fileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
   /* מקטין לפני שליחה (עד 1800 פיקסלים, JPEG) – מהיר יותר ופחות נתונים */
   async function shrink(f) {
@@ -1649,48 +1591,6 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     pickSupplier(out, sid => { if (!sid) return toast("ספק חדש – לשלוח לאישור"); draw(D.items.filter(i => i.supplier_id === sid)); }, "מאיזה ספק?", true);
   }
 
-  /* ---------- קרטון בלי מדבקה: ספק + מוצר + משקל מוערך, בלי צילום ---------- */
-  function noLabel(box, receiptId) {
-    pickSupplier(box, sid => {
-      if (!sid) return toast("לבחור ספק מהרשימה (ספק חדש – דרך קליטה חדשה)");
-      const items = D.items.filter(i => i.supplier_id === sid && i.active);
-      box.innerHTML = `${back()}<h2>קרטון בלי מדבקה</h2><p class="mut" style="margin:0">${esc(supName(sid))}</p><div id="nl"></div>`;
-      pickItem($("#nl"), items, it => {
-        $("#nl").innerHTML = `<form class="pcard" id="nf"><b class="pc-n">${esc(it.doc_name)}</b>
-          <label>משקל מוערך (ק"ג)<input id="nkg" inputmode="decimal" class="num" required></label>
-          <label>יחידות / קרטונים<input id="nun" inputmode="decimal" class="num" value="1"></label>
-          <label>הערה<input id="nnote" placeholder="למשל: המדבקה נקרעה"></label>
-          <button class="btn amber mob-big" type="submit">קליטה</button></form>`;
-        $("#nf").onsubmit = async e => {
-          e.preventDefault();
-          try {
-            await rpc("receiving_add_carton", {p_store_id: STORE.id, p: {receipt_id: receiptId || null, supplier_id: sid, supplier_item_id: it.id,
-              qty_kg: $("#nkg").value, units: $("#nun").value, estimated: true, notes: $("#nnote").value}});
-            toast("נקלט (משקל מוערך)"); location.hash = "#receiving";
-          } catch (e2) { fail(e2); }
-        };
-      });
-    }, "קרטון בלי מדבקה – מאיזה ספק?");
-  }
-
-  /* ---------- בדיקת סוף יום ---------- */
-  async function dayCheck(box) {
-    const c = await rpc("receiving_day_check", {p_store_id: STORE.id});
-    const sec = (title, rows, empty) => `<h3>${title}</h3><div class="mob-list">${rows.join("") || `<p class="ok-msg">${empty}</p>`}</div>`;
-    const a = (id, b, s) => `<a class="mcard" href="#receiving:doc~${id}"><b>${b}</b><span class="mut">${s}</span></a>`;
-    box.innerHTML = `${back()}<h2>בדיקת סוף יום</h2><p class="mut" style="margin:0">מה עוד לא נסגר – <span class="num">${esc(String(c.day).split("-").reverse().join("/"))}</span></p>
-      ${sec("קרטונים בלי תעודה", c.cartons_no_doc.map(x => a(x.receipt_id, esc(x.supplier), `<span class="num">${x.cartons}</span> קרטונים · ${kg(x.kg)} – לקלוט את התעודה כשתגיע`)), "אין")}
-      ${sec("תעודה שצולמה ולא נקלטה", c.drafts.map(x => a(x.receipt_id, esc(x.supplier), `${x.doc_type === "invoice" ? "חשבונית" : "תעודה"} <span class="num">${esc(x.doc_no || "")}</span> · ${when(x.at)}`)), "אין")}
-      ${sec("תעודות משלוח שעוד לא קיבלו חשבונית", c.no_invoice.map(x => a(x.receipt_id, esc(x.supplier), `תעודה <span class="num">${esc(x.doc_no)}</span> · לפני <span class="num">${x.days}</span> ימים`)), "הכול הותאם")}
-      <h3>עוד</h3><div class="mob-list">
-        ${c.pending_labels ? `<a class="mcard" href="#receiving:labels"><b>מדבקות שממתינות לאישור: <span class="num">${c.pending_labels}</span></b></a>` : ""}
-        ${c.unlinked_items ? `<a class="mcard" href="#receiving:admin~items"><b>פריטי ספק בלי חומר גלם: <span class="num">${c.unlinked_items}</span></b><span class="mut">בלי קישור הם לא נכנסים למלאי ולעלויות</span></a>` : ""}
-        ${c.not_in_stock ? `<div class="mcard"><b>שורות שעוד לא נכנסו למלאי: <span class="num">${c.not_in_stock}</span></b>${D.me.admin ? `<button class="btn ghost" id="sync" type="button">לנסות שוב</button>` : ""}</div>` : ""}
-        ${!c.pending_labels && !c.unlinked_items && !c.not_in_stock ? `<p class="ok-msg">אין</p>` : ""}</div>`;
-    const s = $("#sync");
-    if (s) s.onclick = async () => { try { const r = await rpc("receiving_sync_stock_moves", {p_store_id: STORE.id}); toast(`נכנסו ${r.moved} · נשארו ${r.left}`); dayCheck(box); } catch (e) { fail(e); } };
-  }
-
   /* ---------- מדבקות לאישור (מנהל מחסן / מנהל) ---------- */
   async function labels(box) {
     if (!D.me.admin) { box.innerHTML = `${back()}<p class="mob-note">אישור מדבקות – למנהל המחסן ולמנהל.</p>`; return; }
@@ -1701,7 +1601,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const {data: cs} = await sb.from("receipt_cartons").select("id,carton_barcode,qty_kg,lot,expires_on,produced_on,label_photo,label_parse,created_at,receipt_line_id,receipt_lines(supplier_item_id,name_on_doc,code,receipts(supplier_id,store_id))")
       .eq("label_pending", true).order("created_at");
     const crows = (cs || []).filter(c => c.receipt_lines && c.receipt_lines.receipts && c.receipt_lines.receipts.store_id === STORE.id);
-    box.innerHTML = `${back("", "קבלת סחורה")}<h2>מדבקות לאישור</h2>
+    // מסך אחד עם "מדבקות לזיהוי" של הייצור (#production:id, אפי 07/12) – פס לשוניות זהה בשני המסכים
+    const pn = await rpc("pscan_pending", {p_store: STORE.id}).then(x => (x || []).length, () => null);
+    const mine = rows.length + crows.length;
+    box.innerHTML = `${back("", "קבלת סחורה")}<h2>מדבקות לזיהוי</h2>
+      ${pn == null ? "" : `<div class="seg id-tabs"><button type="button" class="on">מהקבלה${mine ? ` <span class="num">(${mine})</span>` : ""}</button><button type="button" data-go="#production:id">מהייצור${pn ? ` <span class="num">(${pn})</span>` : ""}</button></div>`}
       <div class="mob-list">${crows.map(c => { const lp = c.label_parse || {}, ln = c.receipt_lines;
         return `<button class="mcard" type="button" data-c="${c.id}"><span class="pc-h"><b>${esc(supName(ln.receipts.supplier_id))}</b><span class="num">${when(c.created_at)}</span></span>
           <span>${esc((itemOf(ln.supplier_item_id) || {}).doc_name || ln.name_on_doc || "")}</span>${parsedLine(lp.parsed)}
@@ -1712,6 +1616,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         ${rows.length || crows.length ? "" : `<p class="ok-msg">אין מדבקות שממתינות</p>`}</div>`;
     $$("[data-l]").forEach(b => b.onclick = () => labelOne(box, rows.find(x => x.id === b.dataset.l)));
     $$("[data-c]").forEach(b => b.onclick = () => cartonLabelOne(box, crows.find(x => x.id === b.dataset.c)));
+    $$(".id-tabs [data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
   }
   /* מדבקה שצולמה בקבלה: התמונה, מה שנקרא, והמבנה שהוצע → אישור אחד */
   async function cartonLabelOne(box, c) {
@@ -1720,7 +1625,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (c.label_photo) { const {data} = await sb.storage.from("safety").createSignedUrl(c.label_photo, 900); url = (data && data.signedUrl) || ""; }
     const items = D.items.filter(i => i.supplier_id === sid);
     const r = lp.rule;
-    box.innerHTML = `${back("labels", "מדבקות לאישור")}<h2>מדבקה חדשה</h2>
+    box.innerHTML = `${back("labels", "מדבקות לזיהוי")}<h2>מדבקה חדשה</h2>
       ${url ? `<img src="${esc(url)}" alt="צילום המדבקה" class="rf-lbl">` : ""}
       <dl class="facts"><dt>ספק</dt><dd>${esc(supName(sid))}</dd><dt>שורה בתעודה</dt><dd>${esc(ln.name_on_doc || ln.code || "")}</dd>
         <dt>ברקוד</dt><dd class="num" style="overflow-wrap:anywhere">${esc(lp.raw || c.carton_barcode || "לא נקרא")}</dd>
@@ -1743,7 +1648,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   function labelOne(box, l) {
     const lp = l.label_parse || {}, p = lp.parsed || {}, raw = l.carton_barcode || lp.raw || "", sid = l.receipts.supplier_id;
     const items = D.items.filter(i => i.supplier_id === sid);
-    box.innerHTML = `${back("labels", "מדבקות לאישור")}<h2>זיהוי מדבקה</h2>
+    box.innerHTML = `${back("labels", "מדבקות לזיהוי")}<h2>זיהוי מדבקה</h2>
       <dl class="facts"><dt>ספק</dt><dd>${esc(supName(sid))}</dd><dt>ברקוד</dt><dd class="num" style="overflow-wrap:anywhere">${esc(raw)}</dd>
         ${l.notes ? `<dt>העובד כתב</dt><dd>${esc(l.notes)}</dd>` : ""}</dl>
       <form id="lf2" class="rcv-form">
@@ -1794,12 +1699,13 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* ---------- ניהול: ספקים / חומרי גלם / פריטי ספק ---------- */
   function admin(box, tab) {
     if (!D.me.admin) { box.innerHTML = `${back()}<p class="mob-note">ניהול ספקים וחומרי גלם – לבעלים, למנהל ולמנהל המחסן.</p>`; return; }
-    const tabs = [["sup", "ספקים"], ["raw", "חומרי גלם"], ["items", "פריטי ספק"]];
-    box.innerHTML = `${back()}<h2>ספקים וחומרי גלם</h2>
+    // מסך אחד עם "ספקים והזמנות" של המלאי (#inventory:rules, אפי 07/12): הלשונית "הזמנות" פותחת אותו, ושם אותו פס לשוניות
+    const tabs = [["sup", "ספקים"], ["raw", "חומרי גלם"], ["items", "פריטי ספק"], ["orders", "הזמנות"]];
+    box.innerHTML = `${back()}<h2>ספקים, חומרי גלם והזמנות</h2>
       <div class="seg">${tabs.map(([k, t]) => `<button type="button" data-t="${k}" class="${k === tab ? "on" : ""}">${t}</button>`).join("")}</div>
       <div class="pc-top"><input type="search" id="aq" placeholder="חיפוש" autocomplete="off" aria-label="חיפוש"></div>
       <div id="al" class="mob-list"></div>`;
-    $$(".rcv .seg button").forEach(b => b.onclick = () => { location.hash = "#receiving:admin~" + b.dataset.t; });
+    $$(".rcv .seg button").forEach(b => b.onclick = () => { location.hash = b.dataset.t === "orders" ? "#inventory:rules" : "#receiving:admin~" + b.dataset.t; });
     const draw = () => {
       const q = $("#aq").value.trim(), has = s => !q || String(s || "").includes(q);
       let h = "";
@@ -1901,62 +1807,126 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       upsert("raw_materials", id, {name: $("#ern").value.trim(), category: cat, unit, storage, sold_direct: $("#erd").checked, pos_plu: plu ? +plu : null, active: $("#era").checked}, done);
     };
   }
-  /* 0131 (בקשת יאיר, אפי 06/12): הסחורה שהתקבלה ביום – לפי סדר הקבלה, ולכל קבלה מה התקבל */
-  async function todayView(box, day) {
+  /* "מה נכנס היום" (אפי 07/12 – סדר במסכים): מסך אחד במקום שלושה – הסחורה שהתקבלה ביום (0131), בדיקת סוף יום ו"לא נכנס למלאי" (0128).
+     שורה שלא קושרה מתקנים במקום (חומר גלם / נמכר בחנות / פיקדון / חדש). למטה – מה חסר: קרטונים בלי תעודה, טיוטות, חשבוניות.
+     עובד עם הרשאת "הסחורה שהתקבלה היום" בלבד – רואה רק את הקבלות (בלי תיקון ובלי "מה חסר"). focus="link" – גלילה לתיקון הראשון (קישורים ישנים / התראה) */
+  async function todayView(box, day, focus) {
     const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const shift = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return iso(d); };
     const todayIso = iso(new Date()), d0 = /^\d{4}-\d{2}-\d{2}$/.test(day || "") ? day : todayIso;
-    box.innerHTML = `<h2>הסחורה שהתקבלה</h2><div class="empty">טוען…</div>`;
-    let res;
-    try { res = await rpc("receiving_today", {p_store_id: STORE.id, p_day: d0}); }
-    catch (e) { box.innerHTML = `<h2>הסחורה שהתקבלה</h2><p class="mob-note">${/הרשאה/.test(e.message || "") ? "אין לך הרשאה למסך הזה. הבעלים יכול להוסיף אותה במסך ההרשאות (\"הסחורה שהתקבלה היום\")." : esc(e.message || "")}</p>`; return; }
+    const TITLE = "מה נכנס היום";
+    if (!box.querySelector(".rt-day")) box.innerHTML = `<h2>${TITLE}</h2><div class="empty">טוען…</div>`;
+    const adm = !!D.me.admin;
+    let res, chk = null, unl = [], lineItems = {};
+    try {
+      [res, chk, unl] = await Promise.all([
+        rpc("receiving_today", {p_store_id: STORE.id, p_day: d0}),
+        adm ? rpc("receiving_day_check", {p_store_id: STORE.id, p_day: d0}).catch(() => null) : null,
+        adm ? rpc("receiving_unlinked", {p_store_id: STORE.id}).catch(() => []) : []]);
+    } catch (e) { box.innerHTML = `<h2>${TITLE}</h2><p class="mob-note">${/הרשאה/.test(e.message || "") ? "אין לך הרשאה למסך הזה. הבעלים יכול להוסיף אותה במסך ההרשאות (\"הסחורה שהתקבלה היום\")." : esc(e.message || "")}</p>`; return; }
     const rs = res.receipts || [], d = res.day || d0, isToday = d === todayIso;
+    unl = unl || [];
+    const unlById = {}; unl.forEach(i => { unlById[i.id] = i; });
+    // לכל שורה – פריט הספק (לפי סדר השורות בקבלה), כדי לתקן במקום
+    if (adm && rs.length && unl.length) {
+      const {data: ls} = await sb.from("receipt_lines").select("receipt_id,line_no,supplier_item_id").in("receipt_id", rs.map(r => r.id)).order("line_no");
+      (ls || []).forEach(l => { (lineItems[l.receipt_id] = lineItems[l.receipt_id] || []).push(l.supplier_item_id); });
+    }
     const hm = s => new Date(s).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"});
     const dayHe = new Date(d + "T12:00:00").toLocaleDateString("he-IL", {weekday: "long", day: "2-digit", month: "2-digit"});
     const sups = [...new Set(rs.map(r => r.supplier))];
     const qty = l => [l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : "", l.units != null ? qn(l.units) + " יח'" : ""].filter(Boolean).join(" · ");
-    const lineHtml = l => { const ret = (String(l.notes || "").match(/הוחזר[^·]*/) || [])[0];
-      return `<div class="rt-line"><span class="pc-h"><b>${esc(l.name)}</b><span class="num">${esc(qty(l))}</span></span>
+    const shown = new Set();                      // פריט שמופיע בכמה שורות – כפתורי התיקון פעם אחת
+    const lineHtml = (l, item) => { const ret = (String(l.notes || "").match(/הוחזר[^·]*/) || [])[0];
+      const u = item && unlById[item];
+      const fix = u && !shown.has(u.id) ? (shown.add(u.id), fixHtml(u, true)) : u ? `<span class="rt-warn">לא במלאי – התיקון בשורה הקודמת של הפריט</span>` : "";
+      return `<div class="rt-line${u ? " rt-fixme" : ""}"><span class="pc-h"><b>${esc(l.name)}</b><span class="num">${esc(qty(l))}</span></span>
         <span class="mut rf-sm">${[l.expires_on && "תוקף " + dmyS(l.expires_on), l.produced_on && "ייצור " + dmyS(l.produced_on), l.lot && "מנה " + esc(l.lot),
           l.cartons ? `<span class="num">${l.cartons}</span> קרטונים` : ""].filter(Boolean).join(" · ")}</span>
         ${ret ? `<span class="rt-ret">${esc(ret.trim())}</span>` : ""}
         ${l.deposit ? `<span class="mut rf-sm">פיקדון – לא נכנס למלאי</span>`
           : l.sale ? `<span class="mut rf-sm">למכירה בחנות: ${esc(l.sale)}${l.in_stock ? " ✓" : " – עוד לא נכנס למלאי"}</span>`
+          : fix ? fix
           : !l.in_stock ? `<span class="rt-warn">${l.raw ? "עוד לא נכנס למלאי" : "לא במלאי – לא מקושר לחומר גלם"}</span>` : ""}</div>`; };
     const recHtml = r => { const head = `<span class="pc-h"><b>${esc(r.supplier)}</b><span class="num">${hm(r.at)}</span></span>
         <span class="mut">${r.who ? "קיבל: " + esc(r.who) + " · " : ""}${r.doc_type === "invoice" ? "חשבונית" : "תעודה"} ${r.doc_no ? `<span class="num">${esc(r.doc_no)}</span>` : "– בלי מסמך"}${r.form_no ? ` · טופס <span class="num">${r.form_no}</span>` : ""}</span>`;
+      const its = lineItems[r.id] || [];
       return `<div class="rt-rec">${D.me.can ? `<a class="rt-head" href="#receiving:doc~${r.id}">${head}</a>` : `<div class="rt-head">${head}</div>`}
-        ${r.lines.length ? r.lines.map(lineHtml).join("") : `<span class="mut rf-sm">בלי שורות (קרטונים בלבד או תעודה שלא נקראה)</span>`}</div>`; };
-    box.innerHTML = `${D.me.can ? back() : ""}<h2>הסחורה שהתקבלה</h2>
+        ${r.lines.length ? r.lines.map((l, k) => lineHtml(l, its[k])).join("") : `<span class="mut rf-sm">בלי שורות (קרטונים בלבד או תעודה שלא נקראה)</span>`}</div>`; };
+    const recs = rs.map(recHtml).join("");
+    // פריטים שלא נכנסו למלאי מקבלות של ימים אחרים – בראש המסך (רק ביום של היום)
+    const older = isToday ? unl.filter(i => !shown.has(i.id)) : [];
+    const a = (id, b, s) => `<a class="mcard" href="#receiving:doc~${id}"><b>${b}</b><span class="mut">${s}</span></a>`;
+    const miss = chk ? [
+      ...(chk.cartons_no_doc || []).map(x => a(x.receipt_id, "קרטונים בלי תעודה – " + esc(x.supplier), `<span class="num">${x.cartons}</span> קרטונים · ${kg(x.kg)} – לקלוט את התעודה כשתגיע`)),
+      ...(chk.drafts || []).map(x => a(x.receipt_id, "טיוטה – " + esc(x.supplier), `${x.doc_type === "invoice" ? "חשבונית" : "תעודה"} <span class="num">${esc(x.doc_no || "")}</span> צולמה ולא נקלטה · ${when(x.at)}`)),
+      ...(chk.no_invoice || []).map(x => a(x.receipt_id, "חסרה חשבונית – " + esc(x.supplier), `תעודה <span class="num">${esc(x.doc_no)}</span> · לפני <span class="num">${x.days}</span> ימים`)),
+      chk.pending_labels ? `<a class="mcard" href="#receiving:labels"><b>מדבקות שממתינות לזיהוי: <span class="num">${chk.pending_labels}</span></b></a>` : "",
+      chk.not_in_stock && !unl.length ? `<div class="mcard"><b>שורות מקושרות שעוד לא נכנסו למלאי: <span class="num">${chk.not_in_stock}</span></b><button class="btn ghost" id="sync" type="button">לנסות שוב</button></div>` : ""
+    ].filter(Boolean) : [];
+    box.innerHTML = `${D.me.can ? back() : ""}<h2>${TITLE}</h2>
       <div class="rt-day"><button class="btn ghost" type="button" id="rtp">→ יום קודם</button><b>${isToday ? "היום, " : ""}${esc(dayHe)}</b>
         ${isToday ? `<span></span>` : `<button class="btn ghost" type="button" id="rtn">יום הבא ←</button>`}</div>
+      ${older.length ? `<h3 class="rt-h-warn">לא נכנס למלאי – מימים קודמים <span class="num">(${older.length})</span></h3>
+        <p class="mut rf-sm" style="margin:0">הסחורה נקלטה, אבל עוד לא ידוע מה היא. בוחרים – והכמות נכנסת למלאי מיד. פעם אחת לכל פריט.</p>
+        <div class="mob-list">${older.map(i => `<div class="mcard rt-fixme"><span class="pc-h"><b>${esc(i.doc_name)}</b><span class="num">${esc(i.code || "")}</span></span>
+          <span class="mut">${esc(supName(i.supplier_id))} · <span class="num">${i.lines}</span> שורות${i.qty_kg != null ? ` · <span class="num">${qn(i.qty_kg)}</span> ק"ג` : ""}${i.units != null ? ` · <span class="num">${qn(i.units)}</span> יח'` : ""}</span>
+          ${fixHtml(i)}</div>`).join("")}</div>` : ""}
+      <h3>${isToday ? "התקבל היום" : "התקבל"}</h3>
       <p class="mut" style="margin:0">${rs.length ? `<span class="num">${rs.length}</span> קבלות מ-<span class="num">${sups.length}</span> ספקים: ${sups.map(esc).join(", ")}` : "לא התקבלה סחורה ביום הזה"}</p>
-      <div class="mob-list">${rs.map(recHtml).join("")}</div>`;
+      <div class="mob-list">${recs}</div>
+      ${chk ? `<h3>מה חסר${isToday ? " להיום" : ""}</h3><div class="mob-list">${miss.join("") || `<p class="ok-msg">אין – הכול סגור ✓</p>`}</div>` : ""}
+      ${adm ? `<details class="rt-recent"><summary>מה העובדים קישרו (30 יום)</summary><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div></details>` : ""}`;
     $("#rtp").onclick = () => { location.hash = "#receiving:today~" + shift(d, -1); };
     const nx = $("#rtn"); if (nx) nx.onclick = () => { const n = shift(d, 1); location.hash = n === todayIso ? "#receiving:today" : "#receiving:today~" + n; };
+    const redo = async () => { await load(true); todayView(box, d === todayIso ? null : d); };
+    const s = $("#sync");
+    if (s) s.onclick = async () => { try { const r = await rpc("receiving_sync_stock_moves", {p_store_id: STORE.id}); toast(`נכנסו ${r.moved} · נשארו ${r.left}`); redo(); } catch (e) { fail(e); } };
+    if (adm) { wireFix(box, redo); recentLinks(redo); }
+    if (focus === "link") { const f = box.querySelector(".rt-fixme"); if (f) f.scrollIntoView({block: "center"}); }
   }
-  /* 0128 (אפי 06/12): קבלות שלא נכנסו למלאי כי פריט הספק לא קושר לחומר גלם. לחיצה על הצעה = קישור,
-     והשורות שחיכו נכנסות למלאי לבד (טריגר rcv_item_linked) */
-  async function linkItems(box) {
-    if (!D.me.admin) { box.innerHTML = `${back()}<p class="mob-note">קישור לחומרי גלם – לבעלים, למנהל ולמנהל המחסן.</p>`; return; }
-    box.innerHTML = `${back()}<h2>לא נכנס למלאי</h2><div class="empty">טוען…</div>`;
-    let list;
-    try { list = await rpc("receiving_unlinked", {p_store_id: STORE.id}); } catch (e) { box.innerHTML = `${back()}<p class="tag-err">${esc(e.message)}</p>`; return; }
-    const redo = async () => { await load(true); linkItems(box); };
-    box.innerHTML = `${back()}<h2>לא נכנס למלאי</h2>
-      <p class="mut" style="margin:0">הסחורה נקלטה, אבל פריט הספק עוד לא מקושר לחומר גלם. בוחרים – והכמות נכנסת למלאי מיד. פעם אחת לכל פריט.</p>
-      <div class="mob-list">${(list || []).map(i => `<div class="mcard"><span class="pc-h"><b>${esc(i.doc_name)}</b><span class="num">${esc(i.code || "")}</span></span>
-        <span class="mut">${esc(supName(i.supplier_id))} · <span class="num">${i.lines}</span> שורות${i.qty_kg != null ? ` · <span class="num">${qn(i.qty_kg)}</span> ק"ג` : ""}${i.units != null ? ` · <span class="num">${qn(i.units)}</span> יח'` : ""}</span>
-        ${i.ask ? `<span class="rf-sm"><b>${esc(i.ask.by || "העובד")}:</b> ${i.ask.kind === "new_sale" ? `מוצר חדש למכירה – "${esc(i.ask.new_name || "")}"` : i.ask.kind === "new_raw" ? `חומר גלם חדש – "${esc(i.ask.new_name || "")}"` : "לא ידע"}</span>` : ""}
-        ${i.ask && i.ask.kind === "new_sale" ? `<div class="rf-sug">${(i.pos || []).map(p => `<button class="btn amber" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">הוקם בקופה: ${esc(p.name)} <span class="num">${p.plu}</span></button>`).join("")
-            || `<span class="mut rf-sm">עוד לא הוקם בקופה – כשיוקם יופיע כאן (ותגיע הודעה)</span>`}</div>` : ""}
-        ${i.ask && i.ask.kind === "new_raw" ? `<button class="btn amber" type="button" data-newraw="${i.id}" data-nm="${esc(i.ask.new_name || i.doc_name)}">+ לפתוח חומר גלם "${esc(i.ask.new_name || i.doc_name)}"</button>` : ""}
-        <div class="rf-sug">${(i.suggest || []).slice(0, 3).map(s => `<button class="btn ${s === i.suggest[0] ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
-          <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button>
-          <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}">נמכר בחנות כמו שהוא</button>
-          <button class="btn ghost" type="button" data-depi="${i.id}" data-sup="${i.supplier_id}">פיקדון</button></div></div>`).join("")
-        || `<div class="empty">הכול נכנס למלאי ✓</div>`}</div>
-      <h3>מה העובדים קישרו (30 יום)</h3><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div>`;
+  /* כפתורי התיקון לפריט שלא נכנס למלאי (0128/0134d/0134e) – אותם כפתורים בשורה בקבלה ובראש המסך */
+  function fixHtml(i, inLine) {
+    return `${inLine ? `<span class="rt-warn">לא במלאי – מה זה?</span>` : ""}
+      ${i.ask ? `<span class="rf-sm"><b>${esc(i.ask.by || "העובד")}:</b> ${i.ask.kind === "new_sale" ? `מוצר חדש למכירה – "${esc(i.ask.new_name || "")}"` : i.ask.kind === "new_raw" ? `חומר גלם חדש – "${esc(i.ask.new_name || "")}"` : "לא ידע"}</span>` : ""}
+      ${i.ask && i.ask.kind === "new_sale" ? `<div class="rf-sug">${(i.pos || []).map(p => `<button class="btn amber" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">הוקם בקופה: ${esc(p.name)} <span class="num">${p.plu}</span></button>`).join("")
+          || `<span class="mut rf-sm">עוד לא הוקם בקופה – כשיוקם יופיע כאן (ותגיע הודעה)</span>`}</div>` : ""}
+      ${i.ask && i.ask.kind === "new_raw" ? `<button class="btn amber" type="button" data-newraw="${i.id}" data-nm="${esc(i.ask.new_name || i.doc_name)}">+ לפתוח חומר גלם "${esc(i.ask.new_name || i.doc_name)}"</button>` : ""}
+      <div class="rf-sug">${(i.suggest || []).slice(0, 3).map((s, k) => `<button class="btn ${k === 0 ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
+        <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button>
+        <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}">נמכר בחנות כמו שהוא</button>
+        <button class="btn ghost" type="button" data-depi="${i.id}" data-sup="${i.supplier_id}">פיקדון</button></div>`;
+  }
+  function wireFix(root, redo) {
+    const q = sel => [...root.querySelectorAll(sel)];
+    q("[data-salei]").forEach(b => b.onclick = () => saleSheet(b.dataset.nm, async (plu, per) => {
+      const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.salei, p_code: null, p_name: null, p_plu: plu, p_per: per});
+      toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo();
+    }));
+    q("[data-r]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
+      if (error) { b.disabled = false; return fail(error); }
+      toast("קושר – נכנס למלאי"); redo();
+    });
+    q("[data-other]").forEach(b => b.onclick = () => editItem(b.dataset.other, redo));
+    q("[data-posl]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.i2, p_code: null, p_name: null, p_plu: +b.dataset.posl, p_per: null});
+        toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo(); } catch (e) { b.disabled = false; fail(e); }
+    });
+    q("[data-newraw]").forEach(b => b.onclick = () => {
+      const item = b.dataset.newraw, nm = b.dataset.nm;
+      editRaw(null, async () => { await load(true); const r = D.raw.find(x => x.name === nm); if (r) await upsert("supplier_items", item, {raw_material_id: r.id}, redo); else redo(); }, {name: nm});
+    });
+    q("[data-depi]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await rpc("receiving_mark_deposit", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.depi, p_code: null, p_name: null}); toast("סומן כפיקדון"); redo(); }
+      catch (e) { b.disabled = false; fail(e); }
+    });
+  }
+  /* מה העובדים קישרו ב-30 יום + "תיקון" (receiving_relink – הכמות עוברת) */
+  function recentLinks(redo) {
     rpc("receiving_recent_links", {p_store_id: STORE.id}).then(rec => {
       const el = $("#lkr"); if (!el) return;
       el.innerHTML = (rec || []).map(k => `<div class="mcard"><span class="pc-h"><b>${esc(k.name || k.code || "")}</b><span class="mut num">${esc(when(k.at))}</span></span>
@@ -1976,32 +1946,6 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         $("#rsq").oninput = list; list(); $("#rsx").onclick = () => closeSheet();
       });
     }, () => { const el = $("#lkr"); if (el) el.innerHTML = ""; });
-    $$(".rcv [data-salei]").forEach(b => b.onclick = () => saleSheet(b.dataset.nm, async (plu, per) => {
-      const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.salei, p_code: null, p_name: null, p_plu: plu, p_per: per});
-      toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo();
-    }));
-    $$(".rcv [data-r]").forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
-      if (error) { b.disabled = false; return fail(error); }
-      toast("קושר – נכנס למלאי"); redo();
-    });
-    $$(".rcv [data-other]").forEach(b => b.onclick = () => editItem(b.dataset.other, redo));
-    // 0134e: מוצר חדש שהוקם בקופה / חומר גלם חדש / פיקדון
-    $$(".rcv [data-posl]").forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      try { const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.i2, p_code: null, p_name: null, p_plu: +b.dataset.posl, p_per: null});
-        toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo(); } catch (e) { b.disabled = false; fail(e); }
-    });
-    $$(".rcv [data-newraw]").forEach(b => b.onclick = () => {
-      const item = b.dataset.newraw, nm = b.dataset.nm;
-      editRaw(null, async () => { await load(true); const r = D.raw.find(x => x.name === nm); if (r) await upsert("supplier_items", item, {raw_material_id: r.id}, redo); else redo(); }, {name: nm});
-    });
-    $$(".rcv [data-depi]").forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      try { await rpc("receiving_mark_deposit", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.depi, p_code: null, p_name: null}); toast("סומן כפיקדון"); redo(); }
-      catch (e) { b.disabled = false; fail(e); }
-    });
   }
   async function editItem(id, done) {
     const i = itemOf(id);
