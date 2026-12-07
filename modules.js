@@ -46,4 +46,29 @@
   window.addEventListener("online", () => checkUpdate(true));
   setInterval(() => { if (document.visibilityState === "visible") checkUpdate(true); }, 300000);
   window.SA_CHECK_UPDATE = checkUpdate;              // לבדיקות
+
+  /* מסך דלוק (אפי 07/12): בטלפון ובמסופון המסך נכבה באמצע ייצור.
+     כל עוד האפליקציה פתוחה ומשתמשים בה – המסך לא נכבה (Screen Wake Lock).
+     30 דקות בלי שום מגע → משחררים, והמסך נכבה כרגיל (שלא תתרוקן סוללה במכשיר שנשכח פתוח); מגע מחזיר.
+     הדפדפן משחרר כשהאפליקציה ברקע – בחזרה מבקשים שוב. דפדפן בלי תמיכה – מדלגים בשקט.
+     מסכים שמחזיקים נעילה משלהם (למשל ייצור) לא מושפעים – לכל בקשה נעילה נפרדת. */
+  const AWAKE_IDLE_MS = 30 * 60 * 1000;
+  let lock = null, asking = false, lastTouch = Date.now();
+  const awakeWanted = () => document.visibilityState === "visible" && Date.now() - lastTouch < AWAKE_IDLE_MS;
+  async function holdAwake() {
+    if (!("wakeLock" in navigator) || lock || asking || !awakeWanted()) return;
+    asking = true;
+    try {
+      lock = await navigator.wakeLock.request("screen");
+      lock.addEventListener("release", () => { lock = null; });
+    } catch (_) { lock = null; }                     // אין הרשאה / סוללה חלשה – לא שוברים כלום
+    asking = false;
+  }
+  function dropAwake() { const l = lock; lock = null; if (l) l.release().catch(() => {}); }
+  function touched() { lastTouch = Date.now(); if (!lock) holdAwake(); }
+  ["pointerdown", "keydown", "touchstart"].forEach(e => addEventListener(e, touched, { passive: true, capture: true }));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { lastTouch = Date.now(); holdAwake(); } });
+  setInterval(() => { if (lock && !awakeWanted()) dropAwake(); }, 60000);
+  holdAwake();
+  window.SA_AWAKE = { state: () => ({ supported: "wakeLock" in navigator, held: !!lock, idleMin: Math.round((Date.now() - lastTouch) / 60000) }) };   // לבדיקות
 })();
