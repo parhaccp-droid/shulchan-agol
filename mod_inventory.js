@@ -372,6 +372,7 @@ if (typeof registerModule === "function") (() => {
       <div id="fsum"></div>
       <div class="tbar"><button class="btn" id="fbulk" type="button">+ תפזורת</button><button class="btn" id="fundo" type="button">ביטול סריקה אחרונה</button></div>
       <h3>לפי מוצר</h3><div class="list" id="flist"></div>
+      <div id="fpal"></div>
       ${isBoss() ? `<div class="tbar"><button class="btn" id="cc" type="button">ביטול הספירה</button><button class="btn amber mob-big" id="fz" type="button">זה מה שיש לי עכשיו</button></div>` : ""}</div>`;
     const say = (html, cls) => { const m = $("#fmsg"); if (m) { m.className = "inv-fmsg " + (cls || ""); m.innerHTML = html; } };
     const qty = x => x.unit === "unit" ? Q(x.units, "unit") : Q(x.kg, "kg");
@@ -381,6 +382,8 @@ if (typeof registerModule === "function") (() => {
         <div class="kpi"><span class="k">ק"ג</span><b class="num">${qn(INVC.r3(kg))}</b></div><div class="kpi"><span class="k">מוצרים</span><b class="num">${S.items.length}</b></div></div>`;
       $("#flist").innerHTML = S.items.map(x => `<div class="row"><span>${esc(x.name)}<br><span class="mut inv-sub"><span class="num">${x.trays}</span> מגשים${+x.bulk_kg ? ` · תפזורת <span class="num">${qn(x.bulk_kg)}</span> ק"ג` : ""}${+x.late ? ` · <span class="num">${x.late}</span> כבר נכנסו אחרי רגע הספירה` : ""}</span></span><b>${qty(x)}</b></div>`).join("")
         || `<div class="empty">עוד לא נסרק כלום</div>`;
+      const pal = S.pallets || [];
+      $("#fpal").innerHTML = pal.length ? `<h3>פלסטונים</h3><div class="list">${pal.map(p => `<div class="row"><span>${esc(p.fam || "")}${p.sup ? ` · ${esc(p.sup)}` : ""}<br><span class="mut inv-sub">${LAYER[p.layer] || ""}${+p.no_kg ? ` · <span class="num">${p.no_kg}</span> בלי משקל` : ""}</span></span><b><span class="num">${p.n}</span> · <span class="num">${qn(p.kg)}</span> ק"ג</b></div>`).join("")}</div>` : "";
       const l = S.recent[0], u = $("#fundo");
       u.disabled = !l; u.textContent = l ? `ביטול: ${l.name} ${l.src === "bulk" ? "(תפזורת)" : ""}` : "ביטול סריקה אחרונה";
     };
@@ -393,10 +396,45 @@ if (typeof registerModule === "function") (() => {
           say(`<b>${esc(r.name)}</b> – המדבקה הזו כבר נסרקה (${when(r.at)}).<br><button class="btn amber" id="fagain" type="button">זה מגש נוסף זהה – לספור</button>`, "warn");
           $("#fagain").onclick = () => scan(code, true); return;
         }
+        if (r.status === "unknown" && await pallet(code, false)) return;
         if (r.status === "unknown") { say(`לא זוהה: <span class="num" dir="ltr">${esc(code)}</span>${r.plu ? ` – קוד <span class="num">${r.plu}</span> לא בקופה` : ""}. אפשר "+ תפזורת" ולבחור מוצר`, "bad"); return; }
         say(`✓ <b>${esc(r.name)}</b> ${r.unit === "unit" ? "יחידה" : `<span class="num">${qn(r.kg)}</span> ק"ג`}${r.warn ? `<br><span class="tag warn">${esc(r.warn)}</span>` : ""}`, "ok");
         await load();
       } catch (e) { say(esc(e.message), "bad"); }
+    };
+    // פלסטון: מפענחים כמו במסך הייצור (PX, pscan_cfg). שני ברקודים של אותו פלסטון (תוך 30 שנ׳) – השני משלים את המשקל.
+    let PXC = null, lastPal = null;
+    const pxCfg = async () => {
+      if (PXC) return PXC;
+      const d = await rpc("pscan_cfg", {p_store: STORE.id});
+      return PXC = Object.assign({}, d, {products: (d.products || []).concat(d.rule_products || [])});
+    };
+    const pallet = async (code, again, use) => {
+      if (typeof PX === "undefined") return false;
+      let C; try { C = await pxCfg(); } catch (e) { say(`לא זוהה: <span class="num" dir="ltr">${esc(code)}</span>. לסריקת פלסטונים צריך הרשאה למסך הייצור`, "bad"); return true; }
+      let rec = null, rep = null;
+      if (use) { rec = use.rec; rep = use.rep; }
+      else {
+        if (lastPal && !(+lastPal.kg > 0) && Date.now() - lastPal.at < 30000) {
+          const p2 = PX.bestCode(C, [lastPal.code, code]), r2 = p2 && p2.kind !== "unknown" ? PX.record(C, p2) : null;
+          if (r2 && r2.code === lastPal.rcode && +r2.kg > 0) { rec = r2; rep = lastPal.id; }
+        }
+        if (!rec) { const p1 = PX.bestCode(C, [code]); rec = p1 && p1.kind !== "unknown" ? PX.record(C, p1) : null; }
+      }
+      if (!rec) return false;
+      try {
+        const r = await rpc("inv_fresh_pallet", {p_count: c.id, p_again: !!again, p_replace: rep,
+          p: {code: rec.code, name: rec.name, sup: rec.sup, kg: rec.kg, lot: rec.lot, expiry: rec.expiry, crate_key: PX.crateKey(rec)}});
+        if (r.status === "dup") {
+          if (navigator.vibrate) navigator.vibrate([90, 60, 90]);
+          say(`<b>${esc(r.name)}</b> – הפלסטון הזה כבר נסרק בספירה (${when(r.at)}).<br><button class="btn amber" id="fagain" type="button">זה פלסטון נוסף זהה – לספור</button>`, "warn");
+          $("#fagain").onclick = () => pallet(code, true, {rec, rep}); return true;
+        }
+        lastPal = {id: r.id, code, rcode: rec.code, kg: r.kg, at: Date.now()};
+        say(`✓ פלסטון <b>${esc(r.name)}</b>${r.sup ? ` · ${esc(r.sup)}` : ""} ${+r.kg ? `<span class="num">${qn(r.kg)}</span> ק"ג` : ""}<br><span class="tag ${r.layer === "raw" ? "" : "warn"}">${LAYER[r.layer] || ""}${r.scanned_at ? ` · נסרק בייצור ${when(r.scanned_at)}${r.worker ? " · " + esc(r.worker) : ""}` : ""}</span>${r.warn ? `<br><span class="tag warn">${esc(r.warn)}</span>` : ""}`, "ok");
+        await load();
+      } catch (e) { say(esc(e.message), "bad"); }
+      return true;
     };
     // סריקה כשחלון התפזורת פתוח = בחירת המוצר שם
     camBox($("#cam"), code => { if (pick && $("#bq")) return pick(code); pick = null; scan(code); }, "סורקים מדבקה של מגש / פלסטון");
@@ -411,7 +449,9 @@ if (typeof registerModule === "function") (() => {
       if (!confirm("לבטל את ספירת הטריים? שום דבר לא יירשם במלאי.")) return;
       try { camStop(); await rpc("inv_count_cancel", {p_count: c.id}); location.hash = "#inventory:count"; } catch (e) { toast(e.message); }
     };
-    const fz = $("#fz"); if (fz) fz.onclick = async () => { await load(); closeFresh(c, S); };
+    const fz = $("#fz"); if (fz) fz.onclick = async () => {
+      try { S = await rpc("inv_fresh_state", {p_count: c.id, p_full: true}); draw(); closeFresh(c, S); } catch (e) { say(esc(e.message), "bad"); }
+    };
   }
   // תפזורת: בוחרים מוצר (חיפוש בשם / סריקת ברקוד המוצר) ומקלידים כמות
   async function bulkSheet(c, setPick, done) {
@@ -446,18 +486,27 @@ if (typeof registerModule === "function") (() => {
     $("#bq").onkeydown = e => { if (e.key === "Enter") { const p = byCode(e.target.value); if (p) choose(p); } };
   }
   // סגירה: טריים שלא נספרו – לאפס או להשאיר (ברירת מחדל: להשאיר)
+  const LAYER = {raw: "חומר גלם – לא נסרק בייצור", wip: "בתהליך – נסרק בייצור", wip_closed: "בתהליך – נמצא שלם (הקבוצה שלו נסגרה, תיפתח מחדש)", stock: "מלאי"};
   function closeFresh(c, S) {
-    const miss = S.missing || [];
+    const miss = S.missing || [], bw = (S.bulk_wip || []).filter(b => b.grp), mr = S.missing_raw || [], mw = S.missing_wip || [];
+    const allBtn = k => `<div class="tbar"><button class="btn" data-all="${k}" type="button">לסמן הכול</button></div>`;
     openSheet(`<h3>זה מה שיש לי עכשיו</h3>
       <p>נספרו <b class="num">${S.items.length}</b> מוצרים. המלאי שלהם יתיישר לפי מה שנספר, נכון לרגע הספירה (<span class="num">${when(c.started_at)}</span>). מה שנארז או נמכר אחרי – נשאר מעל.</p>
       ${miss.length ? `<h3>מוצרים טריים שלא נספרו (${miss.length})</h3><p class="mut">במערכת יש להם מלאי. לסמן את מה שבאמת אין בחנות – יתאפס. מה שלא מסומן – נשאר כמו שהוא.</p>
         <div class="list inv-miss">${miss.map(m => `<label class="row"><span><input type="checkbox" data-z="${m.plu}"> ${esc(m.name)}</span><b>${Q(m.level, m.unit)}</b></label>`).join("")}</div>
-        <div class="tbar"><button class="btn" id="zall" type="button">לסמן הכול</button></div>` : `<p class="mut">כל הטריים שיש להם מלאי – נספרו.</p>`}
+        ${allBtn("z")}` : `<p class="mut">כל הטריים שיש להם מלאי – נספרו.</p>`}
+      ${bw.length ? `<h3>תפזורת שנספרת כ"בתהליך"</h3><p class="mut">יוצאת מפלסטון שבעבודה – נרשמת כתוצר שלו, הפלסטון נסגר, והכמות נשארת ב"בתהליך" עד שתיארז.</p>
+        <div class="list">${bw.map(b => `<div class="row"><span>${esc(b.name)} <span class="mut num">${b.plu}</span><br><span class="mut inv-sub">${esc(b.gname || "")}${b.open ? "" : " · נסגר היום"}</span></span><b><span class="num">${qn(b.kg)}</span> ק"ג</b></div>`).join("")}</div>` : ""}
+      ${mr.length ? `<h3>פלסטונים שלא נספרו – חומר גלם (${mr.length})</h3><p class="mut">במערכת עוד יש מהם. לסמן מה שכבר אין – יתאפס. מה שלא מסומן נשאר כמו שהוא.</p>
+        <div class="list inv-miss">${mr.map(m => `<label class="row"><span><input type="checkbox" data-zf="${esc(m.fam)}"> ${esc(m.fam)}</span><b><span class="num">${m.n}</span> פלסטונים${+m.kg ? ` · <span class="num">${qn(m.kg)}</span> ק"ג` : ""}</b></label>`).join("")}</div>${allBtn("zf")}` : ""}
+      ${mw.length ? `<h3>בתהליך שלא נספר (${mw.length})</h3><p class="mut">פלסטונים שבעבודה, ולא נסרק מהם כלום ולא נספרה מהם תפזורת. לסמן מה שכבר אין – ייסגר (מה שנשאר נרשם כפחת).</p>
+        <div class="list inv-miss">${mw.map(m => `<label class="row"><span><input type="checkbox" data-zg="${m.grp}"> ${esc(m.name || "")}${m.opt ? ` · ${esc(m.opt)}` : ""}<br><span class="mut inv-sub">${esc(m.sup || "")} · ${when(m.at)}${m.n > 1 ? ` · <span class="num">${m.n}</span> פלסטונים` : ""}</span></span><b>נשאר בערך <span class="num">${qn(m.left_kg)}</span> ק"ג</b></label>`).join("")}</div>${allBtn("zg")}` : ""}
       <p class="err" id="zx"></p><button class="btn amber mob-big" id="zok" type="button">לסגור את הספירה</button>`);
-    const za = $("#zall"); if (za) za.onclick = () => $$("[data-z]").forEach(i => { i.checked = true; });
+    $$("[data-all]").forEach(b => b.onclick = () => $$(`[data-${b.dataset.all}]`).forEach(i => { i.checked = true; }));
     $("#zok").onclick = async () => {
       const z = $$("[data-z]").filter(i => i.checked).map(i => +i.dataset.z);
-      try { camStop(); await rpc("inv_fresh_close", {p_count: c.id, p_zero: z}); closeSheet(); ST.ov = null; location.hash = "#inventory:gaps:" + c.id; }
+      const zf = $$("[data-zf]").filter(i => i.checked).map(i => i.dataset.zf), zg = $$("[data-zg]").filter(i => i.checked).map(i => +i.dataset.zg);
+      try { camStop(); await rpc("inv_fresh_close", {p_count: c.id, p_zero: z, p_zero_fams: zf, p_zero_grps: zg}); closeSheet(); ST.ov = null; location.hash = "#inventory:gaps:" + c.id; }
       catch (e) { $("#zx").textContent = e.message; }
     };
   }
@@ -484,6 +533,7 @@ if (typeof registerModule === "function") (() => {
       <div class="kpis"><div class="kpi"><span class="k">נספרו</span><b>${r.lines || 0}</b></div><div class="kpi ${r.with_gap ? "warn" : ""}"><span class="k">עם פער</span><b>${r.with_gap || 0}</b></div>
         ${r.trays != null ? `<div class="kpi"><span class="k">מגשים שנסרקו</span><b>${r.trays}</b></div>` : ""}</div>
       ${c.mode === "fresh" ? `<p class="mut">נכון לרגע הספירה (<span class="num">${when(c.started_at)}</span>).${r.bulk ? ` תפזורת: <span class="num">${r.bulk}</span> שורות.` : ""}${r.late ? ` <span class="num">${r.late}</span> מגשים נכנסו למלאי אחרי רגע הספירה – לא נספרו פעמיים.` : ""}${r.zeroed ? ` <span class="num">${r.zeroed}</span> טריים שלא נספרו – אופסו.` : ""}</p>
+        ${r.pallets_raw != null ? `<p class="mut">פלסטונים: גלם <span class="num">${r.pallets_raw}</span>, בתהליך <span class="num">${r.pallets_wip}</span>${r.reopened ? ` (<span class="num">${r.reopened}</span> נמצאו שלמים וחזרו ל"בתהליך")` : ""}.${r.bulk_wip ? ` תפזורת ב"בתהליך": <span class="num">${qn(r.bulk_wip_kg)}</span> ק"ג – הפלסטונים שלה נסגרו.` : ""}${(r.zero_fams || []).length ? ` אופסו פלסטוני גלם: ${(r.zero_fams || []).map(esc).join(", ")}.` : ""}${r.zero_grps ? ` נסגרו <span class="num">${r.zero_grps}</span> קבוצות בתהליך שכבר אין.` : ""}</p>` : ""}
         ${(r.no_weight || []).length ? `<p class="tag warn">בלי משקל – לא עודכנו: ${(r.no_weight || []).map(p => esc(nm({item_type: "product", item_id: String(p)}))).join(", ")}</p>` : ""}` : ""}
       <h3>הפערים הגדולים ראשונים</h3>
       <div class="list">${(r.gaps || []).map(g => `<a class="row" href="#inventory:item:${g.item_type}:${encodeURIComponent(g.item_id)}"><span>${esc(nm(g))}<br><span class="mut inv-sub">נספרו ${qn(g.counted)} · במערכת ${qn(g.system)}${g.pct != null ? ` · ${g.pct}%` : ""}</span></span>
