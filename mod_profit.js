@@ -121,6 +121,18 @@
     }).filter(Boolean).sort((a, b) => b.loss - a.loss);
   };
 
+  /* הנחות בקופה משני דוחות הקופה (0195, profit_pos_discounts): מה מתריע ומה רק בסיכום */
+  PC.pos = (pos, cfg) => { cfg = PC.cfg(cfg);
+    if (!pos || !pos.ok) return null;
+    const min = pos.discount_min != null ? PC.num(pos.discount_min) : cfg.discount_min;
+    const below = (pos.below_price || []).map(b => Object.assign({}, b, {loss: PC.r((PC.num(b.ref) - PC.num(b.price)) * PC.num(b.qty))}));
+    return {day: pos.day, time: pos.price_time || pos.disc_time, synced: !!pos.synced, priceDisc: PC.num(pos.price_disc),
+      kinds: (pos.kinds || []).map(k => Object.assign({}, k, {disc: PC.num(k.disc)})),
+      manual: pos.synced ? (pos.manual || []).filter(m => PC.num(m.unexplained) >= min).sort((a, b) => b.unexplained - a.unexplained) : [],
+      below: below.filter(b => !b.price_change).sort((a, b) => b.loss - a.loss),
+      changes: below.filter(b => b.price_change)};
+  };
+
   /* ---------- אצוות ---------- */
   PC.batch = (b, prods, cfg) => {
     cfg = PC.cfg(cfg);
@@ -222,7 +234,9 @@
       try { batches = (await rpc("profit_batches", {p_from: PC.addDays(anchor, -30), p_to: anchor})).rows; } catch (e) { batches = null; }
     }
     if (!scanned) { scanned = true; rpc("profit_scan").catch(() => {}); }
-    return (S.data = {key, per, anchor, cfg: PC.cfg(prod.cfg), sources: prod.sources || {}, prods: prod.rows || [], days: sd.data || [], views: views.data || [], batches});
+    let pos = null;                                  /* 0195 – אם עוד לא הותקן, בלי הסעיף */
+    try { pos = await rpc("profit_pos_discounts", {p_day: anchor}); } catch (e) { pos = null; }
+    return (S.data = {key, per, anchor, cfg: PC.cfg(prod.cfg), sources: prod.sources || {}, prods: prod.rows || [], days: sd.data || [], views: views.data || [], batches, pos});
   }
 
   function seg(id, opts, cur) { return `<div class="seg" id="${id}" role="group">${opts.map(([k, t]) => `<button type="button" data-k="${k}" class="${k === cur ? "on" : ""}">${t}</button>`).join("")}</div>`; }
@@ -237,7 +251,11 @@
     const rowsAll = PC.rows(cur.items, D.prods, cfg), sum = PC.sum(rowsAll, cfg);
     const prevRows = PC.rows(prev.items, D.prods, cfg), psum = PC.sum(prevRows, cfg);
     const diff = PC.pct(cur.total, prev.total);
-    const drops = PC.drops(D.prods, cfg), low = PC.low(rowsAll, cfg), under = PC.under(cur.items, D.prods, cfg);
+    const drops = PC.drops(D.prods, cfg), low = PC.low(rowsAll, cfg), pos = PC.pos(D.pos, cfg);
+    /* עמודת "הנחה" בדוח המכירות כוללת מועדון/מבצעים/הטבות – לא מציגים אותה כחריגה (החלטת הבעלים 03/12).
+       עם דוחות ההנחות מהקופה – רק מה שלא מוסבר; בלי – רק "שולם פחות מהמחיר בלי הנחה" */
+    const under = pos ? [] : PC.under(cur.items, D.prods, cfg).filter(x => x.kind !== "disc");
+    const nPos = pos ? pos.manual.length + pos.below.length : under.length;
     const bat = (D.batches || []).map(b => PC.batch(b, D.prods, cfg)), waste = bat.filter(b => b.waste);
     let table;
     if (c.dim === "batch") table = batchTable(bat, c);
@@ -257,11 +275,12 @@
         <div class="kpi"><span class="k">מכירות${untilHM ? ` עד ${untilHM}` : ""}</span><b>${nis(cur.total)}</b><span class="s">${prev.total ? `מול ${nis(prev.total)} · <span class="${diff >= 0 ? "up" : "down"}">${pc(PC.r(diff, 1))}</span>` : "אין עדיין נתוני השוואה"}</span></div>
         <div class="kpi ${sum.markup != null && sum.markup < cfg.low_markup ? "warn" : ""}"><span class="k">רווח גולמי ידוע</span><b>${sum.cnet ? nis(sum.gp) : "—"}</b><span class="s">${sum.cnet ? `${pc(sum.markup)} מלמטה · כיסוי ${sum.coverage}%` : "אין עדיין עלויות"}${psum.cnet ? ` · קודם ${pc(psum.markup)}` : ""}</span></div>
         <div class="kpi"><span class="k">הערכה כולל מה שבלי עלות</span><b>${sum.net ? nis(sum.est.gp) : "—"}</b><span class="s">${sum.net ? `${pc(sum.est.markup)} · בהנחת ${cfg.est_margin}% מלמעלה` : ""}</span></div>
-        <div class="kpi ${cur.disc ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${nis(cur.disc)}</b><span class="s">${under.length} חריגות</span></div>
+        <div class="kpi ${cur.disc ? "warn" : ""}"><span class="k">הנחות בקופה</span><b>${nis(cur.disc)}</b><span class="s">${nPos} חריגות</span></div>
       </div>
       ${cur.partial ? `<p class="mob-note">הקופה שולחת לענן רק את המוצרים המובילים וההנחות – הרווח לפי מוצר חלקי. כשהסוכן ישלח את כל השורות, הכיסוי יעלה לבד.</p>` : ""}
       ${cur.withData < cur.days ? `<p class="mut pf-small">יש נתוני מכירות ל־${cur.withData} מתוך ${cur.days} ימים בתקופה (ההיסטוריה נאספת מ־30/11).</p>` : ""}
-      ${leaks(drops, low, under, waste, cfg)}
+      ${leaks(drops, low, under, waste, cfg, pos)}
+      ${posKinds(pos)}
       <h3>לפי ${DIMS.find(x => x[0] === c.dim)[1]}</h3>
       ${seg("pfDim", DIMS, c.dim)}
       <div class="pf-row pf-filters">
@@ -278,8 +297,12 @@
   }
   function lastTime(D, day) { const r = D.days.find(x => x.day === day); return r ? r.last_time : null; }
 
-  function leaks(drops, low, under, waste, cfg) {
+  function leaks(drops, low, under, waste, cfg, pos) {
     const parts = [];
+    if (pos && pos.manual.length) parts.push(`<div class="pf-leak"><b>הנחה ידנית או כללית בקופה</b><span class="mut">לא מועדון, מבצע או הטבה · ${fmtDay(pos.day)} עד ${esc(pos.time || "")}</span>
+      ${pos.manual.slice(0, 8).map(m => `<div class="row"><span>${esc(m.name)}<br><span class="mut pf-small">הנחה ${n2(m.disc)}${PC.num(m.explained) ? ` · מוסבר ${n2(m.explained)}` : ""}</span></span><b class="down">${n2(m.unexplained)}</b></div>`).join("")}</div>`);
+    if (pos && pos.below.length) parts.push(`<div class="pf-leak"><b>נמכר במחיר לק"ג נמוך מהקופה</b><span class="mut">${fmtDay(pos.day)} עד ${esc(pos.time || "")}</span>
+      ${pos.below.slice(0, 8).map(b => `<div class="row"><span>${esc(b.name)}<br><span class="mut pf-small">${n2(b.price)} במקום ${n2(b.ref)} · ${qn(b.qty)} ק"ג</span></span><b class="down">${n2(b.loss)}</b></div>`).join("")}</div>`);
     if (drops.length) parts.push(`<div class="pf-leak"><b>רווחיות שירדה</b><span class="mut">עלות עלתה והמחיר בקופה לא – מול ${cfg.compare_days} יום</span>
       ${drops.slice(0, 8).map(p => `<button type="button" class="row" data-sim="${esc(p.plu)}"><span>${esc(p.name)}<br><span class="mut pf-small">עלות ${n2(p.cost_prev)} ← ${n2(p.cost)}</span></span><b class="down">${pc(p.markup_prev)} ← ${pc(p.markup)}</b></button>`).join("")}</div>`);
     if (low.length) parts.push(`<div class="pf-leak"><b>רווח נמוך מ־${cfg.low_markup}%</b>
@@ -289,6 +312,18 @@
     if (waste.length) parts.push(`<div class="pf-leak"><b>פחת חריג באצוות (30 יום)</b>
       ${waste.slice(0, 8).map(b => `<div class="row"><span>אצווה ${esc(b.no)}${b.worker ? ` · ${esc(b.worker)}` : ""}<br><span class="mut pf-small">${qn(b.outKg)} ק"ג במקום ${qn(b.exp)}</span></span><b class="down">${pc(b.gap)}</b></div>`).join("")}</div>`);
     return parts.length ? `<h3>זליגת רווח</h3><div class="pf-leaks">${parts.join("")}</div>` : `<h3>זליגת רווח</h3><p class="mut">אין כרגע ירידות, הנחות חריגות או פחת חריג.</p>`;
+  }
+  function fmtDay(d) { return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : ""; }
+
+  /* הנחות לפי מקור – רק סיכום, בלי התראה (נקודות, מבצעים, הטבות) */
+  function posKinds(pos) {
+    if (!pos) return "";
+    const tot = pos.kinds.reduce((s, k) => s + k.disc, 0);
+    return `<h3>הנחות בקופה לפי מקור · ${fmtDay(pos.day)}${pos.time ? ` עד ${esc(pos.time)}` : ""}</h3>
+      ${pos.kinds.length ? `<div class="pf-table">${pos.kinds.map(k => `<div class="pf-r pf-static"><span class="pf-n">${esc(k.label)}<small>${k.kind === "promo" ? (k.times === 1 ? "מבצע אחד" : `${k.times} מבצעים`) : (k.times === 1 ? "פעם אחת" : `${k.times} פעמים`)}</small></span><b>${nis(k.disc)}</b></div>`).join("")}
+        <div class="pf-r pf-static pf-tot"><span class="pf-n">סה"כ</span><b>${nis(tot)}</b></div></div>` : `<p class="mut">אין הנחות מהדוח של היום.</p>`}
+      ${pos.changes.length ? `<p class="mut pf-small">מחיר שהשתנה היום (רוב הכמות במחיר נמוך מהמחיר שבקופה עכשיו – בלי התראה): ${pos.changes.slice(0, 6).map(b => `${esc(b.name)} ${n2(b.price)}`).join(" · ")}</p>` : ""}
+      ${pos.synced ? "" : `<p class="mob-note">שני דוחות הקופה לא מאותה שעה – ההנחות הידניות ייבדקו בדוח הבא.</p>`}`;
   }
 
   function salesTable(rows, c) {
@@ -406,7 +441,7 @@
     }
   }
 
-  /* ---------- עלות חומרי גלם (גם מנהל – 8ב) ---------- */
+  /* ---------- עלות חומרי גלם (בעלים בלבד – 0242) ---------- */
   async function raw() {
     const v = $("#v"); v.innerHTML = `<p><a href="#profit" class="link">← רווחיות</a></p><h2>עלות חומרי גלם</h2><div class="empty">טוען…</div>`;
     const r = await rpc("profit_raw_costs");
@@ -420,17 +455,22 @@
 
   /* ---------- הגדרות ---------- */
   const FIELDS = [["low_markup", "סף רווח נמוך (% מלמטה)"], ["drop_pts", "התראה על ירידה של (נקודות אחוז)"], ["compare_days", "משווים עלות מול (ימים אחורה)"],
-    ["cost_window_days", "חלון לממוצע עלות (ימים)"], ["waste_pts", "פחת חריג: תפוקה נמוכה מהצפוי ביותר מ־(%)"], ["discount_min", "הנחה ידנית בקופה מ־(₪ לשורה)"],
-    ["under_price_pct", "שולם פחות מהמחיר בקופה ביותר מ־(%)"], ["est_margin", "הערכה למכירות בלי עלות (% רווח מלמעלה)"], ["min_net", "רווח נמוך – רק ממכירה נטו של (₪)"], ["vat", "מע\"מ (1.18 = 18%)"]];
+    ["cost_window_days", "חלון לממוצע עלות (ימים)"], ["waste_pts", "פחת חריג: תפוקה נמוכה מהצפוי ביותר מ־(%)"], ["discount_min", "הנחה ידנית או כללית על מוצר ביום מ־(₪)"],
+    ["under_price_pct", "נמכר במחיר לק\"ג נמוך מהקופה ביותר מ־(%)"], ["pos_sync_min", "שני דוחות הקופה \"מאותה שעה\" עד (דקות)"], ["est_margin", "הערכה למכירות בלי עלות (% רווח מלמעלה)"], ["min_net", "רווח נמוך – רק ממכירה נטו של (₪)"], ["vat", "מע\"מ (1.18 = 18%)"]];
   async function settings() {
     const v = $("#v"); v.innerHTML = `<p><a href="#profit" class="link">← רווחיות</a></p><h2>הגדרות רווחיות</h2><div class="empty">טוען…</div>`;
-    const cfg = PC.cfg(await rpc("profit_settings"));
+    const raw0 = await rpc("profit_settings"), cfg = PC.cfg(raw0);
+    /* הגדרות שהשרת עוד לא מכיר (לפני 0195) – לא מוצגות, כדי שהשמירה לא תידחה */
+    const fields = FIELDS.filter(([k]) => raw0 && k in raw0);
+    const words = raw0 && Array.isArray(raw0.manual_source_words) ? raw0.manual_source_words : null;
     v.innerHTML = `<p><a href="#profit" class="link">← רווחיות</a></p><h2>הגדרות רווחיות</h2>
       <p class="mut">הספים של התראות הזליגה והחישובים. נשמר ללקוח כולו.</p>
-      <div class="pf-set">${FIELDS.map(([k, t]) => `<label>${t}<input type="number" inputmode="decimal" step="any" data-k="${k}" value="${cfg[k]}"></label>`).join("")}</div>
+      <div class="pf-set">${fields.map(([k, t]) => `<label>${t}<input type="number" inputmode="decimal" step="any" data-k="${k}" value="${cfg[k]}"></label>`).join("")}
+        ${words ? `<label>מקור הנחה בשם שמכיל אחת מהמילים = ידני (מתריעים). מופרד בפסיקים<input type="text" id="pfWords" value="${esc(words.join(", "))}"></label>` : ""}</div>
       <button type="button" class="btn amber mob-big" id="pfSet">שמירה</button>`;
     $("#pfSet").onclick = async () => {
       const o = {}; $$(".pf-set [data-k]").forEach(i => { const n = PC.num(i.value); if (n != null) o[i.dataset.k] = n; });
+      if (words) o.manual_source_words = $("#pfWords").value.split(/[,،]/).map(s => s.trim()).filter(Boolean);
       try { await rpc("profit_set_settings", {p_cfg: o}); S.data = null; say("נשמר"); location.hash = "#profit"; } catch (e) { say(e.message); }
     };
   }
@@ -440,7 +480,8 @@
   registerModule({key: "profit", title: "רווחיות", roles: ["owner"],
     desc: "רווח לפי מוצר, קבוצה, ספק ואצווה, עד אותה שעה; התראות על רווח שירד, פחת חריג ומכירה מתחת למחיר; סימולציה.",
     view: async arg => {
-      if (ROLE !== "owner" && arg !== "raw") { $("#v").innerHTML = `<h2>רווחיות</h2><p class="mut">המסך הזה לבעלים בלבד.</p>`; return; }
+      /* 0242 (אפי 07/12): גם עלות חומרי גלם – לבעלים בלבד */
+      if (ROLE !== "owner") { $("#v").innerHTML = `<h2>רווחיות</h2><p class="mut">המסך הזה לבעלים בלבד.</p>`; return; }
       if (arg === "raw") return raw();
       if (arg === "settings") return settings();
       return dash();
