@@ -1165,9 +1165,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   let PRODS = null;
   async function prods() {
     if (PRODS) return PRODS;
-    const {data, error} = await sb.from("product_copy").select("plu,store,pos").eq("store_id", STORE.id).eq("removed", false).limit(5000);
-    if (error) throw error;
-    PRODS = (data || []).map(p => ({plu: p.plu, name: (p.store && p.store.name) || (p.pos && p.pos.name_short) || String(p.plu),
+    const data = await loadProducts();              // בדפים של 1000 – עם מוצרי הקופה (1.1.69) יש יותר מ-4000
+    PRODS = (data || []).map(p => ({plu: p.plu, bc: p.barcode, name: (p.store && p.store.name) || (p.pos && p.pos.name_short) || String(p.plu),
       w: !!(p.pos && (p.pos.weighable === true || p.pos.weighable === "true"))})).sort((a, b) => a.name.localeCompare(b.name, "he"));
     return PRODS;
   }
@@ -1180,7 +1179,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     prods().then(all => {
       const draw = () => {
         const q = $("#psq") ? $("#psq").value.trim() : ""; if (!$("#psl")) return;
-        const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q)) : all).slice(0, 60);
+        const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : all).slice(0, 60);
         $("#psl").innerHTML = rows.map(p => `<button class="mcard" type="button" data-pp="${p.plu}"><b>${esc(p.name)}</b><span class="mut num">${p.plu}${p.w ? " · שקיל" : ""}</span></button>`).join("")
           || `<div class="empty">לא נמצא בקופה</div>`;
         $$("#psl [data-pp]").forEach(x => x.onclick = async () => {
