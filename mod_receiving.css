@@ -108,7 +108,18 @@ a.rt-head .pc-h b{text-decoration:underline;text-decoration-color:var(--amber);t
 .rf-plan.bad{border-color:var(--bad,#D22F27);border-inline-start-color:var(--bad,#D22F27)}
 .rf-plant{width:100%;border-collapse:collapse;font-size:.95em}
 .rf-plant th,.rf-plant td{padding:4px 6px;border-bottom:1px solid var(--rule);text-align:start}
-.rf-plant th{font-weight:400;color:var(--ink2,#62625E)}
+.rf-plant th{font-weight:400;color:var(--ink-2)}
 .rf-plant tr.n-short td{color:var(--bad,#D22F27);font-weight:700}
 .rf-plant tr.n-over td:last-child{color:var(--amber-ink,#8a5a00);background:color-mix(in srgb,var(--amber) 25%,transparent)}
 .rf-plant tr.n-ok td:last-child{color:var(--ok)}
+/* 0134g – דחה ובקש צילום חוזר */
+.rt-st{font-size:.85em;color:var(--ink-2)}
+.rt-st.warn{color:var(--ink);border-inline-start:3px solid var(--amber);padding-inline-start:6px}
+.rt-retake{margin:0 0 6px}
+.rcv .rt-reject{width:100%;margin-top:8px}
+.rt-tips{display:grid;gap:6px}
+.rt-tips .rcv-chk{min-height:44px;align-items:center}
+.rt-ask{border:1px solid var(--amber);border-radius:var(--r);padding:8px 10px;margin:6px 0;background:color-mix(in srgb,var(--amber) 7%,transparent)}
+.rt-ask ul{margin:4px 0 0;padding-inline-start:18px;font-size:1.05em}
+.rt-old{margin:6px 0}
+.rt-old img{max-width:140px;max-height:140px;border:1px solid var(--rule);border-radius:var(--r)}
