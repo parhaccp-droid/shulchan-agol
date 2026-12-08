@@ -190,6 +190,9 @@
     {k: "fat_level", he: "רמת שומן", kind: "seg", opts: ["נמוכה", "בינונית", "רגילה", "גבוהה", ""], src: ["cloud", "fat_level"]},
     {k: "use_by_days", he: "תוקף במשקלים", kind: "days", src: ["store", "use_by_own"], hint: "ריק = לפי הכללים · 0 = בלי \"לשימוש עד\""},
     {k: "packer_use_by_days", he: "תוקף במכונות האריזה", kind: "days", src: ["store", "packer_use_by"]},
+    // 0331 (08/12): "עדיף להשתמש לפני סוף" – אפשרות של הלקוח. מוצג רק כשהחנות שולחת את השדה (catalog.allow_best_before)
+    {k: "date_style", he: "סגנון התאריך", kind: "seg", opts: ["לשימוש עד", "עדיף להשתמש לפני סוף", ""], src: ["store", "date_style"], optional: true,
+     hint: "עדיף להשתמש לפני סוף = חודש ושנה בלבד (מתאים לקפוא). במשקלים – בלי תאריך עד שיהיה פורמט חודש/שנה"},
     {k: "pack_date", he: "תאריך אריזה במדבקה", kind: "bool", src: ["store", "pack_date"]},
     {k: "pack_time", he: "שעת אריזה במדבקה", kind: "bool", src: ["store", "pack_time"]},
     {k: "tray_id", he: "מגש", kind: "tray", src: ["store", "tray_id"]},
@@ -275,7 +278,7 @@
   function cardEffects(fields, where, meta) {
     const out = [], ks = Object.keys(fields || {});
     const sc = (where.scales || []).join(" · "), pk = (where.packers || []);
-    const toScale = ["full_name", "group_no", "kosher", "storage", "prep", "use_by_days", "pack_date", "pack_time", "tray_id"];
+    const toScale = ["full_name", "group_no", "kosher", "storage", "prep", "use_by_days", "pack_date", "pack_time", "tray_id", "date_style"];
     if (sc && ks.some(k => toScale.includes(k))) out.push({where: `משקל ${sc}`, what: "מתעדכן לבד בסבב הבא (גיבוי לפני כתיבה, אימות אחרי). כשרות / אחסון / סוג מוצר משנים פורמט ותוקף לפי הכללים."});
     if (ks.includes("group_no") && meta && meta.device_groups) {
       const g = Number(fields.group_no);
@@ -285,7 +288,7 @@
       }
     }
     if (where.tags && ks.some(k => (k === "full_name" && where.eslName === "full") || k === "group_no")) out.push({where: `תגים (${where.tags})`, what: "מתעדכנים לבד מהמסד"});
-    if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
+    if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher", "date_style"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
     if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text", "fat_level"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
     return out;
   }
@@ -785,6 +788,7 @@
       ${old ? `<p class="mut pcd-note">חלק מהשדות יופיעו לעריכה אחרי עדכון המחשב בחנות לגרסה 1.1.38.</p>` : ""}
       <form id="pcdF" class="pcd-form" autocomplete="off">
         ${C.CARD_FIELDS.map(f => { const cur = C.fieldValue(p, f);
+          if (f.optional && !cur.known) return "";
           return `<div class="pcd-f${f.kind === "nutrition" || f.kind === "area" ? " wide" : ""}"><label>${f.he}${f.k === "use_by_days" && s.use_by != null ? ` <span class="mut">(עכשיו: ${s.use_by ? s.use_by + " ימים" : "בלי"})</span>` : ""}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}<span class="pcd-err" data-err="${f.k}"></span></div>`; }).join("")}
         ${ro ? `<p class="mut">צפייה בלבד. שינויים – בעלים או מנהל.</p>` : `<button class="btn amber mob-big" type="submit">מה ישתנה?</button>`}
       </form>
