@@ -1290,9 +1290,11 @@ if (typeof registerModule === "function") (function () {
     catch (e) { const m = String(e && e.message || ""); $("#v").innerHTML = head(H) + `<p class="tag-err">${/pscan_wip_open|function|404/i.test(m) ? "המסך הזה עוד לא פעיל" : esc(m)}</p></div>`; return; }
     const rows = (L || []).map(g => {
       const seas = []; (g.codes || []).forEach(c => seasOuts(PX.findProduct(C(), {item: c})).forEach(y => { if (!seas.some(z => z.plu === y.plu)) seas.push(y); }));
-      const from = (g.expected || []).filter(e => e.plu && e.left > 0);
+      // 0149j: לכל "מה לוקחים" – היעדים מהמיפוי טרי → מתובל בהגדרות (e.seas); בלי מיפוי – אפשרויות התיבול של הפלסטון
+      const from = (g.expected || []).filter(e => e.plu && e.left > 0).map(e => Object.assign({}, e, {to: (e.seas || []).length ? e.seas : seas}))
+        .filter(e => e.to.length);
       return Object.assign({}, g, {seas, from});
-    }).filter(g => g.seas.length && g.from.length);
+    }).filter(g => g.from.length);
     $("#v").innerHTML = head(H) + `<p class="mut">פלסטונים מהיום ומאתמול שעדיין בעבודה. בוחרים מה מעבירים לתיבול – זה יורד מהסחורה בתהליך ונפתחת משימת תיבול.</p>` +
       (rows.length ? rows.map((g, i) => `<div class="pl-item"><h3>${esc(g.name || "")}${g.opt ? ` <small class="mut">· ${esc(g.opt)}</small>` : ""}</h3>
         <p class="mut">${esc(g.sup || "")} · נסרק ${dtTxt(g.at)} · ${esc(g.worker || "")} · <span class="num">${g.n}</span> פלסטונים · <span class="num">${qn(g.in_kg)}</span> ק"ג${g.status === "closed" ? " · <b>נסגר אוטומטית – אם עוד יש ממנו, אפשר לתבל</b>" : ""}</p>
@@ -1303,23 +1305,31 @@ if (typeof registerModule === "function") (function () {
   }
   function wipSeasSheet(g) {
     const ref = newRef();
-    let from = g.from.length === 1 ? 0 : -1, to = g.seas.length === 1 ? 0 : -1;
+    // היעדים ("למה מתבלים") תלויים במה שנבחר ב"מה לוקחים" – מתעדכנים בכל בחירה
+    let from = g.from.length === 1 ? 0 : -1, to = -1;
+    const tos = () => from < 0 ? [] : g.from[from].to;
     openSheet(`<h3>להעביר לתיבול – ${esc(g.name || "")}</h3>
       <p class="mut">מה לוקחים</p><div class="sc-opts" id="ws-from">${g.from.map((e, j) => `<button data-f="${j}"><span>${esc(e.name)} · עד <span class="num">${qn(e.left)}</span> ק"ג</span></button>`).join("")}</div>
-      <p class="mut">למה מתבלים</p><div class="sc-opts" id="ws-to">${g.seas.map((y, j) => `<button data-t="${j}"><span>${esc(y.name)}</span></button>`).join("")}</div>
+      <p class="mut">למה מתבלים</p><div class="sc-opts" id="ws-to"></div>
       <label>כמה ק"ג<input id="ws-kg" inputmode="decimal" class="num"></label><button class="btn amber mob-big" id="ws-ok">לתיבול</button>`);
+    const drawTo = () => {
+      const T = tos(); if (T.length === 1 && T[0].recipe !== false) to = 0;
+      $("#ws-to").innerHTML = from < 0 ? `<p class="mut">בחר קודם מה לוקחים</p>`
+        : T.map((y, j) => `<button data-t="${j}" ${y.recipe === false ? "disabled" : ""}><span>${esc(y.name)}${y.recipe === false ? ` <small class="tag-err">אין מתכון תבלינים</small>` : ""}</span></button>`).join("");
+      $$("[data-t]").forEach(c => c.onclick = () => { to = +c.dataset.t; mark(); });
+      mark();
+    };
     const mark = () => { $$("[data-f]").forEach(z => z.classList.toggle("on", +z.dataset.f === from)); $$("[data-t]").forEach(z => z.classList.toggle("on", +z.dataset.t === to)); };
-    mark();
-    $$("[data-f]").forEach(c => c.onclick = () => { from = +c.dataset.f; mark(); });
-    $$("[data-t]").forEach(c => c.onclick = () => { to = +c.dataset.t; mark(); });
+    drawTo();
+    $$("[data-f]").forEach(c => c.onclick = () => { if (from !== +c.dataset.f) { from = +c.dataset.f; to = -1; drawTo(); } });
     $("#ws-ok").onclick = async () => {
       const kg = +String($("#ws-kg").value).replace(",", ".");
       if (from < 0) return toast("לבחור מה לוקחים"); if (to < 0) return toast("לבחור למה מתבלים");
       if (!(kg > 0)) return toast("משקל לא תקין");
-      const e = g.from[from];
+      const e = g.from[from], y = tos()[to];
       if (kg > e.left + 0.05) return toast(`נשארו בתהליך רק בערך ${qn(e.left)} ק"ג ${e.name}`);
       const btn = $("#ws-ok"); btn.disabled = true;
-      try { await rpc("pscan_wip_seas", {p_store: STORE.id, p_grp: g.grp, p_from_plu: e.plu, p_seas_plu: g.seas[to].plu, p_kg: kg, p_ref: ref});
+      try { await rpc("pscan_wip_seas", {p_store: STORE.id, p_grp: g.grp, p_from_plu: e.plu, p_seas_plu: y.plu, p_kg: kg, p_ref: ref});
         closeSheet(); toast("✓ נפתחה משימת תיבול"); wipSeasScreen(); }
       catch (x) { btn.disabled = false; toast(x.message); }
     };
@@ -1346,7 +1356,9 @@ if (typeof registerModule === "function") (function () {
         (R.liquids || []).map(s => `<p class="mut">${esc(s.name)} – ${fq(s.per_kg)}</p>`).join("") : `<p class="mut">הקלד קודם את המשקל נטו</p>`;
       $$("#se-list [data-s]").forEach(b => b.onclick = () => { chk[b.dataset.s] = !chk[b.dataset.s]; draw(); });
     };
-    openSheet(`<h3>${esc(x.product)}</h3><label>שקול את הבשר נטו (אחרי פירוק/ניקוי) והקלד:<input id="se-kg" inputmode="decimal" class="num"></label><div id="se-list"></div>
+    // אפי 08/12: השדה ממולא במשקל מהמשימה (ברוטו) – משנים רק אם יצא נטו אחר; הרשימה מוצגת מיד
+    const gross = +x.kg > 0 ? Math.round(+x.kg * 1000) / 1000 : null;
+    openSheet(`<h3>${esc(x.product)}</h3><label><span>${gross ? `נשקל <span class="num">${qn(gross)}</span> ק"ג ברוטו – כמה יצא נטו?` : "שקול את הבשר נטו (אחרי פירוק/ניקוי) והקלד:"}</span><input id="se-kg" inputmode="decimal" class="num" value="${gross || ""}"></label><div id="se-list"></div>
       <button class="btn amber mob-big" id="se-ok">סיימתי לתבל</button>`);
     $("#se-kg").oninput = draw; draw();
     $("#se-ok").onclick = async () => {
