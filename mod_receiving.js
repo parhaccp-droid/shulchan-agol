@@ -387,7 +387,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     // new / form / nolabel (המסכים הישנים) → הקבלה עצמה
     if (sub === "new" || sub === "form" || sub === "nolabel") history.replaceState(null, "", "#receiving");
     const go = {"": flowStart, carton: () => carton(box, id), doc: () => docView(box, id),
-      admin: () => admin(box, id || "sup"), labels: () => labels(box)}[sub || ""];
+      admin: () => admin(box, id || "sup"), labels: () => labels(box, id), retake: () => retake(box, id)}[sub || ""];
     if (!go) return flowStart(box);
     return go(box);
   }
@@ -1592,15 +1592,23 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }
 
   /* ---------- מדבקות לאישור (מנהל מחסן / מנהל) ---------- */
-  async function labels(box) {
+  async function labels(box, one) {
     if (!D.me.admin) { box.innerHTML = `${back()}<p class="mob-note">אישור מדבקות – למנהל המחסן ולמנהל.</p>`; return; }
     const {data: ls} = await sb.from("receipt_lines").select("id,receipt_id,qty_kg,lot,expires_on,produced_on,carton_barcode,label_parse,notes,created_at,receipts(supplier_id,store_id)")
       .eq("label_pending", true).order("created_at");
     const rows = (ls || []).filter(l => l.receipts && l.receipts.store_id === STORE.id);
     // 0120: מדבקות שצולמו בקבלה (קרטון לשורה בתעודה)
-    const {data: cs} = await sb.from("receipt_cartons").select("id,carton_barcode,qty_kg,lot,expires_on,produced_on,label_photo,label_parse,created_at,receipt_line_id,receipt_lines(supplier_item_id,name_on_doc,code,receipts(supplier_id,store_id))")
+    const {data: cs} = await sb.from("receipt_cartons").select("id,carton_barcode,qty_kg,lot,expires_on,produced_on,label_photo,label_parse,retake,created_at,receipt_line_id,receipt_lines(supplier_item_id,name_on_doc,code,receipts(supplier_id,store_id))")
       .eq("label_pending", true).order("created_at");
     const crows = (cs || []).filter(c => c.receipt_lines && c.receipt_lines.receipts && c.receipt_lines.receipts.store_id === STORE.id);
+    // 0134g: מההתראה ישר למדבקה – #receiving:labels~c<קרטון> / ~l<שורה>
+    if (one) {
+      history.replaceState(null, "", "#receiving:labels");
+      const c1 = one[0] === "c" && crows.find(x => x.id === one.slice(1)), l1 = one[0] === "l" && rows.find(x => x.id === one.slice(1));
+      if (c1) return cartonLabelOne(box, c1);
+      if (l1) return labelOne(box, l1);
+      toast("המדבקה הזו כבר טופלה");
+    }
     // מסך אחד עם "מדבקות לזיהוי" של הייצור (#production:id, אפי 07/12) – פס לשוניות זהה בשני המסכים
     const pn = await rpc("pscan_pending", {p_store: STORE.id}).then(x => (x || []).length, () => null);
     const mine = rows.length + crows.length;
@@ -1609,7 +1617,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div class="mob-list">${crows.map(c => { const lp = c.label_parse || {}, ln = c.receipt_lines;
         return `<button class="mcard" type="button" data-c="${c.id}"><span class="pc-h"><b>${esc(supName(ln.receipts.supplier_id))}</b><span class="num">${when(c.created_at)}</span></span>
           <span>${esc((itemOf(ln.supplier_item_id) || {}).doc_name || ln.name_on_doc || "")}</span>${parsedLine(lp.parsed)}
-          <span class="mut rf-sm">${lp.rule ? "המבנה נלמד – לאשר" : "לא נלמד מבנה – לבדוק"}</span></button>`; }).join("")}
+          ${retakeLine(c.retake) || `<span class="mut rf-sm">${lp.rule ? "המבנה נלמד – לאשר" : "לא נלמד מבנה – לבדוק"}</span>`}</button>`; }).join("")}
       ${rows.map(l => { const lp = l.label_parse || {};
         return `<button class="mcard" type="button" data-l="${l.id}"><span class="pc-h"><b>${esc(supName(l.receipts.supplier_id))}</b><span class="num">${when(l.created_at)}</span></span>
           <span class="num mut">${esc(l.carton_barcode || lp.raw || "")}</span>${parsedLine(lp.parsed)}${l.notes ? `<span class="pc-s">${esc(l.notes)}</span>` : ""}</button>`; }).join("")}
@@ -1626,6 +1634,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const items = D.items.filter(i => i.supplier_id === sid);
     const r = lp.rule;
     box.innerHTML = `${back("labels", "מדבקות לזיהוי")}<h2>מדבקה חדשה</h2>
+      ${retakeLine(c.retake) ? `<p class="rt-retake">${retakeLine(c.retake)}</p>` : ""}
       ${url ? `<img src="${esc(url)}" alt="צילום המדבקה" class="rf-lbl">` : ""}
       <dl class="facts"><dt>ספק</dt><dd>${esc(supName(sid))}</dd><dt>שורה בתעודה</dt><dd>${esc(ln.name_on_doc || ln.code || "")}</dd>
         <dt>ברקוד</dt><dd class="num" style="overflow-wrap:anywhere">${esc(lp.raw || c.carton_barcode || "לא נקרא")}</dd>
@@ -1634,7 +1643,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         ${ln.supplier_item_id ? "" : `<label>המוצר<select id="cli" required><option value="">לבחור</option>${items.map(i => `<option value="${i.id}">${esc(i.doc_name)}</option>`).join("")}</select></label>`}
         <div class="what">${r ? (r.kind === "gs1" ? "ברקוד GS1 תקני – נקרא לבד." : esc([`קוד במקום ${r.itemPos + 1}`, r.kgPos != null && `משקל במקום ${r.kgPos + 1}`,
           r.expPos != null && "תוקף", (r.prodPos != null || r.dayPos != null) && "תאריך ייצור"].filter(Boolean).join(" · "))) : "לא נלמד מבנה (קוד המוצר לא נמצא בברקוד). אישור = המוצר מאושר בלי מבנה."}</div>
-        <div class="tbar"><a class="btn ghost mob-big" href="#receiving:labels">אחר כך</a><button class="btn amber mob-big" type="submit">אישור</button></div></form>`;
+        <div class="tbar"><a class="btn ghost mob-big" href="#receiving:labels">אחר כך</a><button class="btn amber mob-big" type="submit">אישור</button></div>
+        <button class="btn mob-big rt-reject" type="button" id="clx">דחה – לצלם שוב</button></form>`;
+    $("#clx").onclick = () => retakeSheet(c, () => labels(box));
     $("#clf").onsubmit = async e => {
       e.preventDefault();
       try {
@@ -1643,6 +1654,67 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         if (r && r.kind !== "gs1") { try { await rpc("receiving_share_label", {p_supplier_item_id: res.supplier_item_id}); } catch (e2) { /* לא חוסם */ } }
         toast("אושר"); await load(true); labels(box);
       } catch (e2) { fail(e2); }
+    };
+  }
+  /* ---------- 0134g: "דחה – לצלם שוב" ---------- */
+  const RETAKE_TIPS = [["closer", "יותר קרוב"], ["farther", "יותר רחוק – שכל המדבקה תיכנס"], ["barcode", "להתמקד על הברקוד"],
+    ["dates", "להתמקד על התאריכים"], ["glare", "בלי השתקפות / בלי צל"], ["steady", "יד יציבה – יצא מטושטש"]];
+  function retakeLine(r) {
+    if (!r || !r.state) return "";
+    return r.state === "asked" ? `<span class="rt-st warn">ממתין לצילום חוזר${r.to_name ? " – " + esc(r.to_name) : ""}</span>`
+      : `<span class="rt-st">צולמה שוב${r.done_by ? " – " + esc(r.done_by) : ""}</span>`;
+  }
+  function retakeSheet(c, after) {
+    openSheet(`<b>דחה ובקש צילום חוזר</b><span class="mut rf-sm">מי שצילם מקבל הודעה עם ההוראות וקישור לצלם שוב את אותה מדבקה</span>
+      <div class="rt-tips">${RETAKE_TIPS.map(([k, t]) => `<label class="rcv-chk"><input type="checkbox" name="rtt" value="${k}"> ${esc(t)}</label>`).join("")}</div>
+      <label>עוד משהו (לא חובה)<textarea id="rtn" rows="2" maxlength="300" placeholder="למשל: התאריך מתחת לסרט ההדבקה"></textarea></label>
+      <button class="btn amber mob-big" type="button" id="rtok">שלח לעובד</button><button class="btn ghost mob-big" type="button" id="rtx">ביטול</button>`);
+    $("#rtx").onclick = () => closeSheet();
+    $("#rtok").onclick = async () => {
+      const tips = $$("[name=rtt]:checked").map(x => x.value), note = $("#rtn").value.trim();
+      if (!tips.length && !note) return toast("לבחור הוראה או לכתוב מה לצלם");
+      $("#rtok").disabled = true;
+      try {
+        const r = await rpc("receiving_label_retake", {p_carton: c.id, p_tips: tips, p_note: note || null});
+        closeSheet();
+        toast(r.direct ? `נשלח ל${(r.to || [])[0] || "עובד"}` : `לא ידוע מי צילם – נשלח ל${(r.to || []).join(", ") || "מנהלים"}`);
+        await load(true); after();
+      } catch (e) { $("#rtok").disabled = false; fail(e); }
+    };
+  }
+  /* מסך הצילום החוזר (העובד שצילם, מהפוש): ההוראות, הצילום הקודם, צילום חדש → חוזר לאישור */
+  async function retake(box, cid) {
+    let x;
+    try { x = await rpc("receiving_retake_info", {p_carton: cid}); }
+    catch (e) { box.innerHTML = `${back()}<h2>צילום חוזר</h2><p class="state bad">${esc(e.message)}</p>`; return; }
+    const head = `${back()}<h2>לצלם שוב מדבקה</h2><dl class="facts"><dt>ספק</dt><dd>${esc(x.supplier)}</dd><dt>מוצר</dt><dd>${esc(x.item)}</dd></dl>`;
+    if (!x.label_pending) { box.innerHTML = head + `<p class="ok-msg">המדבקה כבר אושרה – אין צורך לצלם.</p>`; return; }
+    if (x.state !== "asked") { box.innerHTML = head + `<p class="ok-msg">הצילום התקבל – מחכה לאישור המנהל.</p>`; return; }
+    let url = "";
+    if (x.label_photo) { try { const {data} = await sb.storage.from("safety").createSignedUrl(x.label_photo, 900); url = (data && data.signedUrl) || ""; } catch (e) { /* בלי הצילום הקודם */ } }
+    box.innerHTML = head + `<div class="rt-ask"><b>${esc(x.by || "המנהל")} ביקש:</b><ul>${(x.tips || []).map(t => `<li>${esc(t)}</li>`).join("")}${x.note ? `<li>${esc(x.note)}</li>` : ""}</ul></div>
+      ${url ? `<figure class="rt-old"><img src="${esc(url)}" alt="הצילום הקודם"><figcaption class="mut rf-sm">הצילום הקודם</figcaption></figure>` : ""}
+      <label class="btn amber mob-big">צילום<input type="file" accept="image/*" capture="environment" id="rtp" hidden></label><div id="rtr"></div>`;
+    $("#rtp").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      $("#rtr").innerHTML = `<div class="empty">קורא את המדבקה…</div>`; $("#rtp").disabled = true;
+      try {
+        const data = await shrink(f), path = photoPath();
+        const up = sb.storage.from("safety").upload(path, await (await fetch(data)).blob(), {contentType: "image/jpeg", upsert: false});
+        let raw = await barcodeFromImage(data);
+        const {data: res} = await sb.functions.invoke("receipt-parse", {body: {store_id: STORE.id, mode: "label", images: [{data, media_type: "image/jpeg"}]}}).catch(() => ({data: null}));
+        const lb = res && res.ok ? res.label : {};
+        if (!raw && lb.barcode_digits && lb.barcode_digits.length) raw = lb.barcode_digits.slice().sort((a, b) => b.length - a.length)[0];
+        const {error: ue} = await up; if (ue) throw ue;
+        const g = raw ? RCV.parseGs1(raw) : null;
+        const rule = !raw ? null : g && g.gtin ? {kind: "gs1"} : (x.item_code || x.item_barcode || x.code)
+          ? RCV.learnRule(raw, [x.item_code, x.item_barcode, x.code], lb.net_kg, RCV.dateISO(lb.produced_on), RCV.dateISO(lb.expires_on), lb.lot) : null;
+        await rpc("receiving_label_retake_done", {p_carton: cid, p: {label_photo: path, carton_barcode: raw ? RCV.clean(raw) : null,
+          qty_kg: lb.net_kg != null ? lb.net_kg : null, lot: lb.lot || null, expires_on: RCV.dateISO(lb.expires_on), produced_on: RCV.dateISO(lb.produced_on),
+          label_parse: {raw: raw || null, how: "photo", parsed: {kg: lb.net_kg, lot: lb.lot, expires: lb.expires_on, produced: lb.produced_on}, label: lb, rule, retake: true}}});
+        box.innerHTML = head + `<p class="ok-msg">✓ נשלח לאישור${lb.net_kg != null ? " · " + esc(kg(lb.net_kg)) : ""}${lb.expires_on ? " · תוקף " + esc(lb.expires_on) : ""}</p>
+          <p class="mut rf-sm">${rule ? "המבנה נקרא – המנהל יאשר." : "המנהל יבדוק את הצילום."}</p><a class="btn mob-big" href="#receiving">לקבלת סחורה</a>`;
+      } catch (e2) { $("#rtr").innerHTML = ""; $("#rtp").disabled = false; fail(e2); }
     };
   }
   function labelOne(box, l) {
