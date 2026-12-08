@@ -16,7 +16,7 @@
   T.SCREEN_GROUPS = [
     ["ראשי", { home: "מסך ראשי (מכשירים)", friend: "החבר" }],
     ["חנות", { sales: "מכירות", tags: "תגים", cooling: "קירור", scalevid: "סרטוני משקל", profit: "רווחיות", events: "מחשבון אירוע ומיקס גריל" }],
-    ["מלאי", { receiving: "קבלת סחורה", inventory: "ניתוח מלאי (כולל ספירה)", "inventory.count": "ספירת מלאי בלבד", "inventory.orders": "ספקים והזמנות", "stock.carton": "עמדת שקילת קרטונים" }],
+    ["מלאי", { receiving: "קבלת סחורה", "receiving.today": "הסחורה שהתקבלה היום", inventory: "ניתוח מלאי (כולל ספירה)", "inventory.count": "ספירת מלאי בלבד", "inventory.orders": "ספקים והזמנות", "stock.carton": "עמדת שקילת קרטונים" }],
     ["HACCP", { safety: "טפסי HACCP" }],
     // לפי סדר הכפתורים במסך הייצור (אפי 03/12): ניהול ייצור → טחונים (הוצאת בשר ותחנות) → עופות → רבעים.
     ["ייצור", { production: "מסך הייצור (כניסה בלבד)", "production.plan": "תכנון ייצור", recipes: "מתכונים",
@@ -142,7 +142,7 @@
   T.URGENCY = { now: "מיידי", today: "היום", summary: "בסיכום היום" };
   T.KINDS = [["*", "כל ההתראות"], ["profit_*", "רווחיות"], ["safety_deviation", "חריגה בטופס בטיחות"],
     ["safety_escalate", "הסלמה מבטיחות מזון"], ["safety_*", "בטיחות מזון"], ["receiving_label", "מדבקת ספק לאישור"],
-    ["inventory_*", "מלאי"], ["order_due", "המלצת הזמנה"], ["production", "ייצור"]];
+    ["receiving_label_retake", "לצלם שוב מדבקה"], ["inventory_*", "מלאי"], ["order_due", "המלצת הזמנה"], ["production", "ייצור"]];
   T.LANGS = { he: "עברית", en: "English", ar: "العربية", ru: "Русский", th: "ไทย", si: "සිංහල" };
 
   // תזכורות (0094)
@@ -482,7 +482,9 @@
       : `<div class="empty">${ALERT_ST === "open" ? "אין התראות פתוחות." : ALERT_ST === "acked" ? "אין התראות בטיפול." : "אין התראות שטופלו."}</div>`;
     bindAlertButtons($("#tmL"), () => alerts(ALERT_ST, kioskMode));
   }
-  const GO_KIND = {receiving_link_ask: ["#receiving:link", "לתיקון"]};
+  // 0134e / 0134g: כפתור למסך שבו מטפלים. הכתובת מהשרת (a.go – למדבקה עצמה), אחרת לפי הסוג
+  const GO_KIND = {receiving_link_ask: ["#receiving:link", "לתיקון"], receiving_label: ["#receiving:labels", "לאישור המדבקה"],
+                   receiving_label_retake: [null, "לצילום"]};
   function alertCard(a, full) {
     const L = T.LEVEL[a.level] || T.LEVEL.info;
     const meta = [a.store_name, T.kindLabel(a.kind), a.urgency && T.URGENCY[a.urgency], a.group_count ? `+${a.group_count} דומות` : "", a.step ? `הסלמה שלב ${a.step}` : ""].filter(Boolean);
@@ -493,8 +495,8 @@
     else if (a.status === "open") b = btn("take", "אני מטפל/ת", "amber") + btn("close", "טופל") + btn("remind", "הזכר לי");
     else if (a.status === "acked") b = btn("close", "טופל", "amber") + btn("remind", "הזכר לי");
     else if (can("alerts.manage")) b = btn("reopen", "לפתוח מחדש");
-    const go = a.status !== "closed" && GO_KIND[a.kind];                // 0134e: קישור ישיר למסך שבו מתקנים
-    if (go) b = `<a class="btn amber" href="${go[0]}">${go[1]}</a>` + b;
+    const go = a.status !== "closed" && GO_KIND[a.kind], href = go && (a.go || go[0]);   // קישור ישיר למסך שבו מטפלים
+    if (href && /^#[\w:~-]+$/.test(href)) b = `<a class="btn amber" href="${esc(href)}">${go[1]}</a>` + b;
     return `<article class="tm-al ${L.cls}">
       <div class="tm-al-h"><span class="tm-lv">${L.word}</span><a class="num mut" href="#team:alert-${a.id}">${when(a.created_at)}</a></div>
       <p class="tm-al-d">${esc(a.detail)}</p>
