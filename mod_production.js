@@ -371,7 +371,8 @@ const PX = (function () {
       let icon = ""; const m = /^\[([^\]]+)\]\s*/.exec(line); if (m) { icon = ICON_KEY[m[1].trim()] || m[1].trim(); line = line.slice(m[0].length); }
       const i = line.indexOf(":"), name = (i >= 0 ? line.slice(0, i) : line).trim();
       const outs = (i >= 0 ? line.slice(i + 1).split(/[,،]/) : [line]).map(s => s.trim()).filter(Boolean)
-        .map(o => { const pm = /\((\d{1,7})\)\s*$/.exec(o); return {name: o, plu: pm ? +pm[1] : null}; });
+        .map(o => { const rm = /\(rm:\s*([^)\s]+)\)\s*$/i.exec(o); if (rm) return {name: o, plu: null, rm: rm[1]};   // 0149k: תוצר שהוא חומר גלם
+          const pm = /\((\d{1,7})\)\s*$/.exec(o); return {name: o, plu: pm ? +pm[1] : null}; });
       return {icon, name, out: outs};
     });
   }
@@ -552,6 +553,7 @@ if (typeof registerModule === "function") (function () {
     scan: `<path d="M8 18V10h8M48 10h8v8M56 46v8h-8M16 54H8v-8" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 20v24M24 20v24M30 20v24M38 20v24M44 20v24" stroke="currentColor" stroke-width="3"/><path d="M12 32h40" stroke="var(--amber)" stroke-width="3"/>`,
     label: `<path d="M10 14h44v36H10z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 24h8M18 32h20M18 40h14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="46" cy="40" r="6" fill="none" stroke="var(--amber)" stroke-width="3"/><path d="M45 37v4M45 43v0" stroke="var(--amber)" stroke-width="3" stroke-linecap="round"/>`,
     list: `<path d="M12 16h40M12 30h40M12 44h26" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M42 44l4 4 8-10" fill="none" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/>`,
+    weigh: `<path d="M10 50h44l-6-22H16z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M24 28c0-6 4-10 8-10s8 4 8 10" fill="none" stroke="currentColor" stroke-width="3"/><path d="M32 40l6-6" stroke="var(--amber)" stroke-width="3.5" stroke-linecap="round"/>`,
     gear: `<circle cx="32" cy="32" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8M15 15l6 6M43 43l6 6M49 15l-6 6M21 43l-6 6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>`,
   };
   const ico = k => `<svg viewBox="0 0 64 64" aria-hidden="true" class="ico">${IC[k] || IC.box}</svg>`;
@@ -573,6 +575,7 @@ if (typeof registerModule === "function") (function () {
     const extra = [];
     if (m.scan || m.thaw) extra.push(cube("#production:my", "list", "מה סרקתי היום", "הסריקות שלי – ומחיקה של טעות"));
     if (m.scan && (m.seas || 0) > 0) extra.push(cube("#production:seas", "season", "תיבול", "פלסטונים שמחכים לתיבול", m.seas, "warn"));
+    if (m.scan) extra.push(cube("#production:made", "weigh", "שקילת תוצר", "הכשרה ועיבוד – כמה יצא בסוף"));
     if (m.boss) extra.push(cube("#production:setup", "gear", "מוצרי הסריקה", "מה עושים עם כל מוצר שמגיע מהספק"));
     $("#v").innerHTML = head("ייצור", false) + `
       ${mgr.length ? `<h3 class="pf-h">ניהול ייצור</h3><div class="cubes pf-cubes">${mgr.join("")}</div>` : ""}
@@ -894,7 +897,7 @@ if (typeof registerModule === "function") (function () {
     if (out) h += moPanel();
     h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
     h += `<div class="sc-tools"><button class="btn ghost" id="sc-code">⌨️ ${t("typeCode")}</button><button class="btn ghost" id="sc-man">✍️ ${t("noLabel")}</button></div>`;
-    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""}</div>`;
+    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""} <a class="link" href="#production:made">שקילת תוצר ›</a></div>`;
     if (SC.done && !SC.items.length) h += `<p class="sc-done">✓ ${out ? `נשמרו ${SC.done} קרטונים ל${dayLabel(SC.out.date)}` : t("savedN", SC.done)}</p>`;
     h += `<p class="sc-sum num">${t("cartons", SC.items.length)} · ${tot.toFixed(2)} ${t("kg")}</p>`;
     gs.forEach((g, gi) => {
@@ -923,7 +926,7 @@ if (typeof registerModule === "function") (function () {
         h += `<p class="sc-what">${g.items.length > 1 ? t("whatN") : t("what1")}</p>`;
         if (opts.length) {
           const sel = SC.opt[g.key] || [];
-          h += `<div class="sc-opts">${opts.map((o, oi) => { const outs = (o.out || []).map(x => tr(x.name));
+          h += `<div class="sc-opts">${opts.map((o, oi) => { const outs = (o.out || []).map(x => tr(String(x.name || "").replace(/\s*\(rm:[^)]*\)\s*$/i, "")));
             return `<button class="${sel.includes(oi) ? "on" : ""}" data-g="${gi}" data-o="${oi}">${optIc(o.icon)}<span>${esc(tr(o.name))}${outs.length > 1 || (outs[0] && outs[0] !== o.name) ? `<small>${t("out")} ${esc(outs.join(", "))}</small>` : ""}</span></button>`; }).join("")}</div>`;
           if (sel.length) h += `<button class="link sc-more" data-more="${gi}">${SC.multi[g.key] ? (sel.length > 1 ? `✓ ${sel.length} מוצרים מאותו פלסטון` : t("moreOn")) : t("more")}</button>`;
         } else h += `<input class="sc-note" data-n="${gi}" placeholder="${t("writeWhat")}" value="${esc(SC.note[g.key] || "")}">`;
@@ -1335,6 +1338,57 @@ if (typeof registerModule === "function") (function () {
     };
   }
 
+  /* ===================== שקילת תוצר – עיבוד שהתוצר שלו חומר גלם (0149k, אפי 08/12) ===================== */
+  // למשל לבבות הודו "להכשיר": שוקלים בסוף את מה שיצא → חומר הגלם המוכשר נכנס למלאי, וההפרש = פחת העיבוד (inv_wip_out_raw, 0249).
+  async function madeScreen() {
+    const H = "שקילת תוצר";
+    $("#v").innerHTML = head(H) + `<div class="empty">טוען…</div></div>`;
+    let L;
+    try { await me(); L = await rpc("pscan_wip_made", {p_store: STORE.id}); }
+    catch (e) { const m = String(e && e.message || ""); $("#v").innerHTML = head(H) + `<p class="tag-err">${/pscan_wip_made|function|404/i.test(m) ? "המסך הזה עוד לא פעיל" : esc(m)}</p></div>`; return; }
+    L = (L || []).filter(g => (g.raw_out || []).length);
+    $("#v").innerHTML = head(H) + `<p class="mut">פלסטונים שנסרקו לעיבוד (הכשרה וכו'). כשמסיימים – שוקלים את מה שיצא. זה נכנס למלאי, וההפרש נרשם כפחת העיבוד.</p>` +
+      (L.length ? L.map((g, i) => `<div class="pl-item"><h3>${esc(g.name || "")}${g.opt ? ` <small class="mut">· ${esc(g.opt)}</small>` : ""}</h3>
+        <p class="mut">${esc(g.sup || "")} · נסרק ${dtTxt(g.at)} · ${esc(g.worker || "")} · <span class="num">${g.n}</span> ${g.n === 1 ? "פלסטון" : "פלסטונים"} · <span class="num">${qn(g.in_kg)}</span> ק"ג${g.status === "closed" ? " · <b>נסגר אוטומטית – עדיין אפשר לשקול</b>" : ""}</p>
+        <p>יוצא: ${g.raw_out.map(x => `<b>${esc(x.name)}</b>${x.pct ? ` · צפוי בערך <span class="num">${qn(Math.round(g.in_kg * x.pct) / 100)}</span> ק"ג (<span class="num">${qn(x.pct)}</span>%)` : ""}`).join("<br>")}</p>
+        <div class="pc-b"><button class="btn amber mob-big" data-mk="${i}">שקילת תוצר</button></div></div>`).join("")
+      : `<div class="empty">אין עכשיו עיבוד שמחכה לשקילה</div>`) + `</div>`;
+    $$("[data-mk]").forEach(b => b.onclick = () => madeSheet(L[+b.dataset.mk]));
+  }
+  function madeSheet(g) {
+    const ref = newRef(), R = g.raw_out;
+    let pick = R.length === 1 ? 0 : -1, sure = false;
+    openSheet(`<h3>שקילת תוצר – ${esc(g.name || "")}</h3>
+      <p class="mut">נכנס לעיבוד <b class="num">${qn(g.in_kg)}</b> ק"ג</p>
+      ${R.length > 1 ? `<p class="mut">מה יצא</p>` : ""}<div class="sc-opts" id="mk-to">${R.map((x, j) => `<button data-r="${j}"><span>${esc(x.name)}${x.code ? ` <small class="num mut">(${esc(x.code)})</small>` : ""}</span></button>`).join("")}</div>
+      <label>כמה ק"ג יצאו (שוקלים בסוף)<input id="mk-kg" inputmode="decimal" class="num" autocomplete="off"></label>
+      <p id="mk-pct" class="mut"></p><button class="btn amber mob-big" id="mk-ok">שמירה</button>`);
+    const show = () => {
+      $$("[data-r]").forEach(z => z.classList.toggle("on", +z.dataset.r === pick));
+      const kg = +String($("#mk-kg").value).replace(",", "."), x = pick >= 0 ? R[pick] : null;
+      const pct = kg > 0 && g.in_kg > 0 ? Math.round(kg / g.in_kg * 1000) / 10 : null;
+      $("#mk-pct").innerHTML = pct == null ? (x && x.pct ? `צפוי בערך ${qn(x.pct)}%` : "")
+        : `יצא <b class="num">${qn(kg)}</b> מתוך <span class="num">${qn(g.in_kg)}</span> ק"ג – <b class="num">${qn(pct)}%</b>${x && x.pct ? ` (צפוי בערך ${qn(x.pct)}%)` : ""}`;
+      sure = false; $("#mk-ok").textContent = "שמירה";
+    };
+    $$("[data-r]").forEach(c => c.onclick = () => { pick = +c.dataset.r; show(); });
+    $("#mk-kg").oninput = show;
+    show();
+    $("#mk-ok").onclick = async () => {
+      const kg = +String($("#mk-kg").value).replace(",", ".");
+      if (pick < 0) return toast("לבחור מה יצא");
+      if (!(kg > 0)) return toast("משקל לא תקין");
+      const x = R[pick], pct = kg / g.in_kg * 100;
+      // ניצולת חריגה (יותר מהנכנס, או רחוק מהצפוי) – לחיצה שנייה לאישור
+      const odd = pct > 105 || (x.pct ? Math.abs(pct - x.pct) > 20 : pct < 40);
+      if (odd && !sure) { sure = true; $("#mk-ok").textContent = `${Math.round(pct)}% – בטוח? לחץ שוב`; return; }
+      const btn = $("#mk-ok"); btn.disabled = true;
+      try { const r = await rpc("inv_wip_out_raw", {p_store: STORE.id, p_grp: g.grp, p_raw: x.id, p_kg: kg, p_note: null, p_ref: ref});
+        closeSheet(); toast(`✓ נרשם: ${qn(kg)} ק"ג ${x.name}${r && r.yield_pct != null ? ` (${qn(r.yield_pct)}%)` : ""}`); madeScreen(); }
+      catch (e) { btn.disabled = false; toast(e.message); }
+    };
+  }
+
   async function seasScreen() {
     $("#v").innerHTML = head("תיבול") + `<div class="empty">טוען…</div></div>`;
     let L; try { L = await rpc("pscan_seas_list", {p_store: STORE.id}); } catch (e) { $("#v").innerHTML = head("תיבול") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
@@ -1469,7 +1523,7 @@ if (typeof registerModule === "function") (function () {
       <div class="sc-2"><label>ספק<input id="ep-sup" value="${esc(p ? p.sup || "" : "")}"></label><label>קוד בברקוד<input id="ep-code" class="num" value="${esc(p ? p.code : "")}" ${p ? "readonly" : ""}></label></div>
       <label>שם<input id="ep-name" value="${esc(p ? p.name : "")}"></label>
       <div class="sc-2"><label>סוג<input id="ep-type" value="${esc(p ? p.type || "" : "")}" placeholder="עוף / הודו"></label><label>ימי תוקף משחיטה<input id="ep-days" inputmode="numeric" class="num" value="${p && p.days != null ? p.days : ""}"></label></div>
-      <label>אפשרויות עיבוד – שורה לכל אפשרות: <span class="num">[סכין] שם: תוצר (PLU), תוצר (PLU)</span><textarea id="ep-opts" rows="8" dir="rtl">${esc(PX.optsText(p ? p.opts : []))}</textarea></label>
+      <label>אפשרויות עיבוד – שורה לכל אפשרות: <span class="num">[סכין] שם: תוצר (PLU), תוצר (PLU)</span><br><small class="mut">תוצר שהוא חומר גלם (הכשרה וכו') – עם קוד חומר הגלם: <span class="num">לבבות הודו מוכשר (rm:179)</span>. שוקלים אותו ב"שקילת תוצר".</small><textarea id="ep-opts" rows="8" dir="rtl">${esc(PX.optsText(p ? p.opts : []))}</textarea></label>
       <p class="mut">אייקונים: [מגש] [סכין] [שיפוד] [תבלין] [חנות]. תוצר עם PLU של מוצר מתובל (שיש לו מתכון עם תבלינים) פותח משימת תיבול.</p>
       <label class="sc-chk"><input type="checkbox" id="ep-act" checked> פעיל</label><button class="btn amber mob-big" id="ep-ok">שמירה</button>`);
     $("#ep-ok").onclick = async () => {
@@ -2291,6 +2345,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "my") return myScreen(v === "all");
       if (k === "seas") return seasScreen();
       if (k === "wip") return wipSeasScreen();
+      if (k === "made") return madeScreen();
       if (k === "id") return idScreen();
       if (k === "setup") return setupScreen();
       if (k === "td") return td();
