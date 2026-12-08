@@ -186,6 +186,8 @@
     {k: "kosher", he: "כשרות", kind: "seg", opts: ["חלק", "כשר", ""], src: ["store", "kosher"]},
     {k: "storage", he: "טרי / קפוא", kind: "seg", opts: ["טרי", "קפוא", ""], src: ["store", "storage"]},
     {k: "prep", he: "סוג מוצר", kind: "seg", opts: ["גולמי", "מתובל", "טחון", "טחון מתובל", ""], src: ["store", "prep"]},
+    // 0330 (08/12): שדה של הענן, כמו הרכיבים – נשמר גם למוצר שקיים רק בקופה
+    {k: "fat_level", he: "רמת שומן", kind: "seg", opts: ["נמוכה", "בינונית", "רגילה", "גבוהה", ""], src: ["cloud", "fat_level"]},
     {k: "use_by_days", he: "תוקף במשקלים", kind: "days", src: ["store", "use_by_own"], hint: "ריק = לפי הכללים · 0 = בלי \"לשימוש עד\""},
     {k: "packer_use_by_days", he: "תוקף במכונות האריזה", kind: "days", src: ["store", "packer_use_by"]},
     {k: "pack_date", he: "תאריך אריזה במדבקה", kind: "bool", src: ["store", "pack_date"]},
@@ -202,7 +204,11 @@
     try { return JSON.parse(v); } catch (e) { return null; }
   }
   /** ערך השדה מכרטיס המוצר. known=false: הסוכן בחנות עוד לא שולח את השדה (לפני 1.1.38) – לא עורכים אותו. */
+  // 0330: מוצר שקיים רק בקופה (store.source = "pos") – אין לו שדות בחנות. טרי/קפוא נשמר לו בענן (למלאי ולחבר, לא למכשירים).
+  const POS_ONLY_CLOUD = {storage: ["cloud", "storage"]};
+  const isPosOnly = p => ((p && p.store) || {}).source === "pos";
   function fieldValue(p, f) {
+    if (isPosOnly(p) && POS_ONLY_CLOUD[f.k]) f = Object.assign({}, f, {src: POS_ONLY_CLOUD[f.k]});
     const box = (p && p[f.src[0]]) || {};
     if (f.src[0] === "store" && !(f.src[1] in box)) return {known: false, value: null};
     let v = box[f.src[1]];
@@ -280,7 +286,7 @@
     }
     if (where.tags && ks.some(k => (k === "full_name" && where.eslName === "full") || k === "group_no")) out.push({where: `תגים (${where.tags})`, what: "מתעדכנים לבד מהמסד"});
     if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
-    if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
+    if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text", "fat_level"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
     return out;
   }
   function reportJson(r) { try { return r && r.body && JSON.parse(r.body.text); } catch (e) { return null; } }
@@ -330,7 +336,7 @@
 
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
-    card: {NUTRITION, CARD_FIELDS, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal}};
+    card: {NUTRITION, CARD_FIELDS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
