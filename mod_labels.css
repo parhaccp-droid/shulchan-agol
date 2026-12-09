@@ -2,8 +2,8 @@
    שפת "תווית": קווים דקים, בלי צללים, ספרות ב-Mono, ענבר רק למה שדורש פעולה. */
 .lb{min-width:0;max-width:100%;overflow-x:clip}
 .lb-tabs{display:flex;border:1.5px solid var(--ink);border-radius:var(--r);overflow:hidden;margin:0 0 8px}
-.lb-tabs span{flex:1;text-align:center;padding:10px 8px;min-height:44px;display:grid;place-items:center;font-weight:600}
-.lb-tabs span+span{border-inline-start:1.5px solid var(--ink)}
+.lb-tabs span,.lb-tabs button{flex:1;text-align:center;padding:10px 8px;min-height:48px;display:grid;place-items:center;font-weight:600;background:var(--card);border:0;border-radius:0;cursor:pointer;color:inherit;font:inherit;font-weight:600}
+.lb-tabs span+span,.lb-tabs button+button{border-inline-start:1.5px solid var(--ink)}
 .lb-tabs .on{background:var(--amber);color:var(--amber-ink)}
 .lb-tabs .soon{color:var(--ink-2);font-weight:400}
 .lb-hint{font-size:14px;margin:8px 0;color:var(--ink-2)}
@@ -182,3 +182,6 @@
 .lb-cam-auto{min-width:84px;font-size:13px;color:rgba(255,255,255,.75);text-align:center}
 .lb-cam-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 .lb-cam-flash.on{opacity:.85}
+/* 10/12 – משקלים ותגים */
+.lb-devnote{font-size:14px;margin:2px 0 8px}
+.lb-pubimg{display:grid;place-items:center}.lb-pubpng{max-width:100%;border:1px solid var(--rule);image-rendering:pixelated;margin:6px 0}
