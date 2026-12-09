@@ -6,7 +6,7 @@
   // 09/12 – "חבר חדש (ניסוי)": אותו מסך, הפונקציה friend2 (סוכן אצל Anthropic). רק למשתמשים שהשרת פתח להם (FRIEND2_USERS).
   const V2KEY = "sa_friend_v2";
   const FN = () => `${CFG.url}/functions/v1/${S.v2 ? "friend2" : "friend"}`;
-  const S = { enabled: null, thread: null, busy: false, ctl: null, v2: (() => { try { return localStorage.getItem(V2KEY) === "1"; } catch (_) { return false; } })(), v2ok: null };
+  const S = { enabled: null, thread: null, busy: false, ctl: null, v2: true, v2ok: null };   // 09/12 לילה (אפי): החבר החדש לכולם; הישן – רק כגיבוי כשהחדש לא זמין
   const TOOL_HE = {
     get_sales_today: "בודק את המכירות", search_products: "מחפש מוצרים", get_product: "פותח כרטיס מוצר",
     get_store_status: "בודק את החנות והמכשירים", list_alerts: "קורא התראות", list_team: "בודק את הצוות",
@@ -134,7 +134,7 @@
     S.embedded = !!opt.embedded; S.host = host; S.opt = opt;
     S.thread = S.embedded ? (S.homeThread || null) : (opt.thread || null);
     host.innerHTML = `<div class="fr${S.embedded ? " fr-emb" : ""}">
-      <div class="fr-head">${S.embedded ? `<h3 class="fr-title">${S.v2 ? "החבר החדש (ניסוי)" : "החבר"}</h3>` : `<h2>${S.v2 ? "החבר החדש (ניסוי)" : "החבר"}</h2>`}
+      <div class="fr-head">${S.embedded ? `<h3 class="fr-title">החבר</h3>` : `<h2>החבר</h2>`}
         <div class="fr-hb"><button class="btn" id="frV2" type="button" hidden>${S.v2 ? "לחבר הרגיל" : "חבר חדש (ניסוי)"}</button><button class="btn" id="frList" type="button">שיחות</button><button class="btn" id="frNew" type="button">שיחה חדשה</button></div></div>
       <div id="frUsage"></div><div id="frPending"></div>
       <div class="fr-log" id="frLog" aria-live="polite"><div class="empty">טוען…</div></div>
@@ -186,12 +186,12 @@
       } catch (_) { S.v2ok = false; }
     }
     const btn = $("#frV2"); if (!btn) return;
-    btn.hidden = !(S.v2 || S.v2ok);
+    btn.hidden = true;   // 09/12 לילה: בלי מתג – החבר החדש לכולם
     btn.onclick = () => setV2(!S.v2);
   }
   function setV2(on) {
     S.v2 = !!on;
-    try { localStorage.setItem(V2KEY, S.v2 ? "1" : "0"); } catch (_) { /* */ }
+
     S.enabled = null; S.thread = null; S.homeThread = null;
     if (!S.embedded) history.replaceState(null, "", "#friend");
     mount(S.host || $("#v"), { ...(S.opt || {}), thread: null });
