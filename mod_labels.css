@@ -5,19 +5,54 @@
 .lb-tabs span+span{border-inline-start:1.5px solid var(--ink)}
 .lb-tabs .on{background:var(--amber);color:var(--amber-ink)}
 .lb-tabs .soon{color:var(--ink-2);font-weight:400}
-.lb-hint{font-size:14px;margin:0 0 10px}
+.lb-hint{font-size:14px;margin:0 0 10px;color:var(--ink-2)}
 .lb-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:0 0 12px}
 .lb-pick label{display:grid;gap:4px;font-size:14px;font-weight:600}
 .lb-pick select{min-height:44px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:inherit;font:inherit;padding:6px 8px}
 .lb-busy{color:var(--ink-2)}
 .lb-err{border:1px solid var(--bad,#D22F27);border-inline-start:5px solid var(--bad,#D22F27);border-radius:var(--r);padding:8px 10px;background:var(--card)}
-.lb-imgs{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:4px 0}
-.lb-imgs figure{margin:0;display:grid;gap:4px;max-width:100%}
-.lb-imgs figcaption{font-size:13px;font-weight:600}
-.lb-imgs figure{flex:1 1 280px;min-width:0}
-.lb-imgs img{width:100%;max-width:420px;height:auto;border:1px solid var(--rule);border-radius:var(--r);background:#fff;display:block}
-.lb-imgs figure.after img{border:2px solid var(--amber)}
-.lb-note{font-size:13px;margin:4px 0}.lb-note summary{cursor:pointer;color:var(--ink-2)}
+.lb-status{font-size:14px;color:var(--ink-2);margin:8px 0}
+.lb-note,.lb-nums{font-size:13px;margin:8px 0}.lb-note summary,.lb-nums summary{cursor:pointer;color:var(--ink-2);min-height:36px;display:flex;align-items:center}
+
+/* סרגל התצוגה */
+.lb-viewbar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.lb-viewbar .btn.sm{width:auto;flex:0 0 auto;display:inline-flex;align-items:center;margin:0;min-height:40px;padding:0 12px;font-size:14px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+
+/* הבמה */
+.lb-stagebox{width:100%}
+.lb-stagewrap{direction:ltr;width:100%;overflow:hidden}
+.lb-stagewrap.zoom{overflow:auto;max-height:80vh;border:1px solid var(--rule);border-radius:var(--r)}
+.lb-stage{position:relative;margin:0 auto;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.lb-paper{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff;outline:1px solid var(--rule)}
+.lb-paper>img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.lb-hole{position:absolute;background:#fff;pointer-events:none}
+.lb-ghost{position:absolute;overflow:hidden;pointer-events:none}
+.lb-ghost>div{transform-origin:50% 50%;background-repeat:no-repeat}
+.lb-box{position:absolute;outline:1px dashed rgba(98,98,94,.45);outline-offset:0;cursor:pointer;touch-action:auto}
+.lb-box.blk{outline:2px solid var(--bad,#D22F27)}
+.lb-box.off{outline:1px dotted var(--ink-2);background:repeating-linear-gradient(45deg,rgba(98,98,94,.12) 0 4px,transparent 4px 8px)}
+.lb-box.sel{outline:2px solid var(--amber);background:rgba(232,163,23,.10);cursor:move;touch-action:none;z-index:2}
+.lb-h{position:absolute;width:12px;height:12px;background:#fff;border:2px solid var(--amber);border-radius:2px;touch-action:none;z-index:3}
+.lb-h::after{content:"";position:absolute;inset:-12px}         /* אזור נגיעה גדול לאצבע */
+.lb-h[data-h="nw"]{left:-7px;top:-7px;cursor:nwse-resize}.lb-h[data-h="n"]{left:calc(50% - 7px);top:-7px;cursor:ns-resize}
+.lb-h[data-h="ne"]{right:-7px;top:-7px;cursor:nesw-resize}.lb-h[data-h="e"]{right:-7px;top:calc(50% - 7px);cursor:ew-resize}
+.lb-h[data-h="se"]{right:-7px;bottom:-7px;cursor:nwse-resize}.lb-h[data-h="s"]{left:calc(50% - 7px);bottom:-7px;cursor:ns-resize}
+.lb-h[data-h="sw"]{left:-7px;bottom:-7px;cursor:nesw-resize}.lb-h[data-h="w"]{left:-7px;top:calc(50% - 7px);cursor:ew-resize}
+
+/* סרגל הפריט שנבחר – נשאר בתחתית המסך */
+.lb-tip{margin:8px 0}
+.lb-tool{position:sticky;bottom:0;z-index:5;background:var(--paper,#FBFBF9);border:1.5px solid var(--ink);border-radius:var(--r);padding:8px 10px;margin:10px 0;display:grid;gap:8px}
+.lb-tool-h{display:flex;align-items:center;gap:8px}
+.lb-tool-h b{font-size:16px}
+.lb-x{margin-inline-start:auto;min-width:40px;min-height:40px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:inherit;font-size:16px;cursor:pointer}
+.lb-tool-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lb-grp{display:inline-flex;gap:4px;align-items:center}
+.lb-tb{min-height:44px;min-width:44px;padding:0 10px;border:1px solid var(--ink);border-radius:var(--r);background:var(--card);color:var(--ink);font:inherit;font-size:15px;cursor:pointer}
+.lb-tb.on{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
+.lb-tb.bad{border-color:var(--bad,#D22F27);color:var(--bad,#D22F27)}
+.lb-val{min-width:34px;text-align:center;font-family:"IBM Plex Mono",monospace}
+
+/* בדיקות */
 .lb-checks{border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;margin:10px 0;background:var(--card)}
 .lb-checks ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
 .lb-checks li{display:grid;gap:2px;padding-inline-start:10px;border-inline-start:4px solid var(--amber);font-size:14px}
@@ -25,18 +60,15 @@
 .lb-checks li b{font-size:13px}
 .lb-stop{color:var(--bad,#D22F27);font-weight:700}
 .lb-ok{color:var(--ok,#1F8A4C);font-weight:600;margin:8px 0}
+
+/* מספרים מדויקים */
 .lb-tablewrap{max-width:100%;overflow-x:auto;border:1px solid var(--rule);border-radius:var(--r)}
 .lb-table{border-collapse:collapse;width:100%;font-size:14px}
 .lb-table th,.lb-table td{padding:4px 6px;border-bottom:1px solid var(--rule);text-align:start;white-space:nowrap}
 .lb-table th{font-weight:600;font-size:13px;background:var(--card)}
 .lb-table tr.off td{color:var(--ink-2)}
 .lb-table tr.off .lb-what{text-decoration:line-through}
-.lb-what{white-space:normal;min-width:110px}
+.lb-table tr.sel td{background:rgba(232,163,23,.12)}
+.lb-what{white-space:normal;min-width:110px;cursor:pointer;text-decoration:underline dotted}
 .lb-in{width:66px;min-height:36px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:inherit;font-family:"IBM Plex Mono",monospace;font-size:14px;padding:2px 4px}
 .lb-in.ch{border:2px solid var(--amber)}
-.lb-table input[type=checkbox]{width:22px;height:22px}
-.lb-bar{position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:10px;flex-wrap:wrap;
-  background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:10px 12px;margin:10px 0}
-.lb-bar .btn{width:auto;flex:1}
-.btn.amber{background:var(--amber);color:var(--amber-ink);border-color:var(--ink)}
-.btn.ghost{background:transparent;color:var(--ink)}
