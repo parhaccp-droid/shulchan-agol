@@ -51,15 +51,35 @@
     const flush = () => { if (block) html += `<div class="fr-copy"><pre>${block.join("\n")}</pre><div class="fr-copy-b">` +
       `<button type="button" class="btn sm" data-frcopy="copy">העתק</button><button type="button" class="btn ghost sm" data-frcopy="print">הדפס</button>` +
       `<button type="button" class="btn ghost sm" data-frcopy="wa">שלח בוואטסאפ</button></div></div>`; block = null; };
+    // 09/12 (אפי) – טבלת markdown (| a | b |) = טבלה אמיתית, RTL, מספרים ב-Mono
+    let tbl = null;
+    const cells = (ln) => ln.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    const isSep = (ln) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(ln);
+    const isNum = (c) => /^[-+−‎]?[\d.,]+\s*(%|₪|ק"ג|ק&quot;ג|גר?'?|יח'?)?$|^₪\s*[\d.,]+$/.test(c.replace(/\*\*/g, ""));
+    const flushT = () => {
+      if (!tbl) return;
+      const [head, ...body] = tbl.sep ? tbl.rows : [null, ...tbl.rows];
+      const td = (c, tag) => `<${tag}${isNum(c) ? ' class="num"' : ""}>${inline(c)}</${tag}>`;
+      html += `<div class="fr-tbl"><table>${head ? `<thead><tr>${head.map((c) => td(c, "th")).join("")}</tr></thead>` : ""}` +
+        `<tbody>${body.map((r) => `<tr>${r.map((c) => td(c, "td")).join("")}</tr>`).join("")}</tbody></table></div>`;
+      tbl = null;
+    };
     for (const ln of lines) {
-      if (/^\s*```/.test(ln)) { if (block) flush(); else { if (list) { html += "</ul>"; list = false; } block = []; } continue; }
+      if (/^\s*```/.test(ln)) { flushT(); if (block) flush(); else { if (list) { html += "</ul>"; list = false; } block = []; } continue; }
       if (block) { block.push(ln); continue; }
+      if (/^\s*\|.*\|\s*$/.test(ln)) {
+        if (list) { html += "</ul>"; list = false; }
+        if (!tbl) tbl = { rows: [], sep: false };
+        if (isSep(ln)) { if (tbl.rows.length === 1) tbl.sep = true; continue; }
+        tbl.rows.push(cells(ln)); continue;
+      }
+      flushT();
       const m = ln.match(/^\s*(?:[-•*]|\d+\.)\s+(.*)$/);
       if (m) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(m[1])}</li>`; continue; }
       if (list) { html += "</ul>"; list = false; }
       html += ln.trim() ? `<p>${inline(ln)}</p>` : "";
     }
-    flush();   // בלוק שעוד לא נסגר (בזמן ההקלדה) – מוצג כבר כבלוק
+    flushT(); flush();   // בלוק שעוד לא נסגר (בזמן ההקלדה) – מוצג כבר כבלוק
     return html + (list ? "</ul>" : "");
   }
   // "הדפס" – עמוד נקי: שורה ראשונה = כותרת, שאר השורות = רשימה ממוספרת (אפי 03/12 – רשימת מוצרים להדפסה)
@@ -297,6 +317,37 @@
       ...(acts || []).map((a) => ({ at: a.created_at, html: actionCard(a) }))].sort((x, y) => new Date(x.at) - new Date(y.at));
     log.innerHTML = items.map((i) => i.html).join("") || `<div class="empty">השיחה ריקה</div>`;
     wire(log); scrollDown(!S.embedded || S.stick);   // משולב: לא מושכים את הדף לסוף בפתיחה (הבאנר למעלה)
+    if (!S.busy) watch(S.thread, 0);
+  }
+
+  /* 09/12 (אפי) – תשובה שעוד רצה ברקע (יצאו מהמסך באמצע) או שנקטעה:
+     רץ (busy_until בעתיד) → "החבר עדיין עובד…" ובדיקה כל 4 שנ', וכשמוכן – השיחה מצוירת מחדש עם התשובה.
+     נקטעה (לא רץ ואין תשובה) → ממשיכים מאותה נקודה (resume), עד פעמיים ברצף. */
+  const unfinishedRow = (r) => !!r && (r.role === "user" || r.role === "tool" ||
+    (r.role === "assistant" && Array.isArray(r.content) && r.content.some((b) => b && b.type === "tool_use")));
+  function waitBubble(t) {
+    const log = $("#frLog"); if (!log) return;
+    let w = $("#frWait");
+    if (!t) { if (w) w.remove(); return; }
+    if (!w) { log.insertAdjacentHTML("beforeend", `<div class="fr-b him live" id="frWait"><div class="fr-t"></div><div class="fr-tool mut"></div></div>`); w = $("#frWait"); scrollDown(); }
+    w.querySelector(".fr-t").innerHTML = t === true ? `<span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span>` : `<p>${esc(t)}</p>`;
+    w.querySelector(".fr-tool").textContent = t === true ? "החבר עדיין עובד על התשובה – אפשר לצאת מהמסך, היא תחכה כאן" : "";
+    if (t !== true) w.classList.remove("live");
+  }
+  async function watch(tid, n) {
+    clearTimeout(S.watchT);
+    if (!tid || S.thread !== tid || !$("#frLog") || S.busy) return;
+    const [{ data: th }, { data: last }] = await Promise.all([
+      sb.from("friend_threads").select("busy_until").eq("id", tid).maybeSingle(),
+      sb.from("friend_messages").select("role,content,created_at").eq("thread_id", tid).order("id", { ascending: false }).limit(1).maybeSingle()]);
+    if (S.thread !== tid || S.busy || !$("#frLog")) return;
+    if (!unfinishedRow(last)) { S.resumes = 0; if (n) drawThread(); else waitBubble(false); return; }
+    const running = th && th.busy_until && new Date(th.busy_until) > Date.now();
+    const fresh = last && Date.now() - new Date(last.created_at) < 15000;
+    if ((running || fresh) && n < 90) { waitBubble(true); S.watchT = setTimeout(() => watch(tid, n + 1), 4000); return; }
+    if ((S.resumes || 0) >= 2) { waitBubble("התשובה נעצרה באמצע. כתוב \"המשך\" ואמשיך מאותה נקודה."); return; }
+    S.resumes = (S.resumes || 0) + 1; waitBubble(false);
+    send("", { resume: true });
   }
   function bubble(role, text, at, att) {
     // תמונה שצורפה: בבועה – התמונה הקטנה; בהגדלה – התמונה ששלחנו (עד 1568 פיקסלים), שמורה בזיכרון בלבד
@@ -677,29 +728,37 @@
   async function send(text, opt) {
     text = String(text || "").trim();
     const fu = opt && opt.followup;
+    const rs = !!(opt && opt.resume);   // 09/12 – המשך תשובה שנקטעה, בלי הודעה חדשה
     if (S.busy) { if (fu) (S.queue = S.queue || []).push([text, opt]); return; }   // המשך אחרי אישור – מחכה שהתשובה הנוכחית תסתיים
-    if (!fu && S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
-    const att = fu ? [] : (S.att || []).slice();
-    if (!fu && !text && !att.length) return;
+    if (!fu && !rs && S.preparing) { say("רגע – עוד מכין את הקובץ"); return; }
+    const att = fu || rs ? [] : (S.att || []).slice();
+    if (!fu && !rs && !text && !att.length) return;
+    if (rs && !S.thread) return;
     if (!$("#frLog")) return;
+    clearTimeout(S.watchT); waitBubble(false);
+    if (!rs) S.resumes = 0;
     S.busy = true; $("#frSend").disabled = true;
-    if (!fu) { const ta = $("#frText"); clearBox(ta); S.att = []; drawAtt(); }
+    if (!fu && !rs) { const ta = $("#frText"); clearBox(ta); S.att = []; drawAtt(); }
     const log = $("#frLog");
     if (!S.thread) log.innerHTML = "";
     $("#frSug").hidden = true;
-    log.insertAdjacentHTML("beforeend", bubble("user", fu ? opt.shown : text, new Date().toISOString(), att));
+    if (!rs) log.insertAdjacentHTML("beforeend", bubble("user", fu ? opt.shown : text, new Date().toISOString(), att));
     log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"><span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span></div><div class="fr-tool mut"></div></div>`);
-    let cur = log.lastElementChild, buf = "";
+    let cur = log.lastElementChild, buf = "", gotDone = false, gotErr = false;
+    const tid = S.thread;
+    if (rs) cur.querySelector(".fr-tool").textContent = "ממשיך מאיפה שעצרתי…";
     scrollDown(true);
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
     try {
-      const extra = fu ? [] : await promoUploads(att, cur);
-      const res = await call({ op: "chat", store_id: STORE.id, thread_id: S.thread, message: text, ...(fu ? { followup: fu } : {}),
+      const extra = fu || rs ? [] : await promoUploads(att, cur);
+      const res = await call(rs ? { op: "resume", store_id: STORE.id, thread_id: S.thread }
+        : { op: "chat", store_id: STORE.id, thread_id: S.thread, message: text, ...(fu ? { followup: fu } : {}),
         attachments: att.map(({ kind, name, media_type, data, text: t }) => ({ kind, name, media_type, data, text: t })).concat(extra) }, true);
       if (res.status === 413) { buf = "הקבצים גדולים מדי לשליחה אחת. נסה פחות קבצים, או קובץ קטן יותר."; paint(); cur.classList.add("err"); return; }
       if (!res.body || !(res.headers.get("Content-Type") || "").includes("ndjson")) {
         const j = await res.json().catch(() => ({}));
         if (j.state === "duplicate") { cur.remove(); cur = null; const me = [...log.querySelectorAll(".fr-b.me.auto")].pop(); if (me) me.remove(); return; }   // כבר המשכנו מהכרטיס הזה
+        if (j.state === "busy" || j.state === "finished") { cur.remove(); cur = null; gotDone = true; S.after = () => (j.state === "busy" ? watch(tid, 1) : drawThread()); return; }   // 09/12 – resume: עוד רץ / כבר נגמר
         if (j.state === "pending_activation") { S.enabled = false; return mount(S.host || $("#v"), S.opt || {}); }
         buf = j.text || j.error || "לא התקבלה תשובה"; paint(); cur.classList.add(j.state === "quota" ? "warn" : "err");
         if (j.state === "quota") usage();
@@ -728,18 +787,26 @@
           }
           else if (ev.t === "pref") say(`נשמר: ${ev.label}`);
           else if (ev.t === "quota") { if (ev.event === "alert80") say("המכסה החודשית של החבר ב־80%"); usage(); }
-          else if (ev.t === "error") { buf += (buf ? "\n\n" : "") + ev.text; paint(); cur.classList.add("err"); }
+          else if (ev.t === "error") { gotErr = true; buf += (buf ? "\n\n" : "") + ev.text; paint(); cur.classList.add("err"); }
+          else if (ev.t === "done") gotDone = true;
           scrollDown();
         }
       }
       if (!buf) cur.remove();
+      // 09/12 – החיבור נסגר בלי "done" ובלי שגיאה = נקטע באמצע (זמן CPU / רשת). בודקים בשיחה וממשיכים לבד.
+      if (!gotDone && !gotErr) S.after = () => watch(tid || S.thread, 0);
     } catch (e) {
-      buf = "אין חיבור לחבר כרגע. נסה שוב בעוד רגע."; paint(); cur.classList.add("err");
+      // החיבור נפל – החבר ממשיך לעבוד בשרת. אם כבר יש שיחה – מחכים לתשובה שם במקום להציג שגיאה
+      if (S.thread) { if (!buf) cur.remove(); S.after = () => watch(S.thread, 0); }
+      else { buf = "אין חיבור לחבר כרגע. נסה שוב בעוד רגע."; paint(); cur.classList.add("err"); }
     } finally {
-      if (cur) { cur.classList.remove("live"); const tl = cur.querySelector(".fr-tool"); if (tl) tl.textContent = ""; }
+      if (cur && cur.isConnected) { cur.classList.remove("live"); const tl = cur.querySelector(".fr-tool"); if (tl) tl.textContent = ""; }
       S.busy = false; const b = $("#frSend"); if (b) b.disabled = false;
       if (ROLE === "owner") usage();
-      const nx = S.queue && S.queue.shift(); if (nx) setTimeout(() => send(nx[0], nx[1]), 0);
+      const af = S.after; S.after = null;
+      const nx = S.queue && S.queue.shift();
+      if (nx) setTimeout(() => send(nx[0], nx[1]), 0);
+      else if (af) setTimeout(af, 1500);
     }
   }
 
