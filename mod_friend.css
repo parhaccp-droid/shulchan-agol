@@ -1,12 +1,12 @@
 /* "החבר" – שפת "תווית": נייר, דיו, ענבר רק למה שדורש פעולה. בלי צללים ובלי מעברי צבע. */
-.fr{display:grid;gap:10px;max-width:720px;margin:0 auto;touch-action:manipulation}  /* 07/12 – לחיצה כפולה על תמונה הגדילה את כל הדף (הכותרת והתפריט זזו). הגדלה – בחלון התמונה */
+.fr{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-width:720px;margin:0 auto;touch-action:manipulation}  /* 07/12 – לחיצה כפולה על תמונה הגדילה את כל הדף (הכותרת והתפריט זזו). הגדלה – בחלון התמונה */
 .fr-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .fr-head h2{margin:6px 0 4px}
 .fr-hb{display:flex;gap:6px}
 .fr-hb .btn{min-height:44px;padding:8px 12px}
 
 /* שיחה */
-.fr-log{display:grid;gap:10px;align-content:start;min-height:38vh;padding:4px 0 8px}
+.fr-log{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start;min-height:38vh;padding:4px 0 8px}   /* 09/12: עמודה אחת ברוחב המסך – טבלה רחבה נגללת בתוך הבועה */
 .fr-b{display:grid;gap:2px;max-width:88%}
 .fr-b.me{justify-self:end}
 .fr-b.him{justify-self:start}
@@ -179,6 +179,15 @@ html.fr-lb-on,html.fr-lb-on body{overflow:hidden}
 .fr-lb-bar [data-z="fit"]{font-family:var(--f-n);font-size:15px;min-width:76px}
 
 /* 0160 – בלוק להעתקה (הזמנה לוואטסאפ) */
+/* 09/12 – טבלה מהחבר: RTL, גלילה לרוחב בטלפון, מספרים ב-Mono מיושרים */
+.fr-tbl{overflow-x:auto;margin:6px 0;max-width:100%}
+.fr-b:has(.fr-tbl),.fr-b:has(.fr-tbl) .fr-t{min-width:0}   /* בלי זה הבועה (פריט grid) מתרחבת לרוחב הטבלה ויוצאת מהמסך */
+.fr-tbl table{border-collapse:collapse;font-size:14.5px;direction:rtl;min-width:60%}
+.fr-tbl th,.fr-tbl td{padding:5px 9px;text-align:start;vertical-align:top;border-bottom:1px solid var(--rule);white-space:nowrap}
+.fr-tbl td:first-child,.fr-tbl th:first-child{white-space:normal;min-width:7em}
+.fr-tbl thead th{font-weight:600;border-bottom:1.5px solid var(--ink);background:var(--paper)}
+.fr-tbl .num{font-family:var(--f-n);font-variant-numeric:tabular-nums;text-align:end;direction:ltr;unicode-bidi:isolate}
+.fr-tbl tbody tr:last-child>*{border-bottom:0}
 .fr-copy{margin:6px 0;border:1px solid var(--rule);border-radius:var(--r);background:var(--paper)}
 .fr-copy pre{margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:16px;line-height:1.5;direction:rtl;text-align:right}
 .fr-copy-b{display:flex;gap:8px;padding:0 10px 10px}
