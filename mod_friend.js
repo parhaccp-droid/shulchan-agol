@@ -3,8 +3,10 @@
    שום שינוי לא קורה בלי לחיצה על "אשר" כאן – והאישור עצמו נבדק שוב במסד (friend_decide). */
 "use strict";
 (function () {
-  const FN = () => `${CFG.url}/functions/v1/friend`;
-  const S = { enabled: null, thread: null, busy: false, ctl: null };
+  // 09/12 – "חבר חדש (ניסוי)": אותו מסך, הפונקציה friend2 (סוכן אצל Anthropic). רק למשתמשים שהשרת פתח להם (FRIEND2_USERS).
+  const V2KEY = "sa_friend_v2";
+  const FN = () => `${CFG.url}/functions/v1/${S.v2 ? "friend2" : "friend"}`;
+  const S = { enabled: null, thread: null, busy: false, ctl: null, v2: (() => { try { return localStorage.getItem(V2KEY) === "1"; } catch (_) { return false; } })(), v2ok: null };
   const TOOL_HE = {
     get_sales_today: "בודק את המכירות", search_products: "מחפש מוצרים", get_product: "פותח כרטיס מוצר",
     get_store_status: "בודק את החנות והמכשירים", list_alerts: "קורא התראות", list_team: "בודק את הצוות",
@@ -21,6 +23,8 @@
     calibrate_label: "משווה לצילום של המדבקה", sync_label_profiles: "שולח את פרופילי המדבקה לחנות",
     get_promo_screen: "בודק את סרטון המבצעים", preview_promo_screen: "בונה תצוגה של סרטון המבצעים",   // 0260
     propose_promo_screen: "מכין עדכון לסרטון המבצעים",
+    agent_knowledge: "קורא במדריך", agent_memory: "בודק מה למדתי על החנות", agent_work: "עובד", agent_resume: "ממשיך מאיפה שעצרתי",   // 09/12 – החבר החדש
+    read_data: "מחפש בנתונים", describe_data: "בודק אילו נתונים יש",
   };
   // מי מאשר – זהה ל-PROPOSALS ב-logic.mjs ול-friend_kind_roles במסד
   const APPROVERS = { product_cloud: ["owner", "manager"], alert_rule: ["owner", "manager"], screen_access: ["owner"], employee_screen: ["owner"], dev_request: ["owner"], label_image: ["owner"], scale_format: ["owner"], reminder: ["owner", "manager"], promo_screen: ["owner"],
@@ -130,8 +134,8 @@
     S.embedded = !!opt.embedded; S.host = host; S.opt = opt;
     S.thread = S.embedded ? (S.homeThread || null) : (opt.thread || null);
     host.innerHTML = `<div class="fr${S.embedded ? " fr-emb" : ""}">
-      <div class="fr-head">${S.embedded ? `<h3 class="fr-title">החבר</h3>` : `<h2>החבר</h2>`}
-        <div class="fr-hb"><button class="btn" id="frList" type="button">שיחות</button><button class="btn" id="frNew" type="button">שיחה חדשה</button></div></div>
+      <div class="fr-head">${S.embedded ? `<h3 class="fr-title">${S.v2 ? "החבר החדש (ניסוי)" : "החבר"}</h3>` : `<h2>${S.v2 ? "החבר החדש (ניסוי)" : "החבר"}</h2>`}
+        <div class="fr-hb"><button class="btn" id="frV2" type="button" hidden>${S.v2 ? "לחבר הרגיל" : "חבר חדש (ניסוי)"}</button><button class="btn" id="frList" type="button">שיחות</button><button class="btn" id="frNew" type="button">שיחה חדשה</button></div></div>
       <div id="frUsage"></div><div id="frPending"></div>
       <div class="fr-log" id="frLog" aria-live="polite"><div class="empty">טוען…</div></div>
       <div id="frSug" class="fr-sug"></div>
@@ -154,7 +158,9 @@
     $("#frFile").onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ""; for (const f of fs) await addFile(f); };
 
     if (S.enabled !== true) await status();   // עד שהופעל – בודקים בכל כניסה
+    if (S.v2 && !S.enabled) { setV2(false); return; }   // החבר החדש לא זמין למשתמש הזה – חוזרים לרגיל
     if (!S.enabled) return pending();
+    v2Button();
     await Promise.all([usage(), pendingActions(), drawThread()]);
   }
 
@@ -163,6 +169,32 @@
       const r = await call({ op: "status", store_id: STORE.id });
       S.enabled = !!(r && r.enabled);
     } catch { S.enabled = false; }
+  }
+
+  /* 09/12 – מתג "חבר חדש (ניסוי)": מופיע רק כשהשרת של friend2 אומר שהמשתמש הזה בניסוי. מעבר = שיחה חדשה. */
+  async function v2Button() {
+    const b = $("#frV2"); if (!b) return;
+    if (!S.v2 && S.v2ok === null && ROLE === "owner") {
+      S.v2ok = false;
+      try {
+        const { data: { session } } = await sb.auth.getSession();
+        const r = await fetch(`${CFG.url}/functions/v1/friend2`, { method: "POST",
+          headers: { Authorization: `Bearer ${session.access_token}`, apikey: CFG.key, "Content-Type": "application/json" },
+          body: JSON.stringify({ op: "status", store_id: STORE.id }) });
+        const j = r.ok ? await r.json() : null;
+        S.v2ok = !!(j && j.enabled);
+      } catch (_) { S.v2ok = false; }
+    }
+    const btn = $("#frV2"); if (!btn) return;
+    btn.hidden = !(S.v2 || S.v2ok);
+    btn.onclick = () => setV2(!S.v2);
+  }
+  function setV2(on) {
+    S.v2 = !!on;
+    try { localStorage.setItem(V2KEY, S.v2 ? "1" : "0"); } catch (_) { /* */ }
+    S.enabled = null; S.thread = null; S.homeThread = null;
+    if (!S.embedded) history.replaceState(null, "", "#friend");
+    mount(S.host || $("#v"), { ...(S.opt || {}), thread: null });
   }
 
   /* מצב "ממתין להפעלה" – כשאין מפתח (או שהפונקציה עוד לא נפרסה) */
