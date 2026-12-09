@@ -10,7 +10,17 @@
   const S = {pk: null, machine: null, fmt: null, item: null, layout: null, before: null, after: null, afterKey: "",
              edits: {}, hist: [], fut: [], sel: null, checks: null, checks0: null, busy: false, live: false, err: "", note: "",
              rot: null, zoom: 1, orig: false, angGuess: 0, seq: 0, timer: 0, tab: "home", rulers: true, grid: false,
-             design: null, savedKey: "{}", fonts: [], prof: null, calRes: null, calBusy: "", stock: {shape: "rect", r: 0}};
+             design: null, savedKey: "{}", fonts: [], prof: null, calRes: null, calBusy: "", stock: {shape: "rect", r: 0},
+             dev: "packer", sc: null, tg: null, names: {}};
+  /* 10/12: שלושה סוגי מכשירים באותו עורך. packer = מכונות אריזה (labels_preview, 0350);
+     scale = משקלים (labels_preview_dev → scale_preview, סוכן 1.1.89; מ"מ, y מתחתית – כמו במכונות);
+     esl = תגים (labels_preview_dev → esl_preview layout; נקודות התג → מ"מ ב-EU). */
+  const DEVS = [["packer", "מכונות אריזה"], ["scale", "משקלים"], ["esl", "תגים"]];
+  const EU = 0.25;                                              // מ"מ לנקודה בתג (בערך – לתצוגה ולסרגלים)
+  const DW = {packer: {m: "מכונה", f: "פורמט", i: "פריט לדוגמה", dev: "מכונה"},
+              scale: {m: "משקל", f: "פורמט", i: "מוצר לדוגמה", dev: "משקל"},
+              esl: {m: "סוג תג", f: "עיצוב", i: "מוצר לדוגמה", dev: "שרת התגים"}};
+  const W_ = k => DW[S.dev][k];
   const owner = () => typeof ROLE !== "undefined" && ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
   const png = b64 => (b64 ? `data:image/png;base64,${b64}` : "");
   const num = v => `<span class="num">${esc(String(v))}</span>`;
@@ -75,6 +85,69 @@
     }
     return pk;
   }
+  async function loadSc() {
+    const {data, error} = await sb.from("agent_reports").select("kind,body,at").eq("store_id", STORE.id).like("kind", "report:scales_%");
+    if (error) throw error;
+    const sc = {};
+    for (const r of data || []) {
+      const m = /^report:scales_([0-9A-Za-z-]+)$/.exec(r.kind), j = m && reportJson(r);
+      if (j && j.formats) sc[m[1]] = j;
+    }
+    return sc;
+  }
+  async function loadTg() {
+    const {data, error} = await sb.from("agent_reports").select("body").eq("store_id", STORE.id).eq("kind", "report:tags").maybeSingle();
+    if (error) throw error;
+    return (data && reportJson(data)) || {};
+  }
+  async function loadNames(plus) {                             // שמות מוצרים לתגים (product_copy)
+    const need = [...new Set(plus.map(String))].filter(p => /^\d{1,13}$/.test(p) && !(p in S.names));
+    for (let i = 0; i < need.length; i += 200) {
+      const {data} = await sb.from("product_copy").select("plu,store").eq("store_id", STORE.id).in("plu", need.slice(i, i + 200));
+      for (const r of data || []) S.names[String(r.plu)] = ((r.store || {}).name || "").trim();
+    }
+    for (const p of need) if (!(p in S.names)) S.names[p] = "";
+  }
+  async function loadDev() {                                    // הנתונים של סוג המכשיר שנבחר (פעם אחת)
+    if (S.dev === "packer" && !S.pk) S.pk = await loadPk();
+    if (S.dev === "scale" && !S.sc) S.sc = await loadSc();
+    if (S.dev === "esl" && !S.tg) { S.tg = await loadTg(); await loadNames(Object.values(S.tg.tagmap || {})).catch(() => {}); }
+    if (!S.machine && machines().length) {
+      const ms = machines();
+      S.machine = S.dev === "packer" && ms.includes("012") ? "012" : S.dev === "scale" && ms.includes("203") ? "203" : ms[0];
+    }
+  }
+  /* תג: רכיבי העיצוב בנקודות (y מלמעלה) → פריטים במ"מ כמו במכונות האריזה (y מתחתית) */
+  const ESL_FIELD = {itemname: "שם המוצר", ordprice: "מחיר", unitprice: "מחיר ליחידה", unitname: "יחידה", ean: "ברקוד"};
+  const ESL_TYPE = {2: "ברקוד", 4: "קו", 6: "פס צבע", 8: "תמונת מוצר", 9: "לוגו"};
+  function eslLayout(L) {
+    const [Wp, Hp] = L.size && L.size[0] ? L.size : [296, 128];
+    const items = (L.items || []).map(c => {
+      const bar = +c.type === 2, w = bar ? 95 * (+c.narrowbarwidth || 2) : +c.width, h = +c.height;
+      const it = {code: String(c.i), angle: 0, x: r1(+c.x * EU), y: r1((Hp - +c.y - h) * EU), w: r1(w * EU), h: r1(h * EU), etype: +c.type,
+                  what: ESL_FIELD[c.fieldname] || (c.staticstring ? `${T("טקסט")} "${String(c.staticstring).slice(0, 16)}"` : ESL_TYPE[c.type] || T("רכיב")) };
+      if (bar) it.fixed = true;
+      if ((+c.type === 1 || +c.type === 5) && +c.fontsize > 0) { it.size = +c.fontsize; it.bold = (+c.fontstyle & 2) ? 1 : 0; }
+      if (+c.type === 1 && c.alignment != null) it.align = +c.alignment;
+      return it;
+    });
+    return {label_mm: [r1(Wp * EU), r1(Hp * EU)], items, px: [Wp, Hp]};
+  }
+  async function previewDev(edits) {
+    const plu = String(S.item);
+    const p = S.dev === "scale" ? Object.assign({machine: S.machine, plu, format: "F" + S.fmt}, edits && Object.keys(edits).length ? {format_edits: edits} : {})
+                                : {tag_type: String(S.machine), design: String(S.fmt), ean: plu};
+    const {data, error} = await sb.rpc("labels_preview_dev", {p_store: STORE.id, p_kind: S.dev, p_payload: p});
+    if (error) throw new Error(/labels_preview_dev/.test(error.message) ? T("העורך למשקלים ולתגים עוד לא הופעל בענן") : error.message);
+    const r = await waitTask(data.id, 120);
+    if (r.state === "waiting") throw new Error(T("המחשב בחנות לא ענה – לנסות שוב בעוד רגע"));
+    const res = r.result || {};
+    if (r.state === "failed" || res.error) throw new Error(res.error || T("החנות לא הצליחה להכין תצוגה"));
+    if (!res.layout) throw new Error(T("המחשב בחנות צריך עדכון תוכנה (1.1.89) כדי לערוך כאן משקלים ותגים"));
+    if (S.dev === "scale") return res;
+    if (!res.png_b64) throw new Error(res.warning || T("שרת התגים לא צייר את העיצוב"));
+    return {before_png_b64: res.png_b64, layout: eslLayout(res.layout), label_check: [], note: res.warning || ""};
+  }
   async function waitTask(tid, secs) {
     if (window.saTaskWait) {
       const r = await window.saTaskWait(tid, {secs});
@@ -88,6 +161,7 @@
     return {state: "waiting", result: {}};
   }
   async function preview(edits) {
+    if (S.dev !== "packer") return previewDev(edits);
     const payload = {machine: S.machine, item: +S.item};
     if (edits && !S.fonts.length) {                            // חנות לפני 1.1.88 – לא מכירה גופן בעריכה
       edits = JSON.parse(JSON.stringify(edits));
@@ -104,10 +178,44 @@
   }
 
   /* ---------- בחירה ---------- */
-  const machines = () => Object.keys(S.pk || {}).sort();
-  const formats = () => (((S.pk[S.machine] || {}).meta || {}).formats || []).filter(f => +f.items > 0).sort((a, b) => a.no - b.no);
-  const itemsOf = no => ((S.pk[S.machine] || {}).items || []).filter(i => +i.f === +no).sort((a, b) => a.i - b.i);
-  const itemName = i => ((i.n || []).join(" ") || (i.t || []).join(" ") || `${T("פריט")} ${i.i}`);
+  const TAGSZ = {56: "2.9", 77: "2.9", 109: "3.5", 36: "2.7", 29: "4.2", 111: "7.5", 72: "7.5", 73: "7.5"};
+  function eslTags(type, design) {                              // תגים מסוג/עיצוב מסוים → המוצרים שהם מציגים
+    const tg = S.tg || {}, td = tg.tag_designs || {}, tm = tg.tagmap || {}, out = {};
+    for (const [tag, v] of Object.entries(td)) {
+      if (!Array.isArray(v) || String(v[0]) !== String(type) || (design != null && +v[1] !== +design)) continue;
+      const plu = tm[tag]; if (plu == null || plu === "") continue;
+      (out[plu] = out[plu] || []).push(tag);
+    }
+    return out;
+  }
+  function machines() {
+    if (S.dev === "scale") return Object.keys(S.sc || {}).sort();
+    if (S.dev === "esl") return [...new Set(Object.values((S.tg || {}).tag_designs || {}).map(v => String(v[0])))].filter(t => Object.keys(eslTags(t)).length).sort((a, b) => a - b);
+    return Object.keys(S.pk || {}).sort();
+  }
+  function machineLabel(m) {
+    if (S.dev === "scale") return `${m} · ${((S.sc[m] || {}).label) || ""}`.replace(/ · $/, "");
+    if (S.dev === "esl") return `${T("סוג")} ${m}${TAGSZ[m] ? ` · ${TAGSZ[m]}"` : ""}`;
+    return ((S.pk[m].meta || {}).label) || m;
+  }
+  function formats() {
+    if (S.dev === "scale") {
+      const fs = (S.sc[S.machine] || {}).formats || {};
+      return Object.entries(fs).map(([k, f]) => ({no: +k.slice(1), name: f.name || "", items: itemsOf(+k.slice(1)).length})).filter(f => f.items > 0).sort((a, b) => a.no - b.no);
+    }
+    if (S.dev === "esl") {
+      const by = {};
+      for (const v of Object.values((S.tg || {}).tag_designs || {})) if (String(v[0]) === String(S.machine)) by[+v[1]] = 1;
+      return Object.keys(by).map(d => ({no: +d, name: "", items: itemsOf(+d).length})).filter(f => f.items > 0).sort((a, b) => a.no - b.no);
+    }
+    return (((S.pk[S.machine] || {}).meta || {}).formats || []).filter(f => +f.items > 0).sort((a, b) => a.no - b.no);
+  }
+  function itemsOf(no) {
+    if (S.dev === "scale") return ((S.sc[S.machine] || {}).products || []).filter(p => String(p[1]).toUpperCase() === "F" + no).map(p => ({i: p[0], nm: p[4]})).sort((a, b) => a.i - b.i);
+    if (S.dev === "esl") return Object.entries(eslTags(S.machine, no)).map(([plu, tags]) => ({i: plu, nm: S.names[plu] || "", tags})).sort((a, b) => a.i - b.i);
+    return ((S.pk[S.machine] || {}).items || []).filter(i => +i.f === +no).sort((a, b) => a.i - b.i);
+  }
+  const itemName = i => (i.nm != null ? (i.nm || `${T("מוצר")} ${i.i}`) : ((i.n || []).join(" ") || (i.t || []).join(" ") || `${T("פריט")} ${i.i}`));
 
   /* ---------- גאומטריה: x,y = הפינה השמאלית-תחתונה, y מתחתית המדבקה; זווית 270 = הטקסט נקרא מלמטה למעלה
      (כמו core/aw_label.region_px). "תיבה" = המלבן שהפריט תופס בתמונה, במ"מ מלמעלה-משמאל. ---------- */
@@ -139,6 +247,7 @@
     for (const it0 of items()) {
       if ((S.edits[it0.code] || {}).print === 0) continue;
       const o = outsideOf(eff(it0));
+      if (o === "size" && !S.edits[it0.code] && !sizeEd()) continue;   // רק בעיה חדשה חוסמת (פריט שלא נגעו בו וגודל שלא השתנה)
       if (o === "size") out.push({level: "block", local: true, code: String(it0.code), where: `${it0.what || T("פריט")} (${T("פריט")} ${it0.code})`,
         msg: T("יוצא מגבולות המדבקה בגודל החדש"), fix: T("להזיז או להקטין את הפריט, או להגדיל את המדבקה")});
       else if (o === "shape") out.push({level: "warn", local: true, code: String(it0.code), where: `${it0.what || T("פריט")} (${T("פריט")} ${it0.code})`,
@@ -152,7 +261,7 @@
   const orig = code => items().find(i => String(i.code) === String(code));
   const eff = it => Object.assign({}, it, S.edits[it.code] || {});
   const ang = it => (it.angle != null ? (+it.angle % 360) : S.angGuess);
-  const fixedSize = it => !(+it.w > 0 && +it.h > 0);          // ברקוד/תמונה – רק הזזה
+  const fixedSize = it => !!it.fixed || !(+it.w > 0 && +it.h > 0);   // ברקוד/תמונה – רק הזזה
   const isText = it => +it.size > 0;
   function boxOf(it) {
     const H = LBL()[1], w = +it.w || 30, h = +it.h || 6, x = +it.x, y = +it.y;
@@ -249,6 +358,7 @@
     const ed = cleanEdits(), key = JSON.stringify(ed), seq = ++S.seq;
     if (!Object.keys(ed).length) { S.after = null; S.afterKey = ""; S.checks = S.checks0; S.live = false; drawStage(); drawStatus(); drawRest(); return; }
     if (key === S.afterKey && S.after) return;
+    if (S.dev === "esl") { S.after = null; S.afterKey = ""; drawStage(); drawStatus(); drawRest(); return; }   // שרת התגים מצייר רק עיצוב שמור
     S.live = true; S.err = ""; drawStatus();
     try {
       const r = await preview(ed);
@@ -275,7 +385,8 @@
       S.angGuess = guessAngle();
       await loadStock().catch(() => {});
       const first = items()[0];
-      if (first) {                                              // הבדיקות לפורמט כמו שהוא (מודפס = 1 – בלי שינוי)
+      if (S.dev !== "packer") S.checks0 = S.checks = Array.isArray(r.label_check) ? r.label_check : "old";
+      else if (first) {                                         // הבדיקות לפורמט כמו שהוא (מודפס = 1 – בלי שינוי)
         const c = await preview({[first.code]: {print: 1}}).catch(() => null);
         S.checks0 = S.checks = c && c.label_check ? c.label_check : c ? "old" : null;
       }
@@ -308,13 +419,15 @@
     const v = $("#v"); if (!v) return;
     const ms = machines(), fs = S.machine ? formats() : [], its = S.fmt ? itemsOf(S.fmt) : [];
     v.innerHTML = `<div class="lb"><h2>${esc(T("עיצוב מדבקות ותגים"))}</h2>
-      <div class="lb-tabs" role="tablist"><span class="on">${esc(T("מכונות אריזה"))}</span><span class="soon">${esc(T("משקלים – בקרוב"))}</span><span class="soon">${esc(T("תגים – בקרוב"))}</span></div>
-      ${!ms.length ? `<p class="mut">${esc(T("אין עדיין נתונים ממכונות האריזה בחנות."))}</p>` : `
+      <div class="lb-tabs" role="tablist">${DEVS.map(([k, n]) => `<button type="button" role="tab" data-dev="${k}" class="${S.dev === k ? "on" : ""}" aria-selected="${S.dev === k}">${esc(T(n))}</button>`).join("")}</div>
+      ${!ms.length ? `<p class="mut">${esc(T(S.dev === "esl" ? "אין עדיין נתונים משרת התגים בחנות." : S.dev === "scale" ? "אין עדיין נתונים מהמשקלים בחנות." : "אין עדיין נתונים ממכונות האריזה בחנות."))}</p>` : `
       <div class="lb-pick">
-        <label>${esc(T("מכונה"))}<select id="lbM"><option value="">—</option>${ms.map(m => `<option value="${esc(m)}"${m === S.machine ? " selected" : ""}>${esc(((S.pk[m].meta || {}).label) || m)}</option>`).join("")}</select></label>
-        <label>${esc(T("פורמט"))}<select id="lbF" ${S.machine ? "" : "disabled"}><option value="">—</option>${fs.map(f => `<option value="${f.no}"${+f.no === +S.fmt ? " selected" : ""}>${f.no}${f.name ? " · " + esc(f.name) : ""} (${f.items} ${esc(T("פריטים"))})</option>`).join("")}</select></label>
-        <label>${esc(T("פריט לדוגמה"))}<select id="lbI" ${S.fmt ? "" : "disabled"}><option value="">—</option>${its.map(i => `<option value="${i.i}"${+i.i === +S.item ? " selected" : ""}>${i.i} · ${esc(itemName(i))}</option>`).join("")}</select></label>
-      </div>`}
+        <label>${esc(T(W_("m")))}<select id="lbM"><option value="">—</option>${ms.map(m => `<option value="${esc(m)}"${m === S.machine ? " selected" : ""}>${esc(machineLabel(m))}</option>`).join("")}</select></label>
+        <label>${esc(T(W_("f")))}<select id="lbF" ${S.machine ? "" : "disabled"}><option value="">—</option>${fs.map(f => `<option value="${f.no}"${+f.no === +S.fmt ? " selected" : ""}>${S.dev === "scale" ? "F" : ""}${f.no}${f.name ? " · " + esc(f.name) : ""} (${f.items} ${esc(T(S.dev === "packer" ? "פריטים" : "מוצרים"))})</option>`).join("")}</select></label>
+        <label>${esc(T(W_("i")))}<select id="lbI" ${S.fmt ? "" : "disabled"}><option value="">—</option>${its.map(i => `<option value="${esc(String(i.i))}"${String(i.i) === String(S.item) ? " selected" : ""}>${esc(String(i.i))} · ${esc(itemName(i))}</option>`).join("")}</select></label>
+      </div>
+      ${S.dev === "esl" ? `<p class="mut lb-devnote">${esc(T("תגים: מזיזים ומשנים גודל וגופן. התמונה מתעדכנת כהערכה – התמונה האמיתית מגיעה כשהעיצוב נשמר (בכרטיס לבעלים), כעיצוב חדש שאף תג לא משתמש בו עדיין."))}</p>`
+        : S.dev === "scale" ? `<p class="mut lb-devnote">${esc(T("משקלים: מזיזים, משנים גודל תיבה ומסתירים. גודל הגופן – לפי הפורמט. פרסום = ניסיון על מוצר אחד בפורמט זמני."))}</p>` : ""}`}
       ${S.busy ? `<p class="lb-busy">${esc(T("מבקש מהמחשב בחנות…"))}</p>` : ""}
       ${S.layout && S.before ? `
         <div class="lb-office">
@@ -334,7 +447,8 @@
     const sz = sizeEd(), [w0, h0] = LBL0();
     el.innerHTML = `${S.err ? `<p class="lb-err">${esc(S.err)}</p>` : ""}
       ${sz ? `<p class="lb-sizenote">${esc(T("גודל המדבקה ישתנה"))}: ${num(w0 + "×" + h0)} → <b>${num(sz.w + "×" + sz.h)}</b> ${esc(T("מ\"מ"))}. ${esc(T("צריך גליל בגודל הזה במכונה. נשלח רק כ\"לכל המוצרים על הפורמט\"."))}</p>` : ""}
-      ${!n || (S.after && JSON.stringify(cleanEdits()) === S.afterKey) ? checksHtml() : `<p class="mut lb-wait">${esc(T("הבדיקות לכל המוצרים – יופיעו כשהתמונה מהחנות תגיע"))}</p>`}`;
+      ${S.dev === "esl" && n ? `<p class="mut lb-wait">${esc(T("בדיקת הצבעים והטקסט הארוך – בחנות, כשהעיצוב נשמר."))}</p>${checksHtml()}`
+        : !n || (S.after && JSON.stringify(cleanEdits()) === S.afterKey) ? checksHtml() : `<p class="mut lb-wait">${esc(T("הבדיקות לכל המוצרים – יופיעו כשהתמונה מהחנות תגיע"))}</p>`}`;
   }
 
   /* ---------- סרגל הכלים (Ribbon) ---------- */
@@ -345,22 +459,25 @@
     const el = $("#lbRibbon"); if (!el) return;
     const it0 = S.sel != null ? orig(S.sel) : null, it = it0 ? eff(it0) : null, e = it0 ? (S.edits[it0.code] || {}) : {};
     const none = !it0, hidden = e.print === 0, txt = it0 && isText(it0) && !hidden, al = it ? (+it.align === 4 ? 3 : +it.align) : 0;
+    const alOk = txt && (S.dev !== "esl" || it0.align != null);
     const anyEd = Object.keys(S.edits).length > 0;
-    const tabs = [["home", "בית"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]];
+    const tabs = [["home", "בית"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]].filter(([k]) => S.dev === "packer" || (k !== "calib" && (k !== "label" || S.dev === "scale")));
+    if (!tabs.some(([k]) => k === S.tab)) S.tab = "home";
     const fontOk = txt && S.fonts.length && it0.font != null && it0.font !== "";
     const fontSel = `<label class="lb-fontsel" title="${esc(T(fontOk ? "הגופן של הפריט – רק גופנים שהמכונה מכירה" : S.fonts.length ? "בחרו פריט טקסט" : "בחירת גופן תיפתח אחרי עדכון התוכנה במחשב בחנות"))}">
-        <select id="lbFont" ${fontOk ? "" : "disabled"} aria-label="${esc(T("גופן"))}">${fontOk ? S.fonts.map(f => `<option${f === (it.font || it0.font) ? " selected" : ""}>${esc(f)}</option>`).join("") : `<option>${esc(T(S.fonts.length || !txt ? "גופן" : "גופן – בקרוב"))}</option>`}</select></label>`;
+        <select id="lbFont" ${fontOk ? "" : "disabled"} aria-label="${esc(T("גופן"))}">${fontOk ? S.fonts.map(f => `<option${f === (it.font || it0.font) ? " selected" : ""}>${esc(f)}</option>`).join("") : `<option>${esc(T(S.fonts.length || !txt || S.dev !== "packer" ? "גופן" : "גופן – בקרוב"))}</option>`}</select></label>`;
     let body = "";
     if (S.tab === "home") {
       body = grp("פעולות", btn("undo", "undo", "בטל", {off: !S.hist.length, tip: "בטל (Ctrl+Z)"}) + btn("redo", "redo", "בצע שוב", {off: !S.fut.length, tip: "בצע שוב (Ctrl+Y)"}) + btn("resetall", "reset", "התחל מחדש", {off: !anyEd}))
         + grp("גופן", `<div class="lb-fontbox">${fontSel}<div class="lb-fontrow">${btn("fs+", "grow", "הגדל", {off: !txt, tip: "הגדל גופן"})}<div class="lb-size" title="${esc(T("גודל גופן"))}">${txt ? num(it.size) : "—"}</div>${btn("fs-", "shrink", "הקטן", {off: !txt, tip: "הקטן גופן"})}${btn("bold", "bold", "מודגש", {off: !txt, on: txt && !!it.bold})}</div></div>`)
-        + grp("יישור", btn("al3", "ar", "ימין", {off: !txt, on: txt && al === 3, tip: "יישור לימין"}) + btn("al2", "ac", "מרכז", {off: !txt, on: txt && al === 2, tip: "מרכוז"}) + btn("al1", "al", "שמאל", {off: !txt, on: txt && al === 1, tip: "יישור לשמאל"}))
+        + grp("יישור", btn("al3", "ar", "ימין", {off: !alOk, on: alOk && al === 3, tip: "יישור לימין"}) + btn("al2", "ac", "מרכז", {off: !alOk, on: alOk && al === 2, tip: "מרכוז"}) + btn("al1", "al", "שמאל", {off: !alOk, on: alOk && al === 1, tip: "יישור לשמאל"}))
         + grp("פריט", (hidden ? btn("show", "eye", "הצג", {tip: "החזר למדבקה"}) : btn("hide", "eyeoff", "הסתר", {off: none, tip: "הסתר מהמדבקה (Delete)"})) + btn("undo1", "revert", "כמו שהיה", {off: none || !S.edits[it0.code], tip: "החזר את הפריט כמו שהיה"}) + btn("next", "next", "הפריט הבא", {tip: "בחר את הפריט הבא"}));
     } else if (S.tab === "label") {
       const [W, H] = LBL(), [w0, h0] = LBL0(), st = S.stock || {};
       const ifld = (k, label, val, o = {}) => `<label class="lb-fld"><span>${esc(T(label))}</span><input type="number" inputmode="numeric" step="${o.step || 1}" min="${o.min}" max="${o.max}" data-f="${k}" value="${esc(String(val))}"${o.off ? " disabled" : ""}><i>${esc(T("מ\"מ"))}</i></label>`;
-      body = grp("גודל המדבקה", ifld("lw", "רוחב", W, {min: 10, max: 120}) + ifld("lh", "גובה", H, {min: 10, max: 200})
+      body = (S.dev === "packer" ? grp("גודל המדבקה", ifld("lw", "רוחב", W, {min: 10, max: 120}) + ifld("lh", "גובה", H, {min: 10, max: 200})
           + btn("size0", "revert", "כמו בפורמט", {off: !sizeEd(), tip: `${T("הגודל שבפורמט היום")}: ${w0}×${h0} ${T("מ\"מ")}`}))
+          : grp("גודל המדבקה", `<p class="lb-caltip">${num(w0 + "×" + h0)} ${esc(T("מ\"מ – במשקל הגודל נקבע בפורמט"))}</p>`))
         + grp("צורה", btn("sh-rect", "srect", "מרובעת", {on: !st.shape || st.shape === "rect", tip: "פינות חדות"})
           + btn("sh-rounded", "sround", "פינות מעוגלות", {on: st.shape === "rounded"})
           + btn("sh-round", "scircle", "עגולה", {on: st.shape === "round", tip: "עגולה או אליפסה – לפי הרוחב והגובה"})
@@ -388,7 +505,7 @@
         <span class="lb-qa">
           <button type="button" class="lb-qb" data-a="open" title="${esc(T("פתח עיצוב שמור"))}">${ico("open")}<span>${esc(T("פתח"))}</span></button>
           <button type="button" class="lb-qb${dirty() ? " dirty" : ""}" data-a="save" title="${esc(T("שמור את העיצוב (Ctrl+S)"))}">${ico("save")}<span>${esc(T("שמור"))}</span></button>
-          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() ? "" : "disabled"} title="${esc(T("שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
+          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() ? "" : "disabled"} title="${esc(T(S.dev === "esl" ? "שמירת העיצוב בשרת התגים – באישור הבעלים" : S.dev === "scale" ? "ניסיון במשקל על מוצר אחד – באישור הבעלים" : "שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
         </span></div>
       <div class="lb-rtabs" role="tablist">${tabs.map(([k, n]) => `<button type="button" role="tab" class="${S.tab === k ? "on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${esc(T(n))}</button>`).join("")}</div>
       <div class="lb-rbody">${body}</div>`;
@@ -424,15 +541,15 @@
   async function setShape(shape, r) {
     S.stock = {shape, r: shape === "rounded" ? (r != null ? r : (S.stock.shape === "rounded" && +S.stock.r) || 3) : 0};
     refresh();
-    const {error} = await sb.from("label_stocks").upsert({tenant_id: STORE.tenant_id, store_id: STORE.id, device_kind: "packer",
+    const {error} = await sb.from("label_stocks").upsert({tenant_id: STORE.tenant_id, store_id: STORE.id, device_kind: S.dev,
       machine: S.machine, format: String(S.fmt), shape: S.stock.shape, radius_mm: S.stock.r}, {onConflict: "store_id,device_kind,machine,format"});
     toast(error ? T("הצורה לא נשמרה: ") + error.message : T("צורת הגליל נשמרה לפורמט הזה"));
   }
   async function loadStock() {
     S.stock = {shape: "rect", r: 0};
     const {data} = await sb.from("label_stocks").select("format,shape,radius_mm").eq("store_id", STORE.id)
-      .eq("device_kind", "packer").eq("machine", S.machine).in("format", [String(S.fmt), "*"]);
-    const row = (data || []).find(r => r.format === String(S.fmt)) || (data || []).find(r => r.format === "*");
+      .eq("device_kind", S.dev).eq("machine", S.machine).in("format", [String(S.fmt), "*"]);
+    const row =(data || []).find(r => r.format === String(S.fmt)) || (data || []).find(r => r.format === "*");
     if (row) S.stock = {shape: row.shape, r: +row.radius_mm || 0};
   }
   function select(code) { S.sel = code; drawStage(); drawRibbon(); drawStatus(); }
@@ -503,7 +620,7 @@
     try {
       let r;
       if (id) r = await sb.from("label_designs").update(row).eq("id", id).select("id,name").single();
-      else r = await sb.from("label_designs").insert(Object.assign({tenant_id: STORE.tenant_id, store_id: STORE.id, device_kind: "packer"}, row)).select("id,name").single();
+      else r = await sb.from("label_designs").insert(Object.assign({tenant_id: STORE.tenant_id, store_id: STORE.id, device_kind: S.dev}, row)).select("id,name").single();
       if (r.error) throw new Error(r.error.message);
       S.design = {id: r.data.id, name: r.data.name}; S.savedKey = JSON.stringify(S.edits);
       if (d) d.close();
@@ -518,10 +635,10 @@
   async function openDesigns() {
     const d = dlg(`<h3>${esc(T("עיצובים שמורים"))}</h3><p class="mut">${esc(T("טוען…"))}</p>`);
     const {data, error} = await sb.from("label_designs").select("id,name,format,item,edits,updated_at,action_id")
-      .eq("store_id", STORE.id).eq("device_kind", "packer").eq("machine", S.machine).order("updated_at", {ascending: false}).limit(60);
+      .eq("store_id", STORE.id).eq("device_kind", S.dev).eq("machine", S.machine).order("updated_at", {ascending: false}).limit(60);
     if (!d.open) return;
     const rows = data || [];
-    dlg(`<h3>${esc(T("עיצובים שמורים"))} – ${esc(T("מכונה"))} ${num(S.machine)}</h3>
+    dlg(`<h3>${esc(T("עיצובים שמורים"))} – ${esc(T(W_("m")))} ${num(S.machine)}</h3>
       ${error ? `<p class="lb-err">${esc(error.message)}</p>` : !rows.length ? `<p class="mut">${esc(T("עוד אין עיצובים שמורים. עורכים מדבקה ולוחצים \"שמור\"."))}</p>` : `
       <ul class="lb-dlist">${rows.map(r => `<li><button type="button" class="lb-dopen" data-id="${esc(r.id)}">
           <b>${esc(r.name)}</b><span class="mut">${esc(T("פורמט"))} ${num(r.format)} · ${num(Object.keys(r.edits || {}).length)} ${esc(T("פריטים שונו"))} · ${num(new Date(r.updated_at).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"}))}${r.action_id ? " · " + esc(T("נשלח לפרסום")) : ""}</span></button>
@@ -568,6 +685,7 @@
   function publishDlg() {
     const ed = cleanEdits(), n = Object.keys(ed).length, sz = sizeEd();
     if (!n && !sz) return;
+    if (S.dev !== "packer") return publishDevDlg(ed);
     const fresh = !n || (S.after && JSON.stringify(ed) === S.afterKey);
     const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0)
       + localChecks().filter(c => c.level === "block").length;
@@ -595,6 +713,94 @@
       d.querySelectorAll("input[name=lbHow]").forEach(r => r.onchange = sync); sync();
       d.querySelector("#lbPub").onclick = () => doPublish(d, how(), ed);
     });
+  }
+  /* ---------- פרסום למשקל ולתג (10/12) ----------
+     משקל: כרטיס scale_format, op=temp_create – פורמט זמני עם השינויים, רק למוצר לדוגמה (ניסיון; ב"חבר": להשאיר / להחזיר).
+       השינויים נשלחים כמו ב-SF.edit_elements: נקודות (8 לכל מ"מ), top מלמעלה, visible, lines.
+     תג: כרטיס esl_design, action=edit – העיצוב הקיים + השינויים נשמר במשבצת פנויה. אף תג לא משתנה. */
+  function scaleElements(ed) {
+    const H8 = Math.round(LBL0()[1] * 8), out = {};
+    for (const [code, e] of Object.entries(ed)) {
+      const it = orig(code) || {};
+      if (e.remove) { out[code] = {visible: false}; continue; }
+      const c = {};
+      if (e.x != null) c.x = Math.round(+e.x * 8);
+      if (e.w != null) c.w = Math.round(+e.w * 8);
+      if (e.h != null) c.h = Math.round(+e.h * 8);
+      if (e.y != null || e.h != null) c.top = H8 - Math.round((e.y != null ? +e.y : +it.y) * 8) - Math.round((e.h != null ? +e.h : +it.h) * 8);
+      if (e.lines != null) c.lines = +e.lines;
+      if (Object.keys(c).length) out[code] = c;
+    }
+    return out;
+  }
+  function eslEdits(ed) {
+    const Hp = (S.layout.px || [0, 128])[1], out = {};
+    for (const [code, e] of Object.entries(ed)) {
+      const it = orig(code) || {};
+      if (e.remove) { out[code] = {remove: 1}; continue; }
+      const c = {};
+      if (e.x != null) c.x = Math.round(+e.x / EU);
+      if (e.w != null && !it.fixed) c.width = Math.max(1, Math.round(+e.w / EU));
+      if (e.h != null) c.height = Math.max(1, Math.round(+e.h / EU));
+      if (e.y != null || e.h != null) c.y = Math.round(Hp - ((e.y != null ? +e.y : +it.y) + (e.h != null ? +e.h : +it.h)) / EU);
+      if (e.size != null) c.fontsize = Math.round(+e.size);
+      if (e.bold != null) c.fontstyle = e.bold ? 2 : 0;
+      if (e.align != null && it.align != null) c.alignment = +e.align;
+      if (Object.keys(c).length) out[code] = c;
+    }
+    return out;
+  }
+  function publishDevDlg(ed) {
+    const n = Object.keys(ed).length, own = owner(), scale = S.dev === "scale";
+    const its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
+    const fresh = !scale || (S.after && JSON.stringify(ed) === S.afterKey);
+    const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0) + localChecks().filter(c => c.level === "block").length;
+    dlg(`<h3>${esc(T(scale ? "ניסיון במשקל על מוצר אחד" : "שמירת עיצוב התג"))}</h3>
+      <p>${esc(T(W_("m")))} ${num(S.machine)} · ${esc(T(W_("f")))} ${num((scale ? "F" : "") + S.fmt)} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}</p>
+      ${scale ? `<p>${esc(T("פורמט זמני עם העיצוב – רק למוצר"))} ${num(S.item)} ${esc(sample ? itemName(sample) : "")}. ${esc(T("שאר המוצרים לא משתנים. מדפיסים מדבקה, בודקים, ואז בחבר: להשאיר או להחזיר."))}</p>`
+        : `<p>${esc(T("העיצוב"))} ${num(S.fmt)} ${esc(T("+ השינויים נשמר בשרת התגים כעיצוב חדש, במשבצת פנויה. אף תג לא משתנה – החלפת העיצוב בתגים היא החלטה נפרדת."))}</p>`}
+      ${!fresh ? `<p class="lb-err">${esc(T("הבדיקות מהחנות עוד לא הגיעו לעיצוב הזה – מחכים רגע ומנסים שוב."))}</p>` : blocks ? `<p class="lb-err">${esc(T("יש חסימה במדבקה – לתקן קודם (הפריט במסגרת אדומה)."))}</p>` : ""}
+      ${scale ? `<label class="lb-dcheck"><input type="checkbox" id="lbAtMachine"> ${esc(T("אני ליד המשקל, ואף אחד לא שוקל עכשיו את המוצר הזה"))}</label>` : ""}
+      <p class="mut">${esc(T(scale ? "בחנות תמיד: גיבוי → פורמט זמני → קריאה חוזרת ואימות. החסימות נבדקות שוב לפני הכתיבה." : "בחנות: רק משבצת פנויה, גיבוי, קריאה חוזרת ותמונה אמיתית מהשרת."))} ${own ? "" : esc(T("הבקשה תגיע לבעלים לאישור."))}</p>
+      <div class="lb-pubimg"></div>
+      <p class="lb-dmsg"></p>
+      <div class="lb-dbtns"><button type="button" class="btn" data-close>${esc(T("ביטול"))}</button>
+        <button type="button" class="btn amber" id="lbPub" ${!fresh || blocks ? "disabled" : ""}>${esc(T(own ? (scale ? "שלח לניסיון" : "שמור בשרת התגים") : "שלח לאישור הבעלים"))}</button></div>`,
+      d => { d.querySelector("#lbPub").onclick = () => doPublishDev(d, ed); });
+  }
+  async function doPublishDev(d, ed) {
+    const scale = S.dev === "scale";
+    if (scale && !d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המשקל"), "bad");
+    const b = d.querySelector("#lbPub"); b.disabled = true; say(d, T("שולח…"));
+    const its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
+    const label = scale ? `${T("משקל")} ${S.machine}` : `${T("תג סוג")} ${S.machine}`;
+    const where0 = `${label} · ${T(W_("f"))} ${scale ? "F" : ""}${S.fmt}`;
+    const changes = changeRows(ed, where0).concat([scale
+      ? {where: `${label} · ${T("מוצר")} ${S.item} ${sample ? itemName(sample) : ""}`.trim(), field: T("פורמט"), from: `F${S.fmt}`, to: T("פורמט זמני עם העיצוב – רק למוצר הזה")}
+      : {where: label, field: T("עיצוב חדש"), from: null, to: T("משבצת פנויה – אף תג לא משתנה")},
+      {where: T("בחנות"), field: T("איך"), from: null, to: scale ? T("גיבוי → פורמט זמני → קריאה חוזרת → הדפסת ניסיון") : T("גיבוי → שמירה במשבצת פנויה → קריאה חוזרת → תמונה")}]);
+    const payload = scale ? {op: "temp_create", machine: S.machine, plu: String(S.item), source: "F" + S.fmt, elements: scaleElements(ed)}
+                          : {action: "edit", tag_type: +S.machine, src_type: +S.machine, src_design: +S.fmt, ean: String(S.item), edits: eslEdits(ed)};
+    const title = `${label}: ${T("עיצוב")} ${scale ? "F" : ""}${S.fmt}${S.design ? " – " + S.design.name : ""} (${T(scale ? "ניסיון על מוצר אחד" : "עיצוב חדש לתגים")})`.slice(0, 200);
+    try {
+      const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind: scale ? "scale_format" : "esl_design",
+        title, summary: T("מעורך המדבקות") + (S.design ? `: ${S.design.name}` : ""), changes, payload}).select("id").single();
+      if (error) throw new Error(error.message);
+      if (S.design) await sb.from("label_designs").update({action_id: ins.id}).eq("id", S.design.id);
+      if (!owner()) { say(d, T("נשלח לבעלים – יופיע אצלו ב\"ממתין לאישור\"."), "ok"); b.remove(); return; }
+      const {data: dd, error: e2} = await sb.rpc("friend_decide", {p_action: ins.id, p_approve: true});
+      if (e2) throw new Error(e2.message);
+      if (!dd || dd.status !== "applied") throw new Error((dd && dd.error) || T("לא בוצע"));
+      b.remove(); say(d, T(scale ? "נשלח למחשב בחנות – גיבוי, פורמט זמני ובדיקה…" : "נשלח למחשב בחנות – שמירה בשרת התגים…"));
+      const r = await waitTask(dd.result && dd.result.task_id, 600);
+      const res = r.result || {};
+      const pic = res.preview_png_b64 || res.after_png_b64;
+      if (pic) d.querySelector(".lb-pubimg").innerHTML = `<img class="lb-pubpng" alt="${esc(T("התוצאה"))}" src="${png(pic)}">`;
+      if (r.state === "done") say(d, `✓ ${T(scale ? "הפורמט הזמני במשקל ואומת. להדפיס מדבקה ולבדוק." : "העיצוב נשמר בשרת התגים.")} ${res.note || ""}`, "ok");
+      else if (r.state === "reported") say(d, T("הוכן בחנות במצב בדיקה – לא נכתב. ") + (res.why || res.note || ""), "bad");
+      else if (r.state === "waiting") say(d, T("המחשב בחנות עוד עובד – התוצאה תופיע בכרטיס אצל החבר."));
+      else say(d, T("לא בוצע: ") + (res.error || (res.blocked_he || []).join?.(" · ") || res.note || r.state), "bad");
+    } catch (e) { b.disabled = false; say(d, e.message || String(e), "bad"); }
   }
   async function doPublish(d, how, ed) {
     if (how === "trial" && !d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המכונה"), "bad");
@@ -1034,6 +1240,12 @@
     const m = $("#lbM"), f = $("#lbF"), i = $("#lbI");
     const leave = () => !(dirty() && Object.keys(S.edits).length) || confirm(T("יש שינויים שלא נשמרו. להמשיך בלי לשמור?"));
     const fresh = () => { S.design = null; S.savedKey = "{}"; S.prof = null; };
+    document.querySelectorAll(".lb-tabs [data-dev]").forEach(b => b.onclick = async () => {
+      if (b.dataset.dev === S.dev || !leave()) return;
+      S.dev = b.dataset.dev; S.machine = S.fmt = S.item = null; fresh(); reset(); S.tab = "home"; S.busy = true; draw();
+      try { await loadDev(); } catch (e) { S.err = e.message || String(e); }
+      S.busy = false; draw();
+    });
     if (m) m.onchange = () => { if (!leave()) return draw(); S.machine = m.value || null; S.fmt = S.item = null; fresh(); reset(); draw(); };
     if (f) f.onchange = () => { if (!leave()) return draw(); S.fmt = f.value || null; const its = S.fmt ? itemsOf(S.fmt) : []; S.item = its.length ? its[0].i : null; fresh(); open().then(loadProfile); };
     if (i) i.onchange = () => {                                 // פריט לדוגמה אחר – אותו עיצוב, תמונה אחרת
@@ -1047,9 +1259,8 @@
 
   async function view() {
     $("#v").innerHTML = `<h2>${esc(T("עיצוב מדבקות ותגים"))}</h2><p class="mut">${esc(T("טוען…"))}</p>`;
-    try { S.pk = await loadPk(); } catch (e) { S.pk = {}; S.err = e.message || String(e); }
-    if (!S.machine && machines().length) S.machine = machines().includes("012") ? "012" : machines()[0];
+    try { await loadDev(); } catch (e) { if (S.dev === "packer") S.pk = S.pk || {}; S.err = e.message || String(e); }
     draw();
   }
-  registerModule({key: "labels", title: "עיצוב מדבקות ותגים", desc: "מדבקות מכונות האריזה – עריכה כמו באופיס: סרגל כלים למעלה, המדבקה למטה, בדיקה לכל המוצרים שעל הפורמט.", view});
+  registerModule({key: "labels", title: "עיצוב מדבקות ותגים", desc: "מדבקות מכונות האריזה, המשקלים והתגים – עריכה כמו באופיס: סרגל כלים למעלה, המדבקה למטה, בדיקה לפני כל פרסום.", view});
 })();
