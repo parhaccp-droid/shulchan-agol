@@ -1,20 +1,57 @@
 /* שולחן עגול – עורך המדבקות (key: labels). שלב 1א (09/12): מכונות האריזה – צפייה ועריכה, בלי שליחה.
-   עריכה כמו במצגת (אפי 09/12): נוגעים בפריט במדבקה → מסגרת עם ריבועים קטנים. גוררים ריבוע = גודל התיבה;
-   גוררים את הפריט שנבחר (או לחיצה ארוכה על פריט אחר) = הזזה. סרגל לפריט: גופן −/+, מודגש, יישור, הזזה עדינה, הסתרה.
+   ממשק כמו באופיס (אפי 09/12): למעלה סרגל כלים עם לשוניות (בית / סידור / תצוגה) ואייקונים מוכרים,
+   מתחת – המדבקה על "שולחן" אפור עם סרגלי מ"מ, ובתחתית שורת מצב. נוגעים בפריט → מסגרת עם ריבועים קטנים;
+   גוררים ריבוע = גודל, גוררים את הפריט (או לחיצה ארוכה על פריט אחר) = הזזה. במחשב: חצים, Ctrl+Z / Ctrl+Y, Delete.
    המדבקה מתעדכנת מיד בהערכה (חיתוך מהתמונה), ואחרי רגע – התמונה האמיתית מהחנות + החסימות לכל המוצרים שעל הפורמט.
    שום דבר לא נשלח למכונה מכאן (labels_preview = רק תצוגה, 0350). משקלים ותגים – בשלבים הבאים. */
 "use strict";
 (() => {
   const T = s => (window.I18N && I18N.t ? I18N.t(s) : s);
   const S = {pk: null, machine: null, fmt: null, item: null, layout: null, before: null, after: null, afterKey: "",
-             edits: {}, hist: [], sel: null, checks: null, checks0: null, busy: false, live: false, err: "", note: "",
-             rot: null, zoom: 1, orig: false, angGuess: 0, seq: 0, timer: 0};
-  const FIELDS = [["x", "מימין/שמאל", 0.1], ["y", "מלמטה", 0.1], ["w", "רוחב", 0.1], ["h", "גובה", 0.1], ["size", "גופן", 0.5],
-                  ["align", "יישור", 1], ["lines", "שורות", 1]];
+             edits: {}, hist: [], fut: [], sel: null, checks: null, checks0: null, busy: false, live: false, err: "", note: "",
+             rot: null, zoom: 1, orig: false, angGuess: 0, seq: 0, timer: 0, tab: "home", rulers: true, grid: false,
+             design: null, savedKey: "{}", fonts: [], prof: null, calRes: null, calBusy: ""};
+  const owner = () => typeof ROLE !== "undefined" && ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());
   const png = b64 => (b64 ? `data:image/png;base64,${b64}` : "");
   const num = v => `<span class="num">${esc(String(v))}</span>`;
   const r1 = v => Math.round(v * 10) / 10;
   const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+
+  /* אייקונים – קו פשוט, כמו באופיס */
+  const P = {
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+    reset: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    grow: '<path d="M2 21 8.5 4 15 21M4.6 15h7.8"/><path d="m16.5 9 3.25-4L23 9"/>',
+    shrink: '<path d="M3 21 7.5 9 12 21M4.8 16.5h5.4"/><path d="m16.5 5 3.25 4L23 5"/>',
+    bold: '<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>',
+    ar: '<path d="M21 6H3"/><path d="M21 12H9"/><path d="M21 18H7"/>',
+    ac: '<path d="M21 6H3"/><path d="M17 12H7"/><path d="M19 18H5"/>',
+    al: '<path d="M3 6h18"/><path d="M3 12h12"/><path d="M3 18h14"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeoff: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/>',
+    up: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+    down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    left: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
+    right: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    zin: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/>',
+    zout: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/>',
+    fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    rot: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+    cmp: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/><path d="M6 9h3M6 13h3M15 9h3M15 13h3"/>',
+    ruler: '<path d="M3 8h18v8H3z"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/>',
+    grid: '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+    next: '<path d="M4 4l7 17 2.5-7.5L21 11z"/>',
+    revert: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 8v4l3 2"/>',
+    save: '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v6h8V3"/><path d="M7 21v-7h10v7"/>',
+    open: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    camera: '<path d="M3 8a2 2 0 0 1 2-2h2.5l1.5-2h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="1"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+    font: '<path d="M4 20 10 4h1l6 16"/><path d="M6.5 14h8"/><path d="M17 9h4M19 7v4"/>'
+  };
+  const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
   function reportJson(r) {
     try { const b = r && r.body; return b && typeof b.text === "string" ? JSON.parse(b.text) : b && typeof b === "object" ? b : null; }
@@ -48,6 +85,10 @@
   }
   async function preview(edits) {
     const payload = {machine: S.machine, item: +S.item};
+    if (edits && !S.fonts.length) {                            // חנות לפני 1.1.88 – לא מכירה גופן בעריכה
+      edits = JSON.parse(JSON.stringify(edits));
+      for (const c of Object.keys(edits)) { delete edits[c].font; if (!Object.keys(edits[c]).length) delete edits[c]; }
+    }
     if (edits && Object.keys(edits).length) payload.format_edits = edits;
     const {data, error} = await sb.rpc("labels_preview", {p_store: STORE.id, p_payload: payload});
     if (error) throw new Error(error.message);
@@ -67,10 +108,12 @@
   /* ---------- גאומטריה: x,y = הפינה השמאלית-תחתונה, y מתחתית המדבקה; זווית 270 = הטקסט נקרא מלמטה למעלה
      (כמו core/aw_label.region_px). "תיבה" = המלבן שהפריט תופס בתמונה, במ"מ מלמעלה-משמאל. ---------- */
   const LBL = () => (S.layout && S.layout.label_mm) || [80, 100];
-  const orig = code => ((S.layout || {}).items || []).find(i => String(i.code) === String(code));
+  const items = () => (S.layout || {}).items || [];
+  const orig = code => items().find(i => String(i.code) === String(code));
   const eff = it => Object.assign({}, it, S.edits[it.code] || {});
   const ang = it => (it.angle != null ? (+it.angle % 360) : S.angGuess);
   const fixedSize = it => !(+it.w > 0 && +it.h > 0);          // ברקוד/תמונה – רק הזזה
+  const isText = it => +it.size > 0;
   function boxOf(it) {
     const H = LBL()[1], w = +it.w || 30, h = +it.h || 6, x = +it.x, y = +it.y;
     switch (ang(it)) {
@@ -93,7 +136,7 @@
     return o;
   }
   function guessAngle() {                                      // סוכן לפני 1.1.88 לא שולח זווית
-    const [W, H] = LBL(), its = ((S.layout || {}).items || []).filter(i => +i.w > 0 && +i.h > 0);
+    const [W, H] = LBL(), its = items().filter(i => +i.w > 0 && +i.h > 0);
     if (!its.length || its.some(i => i.angle != null)) return 0;
     const fits = (it, a) => { S.angGuess = a; const b = boxOf(it); return b.l >= -1 && b.t >= -1 && b.l + b.w <= W + 1 && b.t + b.h <= H + 1; };
     const r = its.some(i => !fits(i, 0)) && its.every(i => fits(i, 270)) ? 270 : 0;
@@ -101,10 +144,32 @@
   }
   function viewRot() {                                          // מסובבים את התצוגה כך שהשם נקרא ישר
     if (S.rot != null) return S.rot;
-    const its = (S.layout || {}).items || [];
+    const its = items();
     const main = its.find(i => [1, 3, 2].includes(+i.code)) || its[0];
     const a = main ? ang(main) : 0;
     return a === 270 ? 90 : a === 90 ? 270 : 0;
+  }
+  /* תיבה על המדבקה ↔ תיבה כפי שרואים אותה על המסך (אחרי סיבוב התצוגה) */
+  const VDIM = () => { const [W, H] = LBL(); return ROT === 90 || ROT === 270 ? [H, W] : [W, H]; };
+  function toView(b) {
+    const [W, H] = LBL();
+    if (ROT === 90) return {l: H - b.t - b.h, t: b.l, w: b.h, h: b.w};
+    if (ROT === 270) return {l: b.t, t: W - b.l - b.w, w: b.h, h: b.w};
+    if (ROT === 180) return {l: W - b.l - b.w, t: H - b.t - b.h, w: b.w, h: b.h};
+    return Object.assign({}, b);
+  }
+  function fromView(v) {
+    const [W, H] = LBL();
+    if (ROT === 90) return {l: v.t, t: H - v.l - v.w, w: v.h, h: v.w};
+    if (ROT === 270) return {l: W - v.t - v.h, t: v.l, w: v.h, h: v.w};
+    if (ROT === 180) return {l: W - v.l - v.w, t: H - v.t - v.h, w: v.w, h: v.h};
+    return Object.assign({}, v);
+  }
+  function clampView(v) {
+    const [VW, VH] = VDIM();
+    v.w = Math.max(1.5, Math.min(VW, v.w)); v.h = Math.max(1.5, Math.min(VH, v.h));
+    v.l = Math.max(0, Math.min(VW - v.w, v.l)); v.t = Math.max(0, Math.min(VH - v.h, v.t));
+    return v;
   }
 
   /* ---------- עריכות ---------- */
@@ -116,6 +181,7 @@
       for (const [k, v] of Object.entries(e)) {
         if (k === "print") { if (v === 0) d.remove = 1; continue; }
         if (k === "bold") { if (!!v !== !!it.bold) d.bold = v ? 1 : 0; continue; }
+        if (k === "font") { if (v && v !== (it.font || "")) d.font = v; continue; }
         if (v !== "" && v != null && Math.abs(+v - +it[k]) > 0.05) d[k] = +v;
       }
       if (d.remove) { out[code] = {remove: 1}; continue; }
@@ -123,35 +189,38 @@
     }
     return out;
   }
+  function snap() { S.hist.push(JSON.stringify(S.edits)); if (S.hist.length > 80) S.hist.shift(); S.fut = []; }
   function change(code, patch) {
-    S.hist.push(JSON.stringify(S.edits));
-    if (S.hist.length > 60) S.hist.shift();
+    snap();
     S.edits[code] = Object.assign({}, S.edits[code] || {}, patch);
     afterChange();
   }
+  function undo() { if (!S.hist.length) return; S.fut.push(JSON.stringify(S.edits)); S.edits = JSON.parse(S.hist.pop()); afterChange(); }
+  function redo() { if (!S.fut.length) return; S.hist.push(JSON.stringify(S.edits)); S.edits = JSON.parse(S.fut.pop()); afterChange(); }
   function afterChange() {
     const key = JSON.stringify(cleanEdits());
     if (key !== S.afterKey) S.after = null;
-    drawStage(); drawTool(); drawRest();
+    refresh();
     clearTimeout(S.timer);
     S.timer = setTimeout(livePreview, 1200);
   }
+  function refresh() { drawStage(); drawRibbon(); drawStatus(); drawRest(); }
   async function livePreview() {
     const ed = cleanEdits(), key = JSON.stringify(ed), seq = ++S.seq;
-    if (!Object.keys(ed).length) { S.after = null; S.afterKey = ""; S.checks = S.checks0; S.live = false; drawStage(); drawRest(); return; }
+    if (!Object.keys(ed).length) { S.after = null; S.afterKey = ""; S.checks = S.checks0; S.live = false; drawStage(); drawStatus(); drawRest(); return; }
     if (key === S.afterKey && S.after) return;
-    S.live = true; S.err = ""; drawRest();
+    S.live = true; S.err = ""; drawStatus();
     try {
       const r = await preview(ed);
       if (seq !== S.seq) return;
       S.after = r.after_png_b64 || null; S.afterKey = key; S.checks = r.label_check || "old";
     } catch (e) { if (seq === S.seq) S.err = e.message || String(e); }
     if (seq !== S.seq) return;
-    S.live = false; drawStage(); drawRest();
+    S.live = false; drawStage(); drawStatus(); drawRest();
   }
 
   function reset() {
-    S.layout = S.before = S.after = S.checks = S.checks0 = null; S.edits = {}; S.hist = []; S.sel = null;
+    S.layout = S.before = S.after = S.checks = S.checks0 = null; S.edits = {}; S.hist = []; S.fut = []; S.sel = null;
     S.err = S.note = ""; S.afterKey = ""; S.rot = null; S.seq++; clearTimeout(S.timer);
   }
   async function open() {
@@ -161,9 +230,10 @@
       const r = await preview(null);
       S.before = r.before_png_b64 || r.preview_png_b64 || null;
       S.layout = r.layout || null;
+      S.fonts = Array.isArray(r.fonts) ? r.fonts : [];
       S.note = r.note || "";
       S.angGuess = guessAngle();
-      const first = S.layout && (S.layout.items || [])[0];
+      const first = items()[0];
       if (first) {                                              // הבדיקות לפורמט כמו שהוא (מודפס = 1 – בלי שינוי)
         const c = await preview({[first.code]: {print: 1}}).catch(() => null);
         S.checks0 = S.checks = c && c.label_check ? c.label_check : c ? "old" : null;
@@ -202,60 +272,377 @@
       </div>`}
       ${S.busy ? `<p class="lb-busy">${esc(T("מבקש מהמחשב בחנות…"))}</p>` : ""}
       ${S.layout && S.before ? `
-        <p class="lb-hint">${esc(T("נוגעים בפריט כדי לבחור. גוררים את הריבועים הקטנים כדי לשנות גודל, וגוררים את הפריט כדי להזיז (על פריט אחר – לחיצה ארוכה ואז גרירה). שום דבר לא נשלח למכונה מכאן."))}</p>
-        <div class="lb-viewbar">
-          <button type="button" class="btn ghost sm" id="lbUndo">↶ ${esc(T("בטל"))}</button>
-          <button type="button" class="btn ghost sm" id="lbReset">${esc(T("התחל מחדש"))}</button>
-          <button type="button" class="btn ghost sm" id="lbOrig">${esc(T("החזק לראות את המקור"))}</button>
-          <button type="button" class="btn ghost sm" id="lbRot" aria-label="${esc(T("סובב תצוגה"))}">⟳ ${esc(T("סובב"))}</button>
-          <button type="button" class="btn ghost sm" id="lbZoom">${S.zoom > 1 ? "− " + esc(T("הקטן")) : "+ " + esc(T("הגדל"))}</button>
+        <div class="lb-office">
+          <div class="lb-ribbon" id="lbRibbon"></div>
+          <div class="lb-desk" id="lbStageBox"></div>
+          <div class="lb-statusbar" id="lbStatus"></div>
         </div>
-        <div class="lb-stagebox" id="lbStageBox"></div>
-        <div id="lbTool"></div>
         <div id="lbRest"></div>
-        <details class="lb-nums"><summary>${esc(T("כל הפריטים במספרים (מ\"מ)"))}</summary><div id="lbTable"></div></details>
         ${S.note ? `<details class="lb-note"><summary>${esc(T("הערות לתצוגה"))}</summary><p class="mut">${esc(S.note)}</p></details>` : ""}
-        <p class="mut lb-hint">${esc(T("שליחה למכונה – בשלב הבא, דרך החבר ובאישור הבעלים."))}</p>` : `<div id="lbRest"></div>`}</div>`;
+        ` : `<div id="lbRest"></div>`}</div>`;
     bindTop();
-    drawStage(); drawTool(); drawRest();
+    drawRibbon(); drawStage(); drawStatus(); drawRest();
   }
   function drawRest() {
     const el = $("#lbRest"); if (!el) return;
     const n = Object.keys(cleanEdits()).length;
     el.innerHTML = `${S.err ? `<p class="lb-err">${esc(S.err)}</p>` : ""}
-      ${n ? `<p class="lb-status">${S.live ? esc(T("מעדכן מהחנות את התמונה והבדיקות…")) : S.after ? `✓ ${esc(T("התמונה והבדיקות – מהחנות"))}` : esc(T("הערכה – התמונה מהחנות בעוד רגע"))} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}</p>` : ""}
-      ${!n || (S.after && JSON.stringify(cleanEdits()) === S.afterKey) ? checksHtml() : `<p class="mut">${esc(T("הבדיקות לכל המוצרים – יופיעו כשהתמונה מהחנות תגיע"))}</p>`}`;
-    drawTable();
+      ${!n || (S.after && JSON.stringify(cleanEdits()) === S.afterKey) ? checksHtml() : `<p class="mut lb-wait">${esc(T("הבדיקות לכל המוצרים – יופיעו כשהתמונה מהחנות תגיע"))}</p>`}`;
   }
 
-  /* הבמה: "נייר" בגודל המדבקה (פיקסלים), מסובב בתוך מסגרת התצוגה */
+  /* ---------- סרגל הכלים (Ribbon) ---------- */
+  const btn = (a, icon, label, o = {}) => `<button type="button" class="lb-rb${o.on ? " on" : ""}${o.big ? " big" : ""}" data-a="${a}"${o.off ? " disabled" : ""}${o.on != null ? ` aria-pressed="${!!o.on}"` : ""} title="${esc(T(o.tip || label))}">${ico(icon)}<span>${esc(T(label))}</span></button>`;
+  const grp = (label, inner) => `<div class="lb-grp" role="group" aria-label="${esc(T(label))}"><div class="lb-grp-in">${inner}</div><div class="lb-grp-l">${esc(T(label))}</div></div>`;
+  const field = (k, label, val, off) => `<label class="lb-fld"><span>${esc(T(label))}</span><input type="number" inputmode="decimal" step="0.5" data-f="${k}" value="${off ? "" : esc(String(val))}"${off ? " disabled" : ""}><i>${esc(T("מ\"מ"))}</i></label>`;
+  function drawRibbon() {
+    const el = $("#lbRibbon"); if (!el) return;
+    const it0 = S.sel != null ? orig(S.sel) : null, it = it0 ? eff(it0) : null, e = it0 ? (S.edits[it0.code] || {}) : {};
+    const none = !it0, hidden = e.print === 0, txt = it0 && isText(it0) && !hidden, al = it ? (+it.align === 4 ? 3 : +it.align) : 0;
+    const anyEd = Object.keys(S.edits).length > 0;
+    const tabs = [["home", "בית"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]];
+    const fontOk = txt && S.fonts.length && it0.font != null && it0.font !== "";
+    const fontSel = `<label class="lb-fontsel" title="${esc(T(fontOk ? "הגופן של הפריט – רק גופנים שהמכונה מכירה" : S.fonts.length ? "בחרו פריט טקסט" : "בחירת גופן תיפתח אחרי עדכון התוכנה במחשב בחנות"))}">
+        <select id="lbFont" ${fontOk ? "" : "disabled"} aria-label="${esc(T("גופן"))}">${fontOk ? S.fonts.map(f => `<option${f === (it.font || it0.font) ? " selected" : ""}>${esc(f)}</option>`).join("") : `<option>${esc(T(S.fonts.length || !txt ? "גופן" : "גופן – בקרוב"))}</option>`}</select></label>`;
+    let body = "";
+    if (S.tab === "home") {
+      body = grp("פעולות", btn("undo", "undo", "בטל", {off: !S.hist.length, tip: "בטל (Ctrl+Z)"}) + btn("redo", "redo", "בצע שוב", {off: !S.fut.length, tip: "בצע שוב (Ctrl+Y)"}) + btn("resetall", "reset", "התחל מחדש", {off: !anyEd}))
+        + grp("גופן", `<div class="lb-fontbox">${fontSel}<div class="lb-fontrow">${btn("fs+", "grow", "הגדל", {off: !txt, tip: "הגדל גופן"})}<div class="lb-size" title="${esc(T("גודל גופן"))}">${txt ? num(it.size) : "—"}</div>${btn("fs-", "shrink", "הקטן", {off: !txt, tip: "הקטן גופן"})}${btn("bold", "bold", "מודגש", {off: !txt, on: txt && !!it.bold})}</div></div>`)
+        + grp("יישור", btn("al3", "ar", "ימין", {off: !txt, on: txt && al === 3, tip: "יישור לימין"}) + btn("al2", "ac", "מרכז", {off: !txt, on: txt && al === 2, tip: "מרכוז"}) + btn("al1", "al", "שמאל", {off: !txt, on: txt && al === 1, tip: "יישור לשמאל"}))
+        + grp("פריט", (hidden ? btn("show", "eye", "הצג", {tip: "החזר למדבקה"}) : btn("hide", "eyeoff", "הסתר", {off: none, tip: "הסתר מהמדבקה (Delete)"})) + btn("undo1", "revert", "כמו שהיה", {off: none || !S.edits[it0.code], tip: "החזר את הפריט כמו שהיה"}) + btn("next", "next", "הפריט הבא", {tip: "בחר את הפריט הבא"}));
+    } else if (S.tab === "arrange") {
+      const v = it0 && !hidden ? toView(boxOf(it)) : null, [VW] = VDIM(), fx = !it0 || fixedSize(it0) || hidden;
+      body = grp("הזזה", `<div class="lb-arrows">${btn("mv-u", "up", "למעלה")}${btn("mv-r", "right", "ימינה")}${btn("mv-l", "left", "שמאלה")}${btn("mv-d", "down", "למטה")}</div>`.replace(/<button/g, none || hidden ? "<button disabled" : "<button"))
+        + grp("מיקום", field("r", "מימין", v ? r1(VW - v.l - v.w) : "", !v) + field("t", "מלמעלה", v ? r1(v.t) : "", !v))
+        + grp("גודל", field("w", "רוחב", v ? r1(v.w) : "", fx) + field("h", "גובה", v ? r1(v.h) : "", fx))
+        + grp("בחירה", btn("next", "next", "הפריט הבא") + btn("desel", "fit", "בטל בחירה", {off: none}));
+    } else if (S.tab === "calib") {
+      const pr = S.prof, st = !pr ? "estimated" : pr.status;
+      const stHe = {estimated: "משוערת – עוד לא כוילה", background: "יש רקע של הגליל, בלי כיול", calibrated: "מכוילת לפי צילום"}[st] || st;
+      const when = pr && pr.calib && pr.calib.at ? new Date(pr.calib.at).toLocaleDateString("he-IL") : "";
+      body = grp("מצב", `<div class="lb-calst ${esc(st)}"><b>${esc(T(stHe))}</b>${when ? `<span class="mut">${esc(T("כיול אחרון"))} ${num(when)}</span>` : ""}${pr && pr.calib && pr.calib.score != null ? `<span class="mut">${esc(T("התאמה"))} ${num(Math.round(pr.calib.score * 100) + "%")}</span>` : ""}</div>`)
+        + grp("כיול", btn("cal-print", "camera", "צלם מדבקה מודפסת", {off: !!S.calBusy, tip: "מצלמים מדבקה שהמכונה הדפיסה – התצוגה מתיישרת לפיה"}) + btn("cal-bg", "image", "צלם גליל ריק", {off: !!S.calBusy, tip: "מצלמים מדבקה ריקה מהגליל – הרקע המודפס מראש נכנס לתצוגה"}))
+        + grp("עזרה", `<p class="lb-caltip">${esc(T("מדבקה אחת שטוחה, ישר מלמעלה, כל המדבקה בתמונה, אור אחיד. כיול – בעלים או מנהל."))}</p>`);
+    } else {
+      body = grp("זום", btn("z-", "zout", "הקטן", {off: S.zoom <= ZOOMS[0]}) + `<div class="lb-size">${num(Math.round(S.zoom * 100) + "%")}</div>` + btn("z+", "zin", "הגדל", {off: S.zoom >= ZOOMS[ZOOMS.length - 1]}) + btn("zfit", "fit", "התאם", {tip: "התאם לרוחב המסך"}))
+        + grp("תצוגה", btn("rot", "rot", "סובב") + btn("orig", "cmp", "המקור", {tip: "החזק כדי לראות את המדבקה המקורית"}))
+        + grp("הצג", btn("rulers", "ruler", "סרגלים", {on: S.rulers}) + btn("grid", "grid", "קווי רשת", {on: S.grid}));
+    }
+    el.innerHTML = `<div class="lb-docline"><span class="lb-docname">${S.design ? esc(S.design.name) : esc(T("עיצוב חדש – לא נשמר"))}${dirty() ? ` <b class="lb-dirty">● ${esc(T("שינויים שלא נשמרו"))}</b>` : S.design ? ` <span class="mut">✓ ${esc(T("נשמר"))}</span>` : ""}</span>
+        <span class="lb-qa">
+          <button type="button" class="lb-qb" data-a="open" title="${esc(T("פתח עיצוב שמור"))}">${ico("open")}<span>${esc(T("פתח"))}</span></button>
+          <button type="button" class="lb-qb${dirty() ? " dirty" : ""}" data-a="save" title="${esc(T("שמור את העיצוב (Ctrl+S)"))}">${ico("save")}<span>${esc(T("שמור"))}</span></button>
+          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length ? "" : "disabled"} title="${esc(T("שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
+        </span></div>
+      <div class="lb-rtabs" role="tablist">${tabs.map(([k, n]) => `<button type="button" role="tab" class="${S.tab === k ? "on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${esc(T(n))}</button>`).join("")}</div>
+      <div class="lb-rbody">${body}</div>`;
+    el.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { S.tab = b.dataset.tab; drawRibbon(); if (S.tab === "calib") loadProfile(); });
+    const fs = el.querySelector("#lbFont");
+    if (fs && !fs.disabled) fs.onchange = () => { const c = orig(S.sel); if (c) change(c.code, {font: fs.value}); };
+    el.querySelectorAll("[data-a]").forEach(b => { if (b.dataset.a !== "orig") b.onclick = () => act(b.dataset.a); });
+    el.querySelectorAll("input[data-f]").forEach(inp => inp.onchange = () => { if (inp.value !== "") setField(inp.dataset.f, +inp.value); });
+    const o = el.querySelector('[data-a="orig"]');
+    if (o) {
+      const set = v => { if (S.orig !== v) { S.orig = v; drawStage(); o.classList.toggle("on", v); } };
+      o.onpointerdown = ev => { ev.preventDefault(); set(true); };
+      ["pointerup", "pointerleave", "pointercancel"].forEach(t => o.addEventListener(t, () => set(false)));
+    }
+  }
+  function setField(k, val) {
+    const it0 = orig(S.sel); if (!it0) return;
+    const it = eff(it0), v = toView(boxOf(it)), [VW] = VDIM();
+    if (k === "r") v.l = VW - val - v.w; else if (k === "t") v.t = val; else if (k === "w") { const r = v.l + v.w; v.w = val; v.l = r - val; } else if (k === "h") v.h = val;
+    change(it0.code, fromBox(fromView(clampView(v)), it));
+  }
+  function select(code) { S.sel = code; drawStage(); drawRibbon(); drawStatus(); }
+  function act(a) {
+    if (a === "save") return saveDesign(false);
+    if (a === "open") return openDesigns();
+    if (a === "publish") return publishDlg();
+    if (a === "cal-print" || a === "cal-bg") return calibrate(a === "cal-print" ? "calibrate" : "background");
+    if (a === "undo") return undo();
+    if (a === "redo") return redo();
+    if (a === "resetall") { if (!Object.keys(S.edits).length) return; snap(); S.edits = {}; return afterChange(); }
+    if (a === "next") { const its = items(); if (!its.length) return; const i = its.findIndex(x => String(x.code) === String(S.sel)); return select(its[(i + 1) % its.length].code); }
+    if (a === "desel") return select(null);
+    if (a === "z+" || a === "z-") { const i = ZOOMS.findIndex(z => z >= S.zoom - 0.01); S.zoom = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + (a === "z+" ? 1 : -1)))]; drawStage(); drawRibbon(); drawStatus(); return; }
+    if (a === "zfit") { S.zoom = 1; drawStage(); drawRibbon(); drawStatus(); return; }
+    if (a === "rot") { S.rot = (viewRot() + 90) % 360; drawStage(); drawRibbon(); return; }
+    if (a === "rulers") { S.rulers = !S.rulers; drawStage(); drawRibbon(); return; }
+    if (a === "grid") { S.grid = !S.grid; drawStage(); drawRibbon(); return; }
+    const it0 = orig(S.sel); if (!it0) return;
+    const it = eff(it0), code = it0.code;
+    if (a === "show") return change(code, {print: 1});
+    if (a === "hide") return change(code, {print: 0});
+    if (a === "bold") return change(code, {bold: it.bold ? 0 : 1});
+    if (a === "fs-" || a === "fs+") return change(code, {size: Math.max(5, Math.min(72, Math.round(+it.size) + (a === "fs+" ? 1 : -1)))});
+    if (/^al\d$/.test(a)) return change(code, {align: +a.slice(2)});
+    if (a === "undo1") { if (!S.edits[code]) return; snap(); delete S.edits[code]; return afterChange(); }
+    if (a.startsWith("mv-")) return nudge(a.slice(3), 0.5);
+  }
+  function nudge(dir, st) {
+    const it0 = orig(S.sel); if (!it0 || (S.edits[it0.code] || {}).print === 0) return;
+    const it = eff(it0), v = toView(boxOf(it));
+    const [dx, dy] = ({r: [st, 0], l: [-st, 0], u: [0, -st], d: [0, st]})[dir];
+    v.l += dx; v.t += dy;
+    change(it0.code, fromBox(fromView(clampView(v)), it));
+  }
+
+  /* ---------- חלון (dialog) ---------- */
+  function dlg(html, wire) {
+    let d = $("#lbDlg");
+    if (!d) { d = document.createElement("dialog"); d.id = "lbDlg"; d.className = "lb-dlg"; document.body.appendChild(d); }
+    d.innerHTML = `<button type="button" class="lb-x" data-close aria-label="${esc(T("סגור"))}">✕</button>${html}`;
+    d.querySelectorAll("[data-close]").forEach(b => b.onclick = () => d.close());
+    if (!d.open) { try { d.showModal(); } catch (_) { d.setAttribute("open", ""); } }
+    if (wire) wire(d);
+    return d;
+  }
+  const closeDlg = () => { const d = $("#lbDlg"); if (d && d.open) d.close(); };
+  const say = (d, msg, cls) => { const b = d.querySelector(".lb-dmsg"); if (b) { b.className = "lb-dmsg " + (cls || ""); b.textContent = msg; } };
+
+  /* ---------- שמירה ופתיחה של עיצובים (label_designs, 0355) ---------- */
+  const dirty = () => JSON.stringify(S.edits) !== S.savedKey;
+  function saveDesign(asNew) {
+    if (S.design && !asNew) return writeDesign(S.design.name, S.design.id);
+    const f = formats().find(x => +x.no === +S.fmt);
+    const def = `${T("פורמט")} ${S.fmt}${f && f.name ? " " + f.name : ""} – ${new Date().toLocaleDateString("he-IL")}`;
+    dlg(`<h3>${esc(T("שמירת העיצוב"))}</h3>
+      <p class="mut">${esc(T("העיצוב נשמר בענן – אפשר לחזור אליו, להמשיך לערוך ולפרסם אחר כך. שום דבר לא נשלח למכונה."))}</p>
+      <label class="lb-dfield">${esc(T("שם"))}<input id="lbDName" maxlength="60" value="${esc(S.design && asNew ? S.design.name + " " + T("(עותק)") : def)}"></label>
+      <p class="lb-dmsg"></p>
+      <div class="lb-dbtns"><button type="button" class="btn" data-close>${esc(T("ביטול"))}</button><button type="button" class="btn amber" id="lbDSave">${esc(T("שמור"))}</button></div>`,
+      d => { const i = d.querySelector("#lbDName"); i.focus(); i.select();
+        d.querySelector("#lbDSave").onclick = async () => { const n = i.value.trim(); if (!n) return say(d, T("צריך שם"), "bad"); await writeDesign(n, null, d); }; });
+  }
+  async function writeDesign(name, id, d) {
+    const row = {machine: S.machine, format: String(S.fmt), item: S.item != null ? String(S.item) : null, name, edits: S.edits};
+    try {
+      let r;
+      if (id) r = await sb.from("label_designs").update(row).eq("id", id).select("id,name").single();
+      else r = await sb.from("label_designs").insert(Object.assign({tenant_id: STORE.tenant_id, store_id: STORE.id, device_kind: "packer"}, row)).select("id,name").single();
+      if (r.error) throw new Error(r.error.message);
+      S.design = {id: r.data.id, name: r.data.name}; S.savedKey = JSON.stringify(S.edits);
+      if (d) d.close();
+      drawRibbon(); toast(T("העיצוב נשמר"));
+    } catch (e) { if (d) say(d, T("לא נשמר: ") + (e.message || e), "bad"); else toast(T("לא נשמר: ") + (e.message || e)); }
+  }
+  function toast(msg) {
+    const el = $("#lbStatus"); if (!el) return;
+    let t = el.querySelector(".lb-toast"); if (!t) { t = document.createElement("span"); t.className = "lb-toast"; el.prepend(t); }
+    t.textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => t.remove(), 3500);
+  }
+  async function openDesigns() {
+    const d = dlg(`<h3>${esc(T("עיצובים שמורים"))}</h3><p class="mut">${esc(T("טוען…"))}</p>`);
+    const {data, error} = await sb.from("label_designs").select("id,name,format,item,edits,updated_at,action_id")
+      .eq("store_id", STORE.id).eq("device_kind", "packer").eq("machine", S.machine).order("updated_at", {ascending: false}).limit(60);
+    if (!d.open) return;
+    const rows = data || [];
+    dlg(`<h3>${esc(T("עיצובים שמורים"))} – ${esc(T("מכונה"))} ${num(S.machine)}</h3>
+      ${error ? `<p class="lb-err">${esc(error.message)}</p>` : !rows.length ? `<p class="mut">${esc(T("עוד אין עיצובים שמורים. עורכים מדבקה ולוחצים \"שמור\"."))}</p>` : `
+      <ul class="lb-dlist">${rows.map(r => `<li><button type="button" class="lb-dopen" data-id="${esc(r.id)}">
+          <b>${esc(r.name)}</b><span class="mut">${esc(T("פורמט"))} ${num(r.format)} · ${num(Object.keys(r.edits || {}).length)} ${esc(T("פריטים שונו"))} · ${num(new Date(r.updated_at).toLocaleString("he-IL", {dateStyle: "short", timeStyle: "short"}))}${r.action_id ? " · " + esc(T("נשלח לפרסום")) : ""}</span></button>
+          <button type="button" class="lb-ddel" data-del="${esc(r.id)}" aria-label="${esc(T("מחק"))} ${esc(r.name)}" title="${esc(T("מחק"))}">✕</button></li>`).join("")}</ul>`}
+      <p class="lb-dmsg"></p>
+      ${S.design ? `<div class="lb-dbtns"><button type="button" class="btn" id="lbSaveAs">${esc(T("שמור עותק בשם אחר"))}</button></div>` : ""}`, d2 => {
+        d2.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { const r = rows.find(x => x.id === b.dataset.id); d2.close(); loadDesign(r); });
+        d2.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+          const r = rows.find(x => x.id === b.dataset.del);
+          if (!confirm(T("למחוק את העיצוב") + ` "${r.name}"?`)) return;
+          const {error: e2} = await sb.from("label_designs").delete().eq("id", r.id);
+          if (e2) return say(d2, e2.message, "bad");
+          if (S.design && S.design.id === r.id) { S.design = null; drawRibbon(); }
+          openDesigns();
+        });
+        const sa = d2.querySelector("#lbSaveAs"); if (sa) sa.onclick = () => saveDesign(true);
+      });
+  }
+  async function loadDesign(r) {
+    if (dirty() && Object.keys(S.edits).length && !confirm(T("יש שינויים שלא נשמרו. לפתוח בכל זאת?"))) return;
+    S.fmt = r.format; const its = itemsOf(S.fmt);
+    S.item = r.item && its.some(i => String(i.i) === String(r.item)) ? r.item : (its[0] || {}).i;
+    await open();
+    S.design = {id: r.id, name: r.name};
+    S.edits = JSON.parse(JSON.stringify(r.edits || {})); S.savedKey = JSON.stringify(S.edits); S.hist = []; S.fut = [];
+    const lost = Object.keys(S.edits).filter(c => !orig(c));
+    lost.forEach(c => delete S.edits[c]);
+    afterChange();
+    if (lost.length) toast(T("פריטים שכבר לא בפורמט לא נטענו: ") + lost.join(", "));
+  }
+
+  /* ---------- פרסום: כרטיס "מה ישתנה" לבעלים (packer_change) ---------- */
+  const KEY_HE = {x: "מיקום x", y: "מיקום y", w: "רוחב", h: "גובה", size: "גודל גופן", bold: "מודגש", align: "יישור", font: "גופן", lines: "שורות", remove: "מוסתר"};
+  const showVal = (k, v) => k === "bold" || k === "remove" ? (v ? "כן" : "לא") : k === "align" ? ({1: "שמאל", 2: "מרכז", 3: "ימין", 4: "ימין"}[+v] || v) : String(v);
+  function changeRows(ed, where0) {
+    return Object.entries(ed).map(([code, e]) => {
+      const it = orig(code) || {};
+      const keys = Object.keys(e);
+      return {where: `${where0} · ${it.what || T("פריט")} (${code})`, field: keys.map(k => KEY_HE[k] || k).join(", "),
+              from: e.remove ? "מודפס" : keys.map(k => showVal(k, k === "bold" ? !!it.bold : it[k] == null ? "" : it[k])).join(", "),
+              to: e.remove ? "לא מודפס" : keys.map(k => showVal(k, e[k])).join(", ")};
+    });
+  }
+  function publishDlg() {
+    const ed = cleanEdits(), n = Object.keys(ed).length;
+    if (!n) return;
+    const fresh = S.after && JSON.stringify(ed) === S.afterKey;
+    const blocks = fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0;
+    const its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
+    const hasFont = Object.values(ed).some(e => e.font);
+    const own = owner();
+    dlg(`<h3>${esc(T("פרסום הפורמט למכונה"))}</h3>
+      <p>${esc(T("מכונה"))} ${num(S.machine)} · ${esc(T("פורמט"))} ${num(S.fmt)} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}</p>
+      ${!fresh ? `<p class="lb-err">${esc(T("הבדיקות מהחנות עוד לא הגיעו לעיצוב הזה – מחכים רגע ומנסים שוב."))}</p>` : blocks ? `<p class="lb-err">${esc(T("יש חסימה במדבקה – לא נשלח למכונה. לתקן קודם (הפריט במסגרת אדומה)."))}</p>` : ""}
+      ${hasFont && !S.fonts.length ? `<p class="lb-err">${esc(T("שינוי גופן ייתמך אחרי עדכון התוכנה בחנות."))}</p>` : ""}
+      <fieldset class="lb-dchoice"><legend>${esc(T("איך לפרסם"))}</legend>
+        <label><input type="radio" name="lbHow" value="trial" checked> <b>${esc(T("ניסיון על מוצר אחד"))}</b>
+          <span class="mut">${esc(sample ? itemName(sample) : "")} – ${esc(T("פורמט זמני רק למוצר הזה. מדפיסים מדבקה, בודקים, ואז מחליטים."))}</span></label>
+        <label><input type="radio" name="lbHow" value="all"> <b>${esc(T("לכל המוצרים על הפורמט"))}</b>
+          <span class="mut">${num(its.length)} ${esc(T("מוצרים במכונה על פורמט"))} ${num(S.fmt)} ${esc(T("ישתנו."))}</span></label>
+      </fieldset>
+      <label class="lb-dcheck" id="lbAtM"><input type="checkbox" id="lbAtMachine"> ${esc(T("אני ליד המכונה, ואף אחד לא מדפיס עכשיו את המוצר הזה"))}</label>
+      <p class="mut">${esc(T("בחנות תמיד: גיבוי → כתיבה → קריאה חוזרת ואימות. החסימות נבדקות שוב לפני הכתיבה."))} ${own ? "" : esc(T("הבקשה תגיע לבעלים לאישור."))}</p>
+      <p class="lb-dmsg"></p>
+      <div class="lb-dbtns"><button type="button" class="btn" data-close>${esc(T("ביטול"))}</button>
+        <button type="button" class="btn amber" id="lbPub" ${!fresh || blocks ? "disabled" : ""}>${esc(T(own ? "פרסם עכשיו" : "שלח לאישור הבעלים"))}</button></div>`, d => {
+      const how = () => d.querySelector("input[name=lbHow]:checked").value;
+      const sync = () => { d.querySelector("#lbAtM").hidden = how() !== "trial"; };
+      d.querySelectorAll("input[name=lbHow]").forEach(r => r.onchange = sync); sync();
+      d.querySelector("#lbPub").onclick = () => doPublish(d, how(), ed);
+    });
+  }
+  async function doPublish(d, how, ed) {
+    if (how === "trial" && !d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המכונה"), "bad");
+    const b = d.querySelector("#lbPub"); b.disabled = true; say(d, T("שולח…"));
+    const label = `${T("מכונת אריזה")} ${S.machine}`, its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
+    const trial = how === "trial";
+    const where0 = `${label} · ${T("פורמט")} ${S.fmt}`;
+    const changes = changeRows(ed, trial ? `${label} · ${T("פורמט זמני")}` : where0).concat([trial
+      ? {where: `${label} · ${T("פריט")} ${S.item} ${sample ? itemName(sample) : ""}`.trim(), field: T("פורמט"), from: `${S.fmt}`, to: T("פורמט זמני עם העיצוב – רק למוצר הזה")}
+      : {where: where0, field: T("מוצרים שישתנו"), from: null, to: `${its.length} ${T("מוצרים על הפורמט")}`},
+      {where: T("בחנות"), field: T("איך"), from: null, to: trial ? T("גיבוי → פורמט זמני לפריט אחד → קריאה חוזרת → הדפסת ניסיון") : T("גיבוי → כתיבת הפורמט → קריאה חוזרת ואימות")}]);
+    const payload = trial ? {machine: S.machine, action: "temp_format", item: +S.item, format_edits: ed, at_machine: true}
+                          : {machine: S.machine, action: "format_bulk", formats: {[String(S.fmt)]: ed}};
+    const title = `${label}: ${T("עיצוב פורמט")} ${S.fmt}${S.design ? " – " + S.design.name : ""} (${trial ? T("ניסיון על מוצר אחד") : T("כל המוצרים")})`.slice(0, 200);
+    try {
+      const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind: "packer_change",
+        title, summary: T("מעורך המדבקות") + (S.design ? `: ${S.design.name}` : ""), changes, payload}).select("id").single();
+      if (error) throw new Error(error.message);
+      if (S.design) await sb.from("label_designs").update({action_id: ins.id}).eq("id", S.design.id);
+      if (!owner()) { say(d, T("נשלח לבעלים – יופיע אצלו ב\"ממתין לאישור\"."), "ok"); b.remove(); return; }
+      const {data: dd, error: e2} = await sb.rpc("friend_decide", {p_action: ins.id, p_approve: true});
+      if (e2) throw new Error(e2.message);
+      if (!dd || dd.status !== "applied") throw new Error((dd && dd.error) || T("לא בוצע"));
+      b.remove(); say(d, T("נשלח למחשב בחנות – גיבוי, כתיבה ובדיקה…"));
+      const r = await waitTask(dd.result && dd.result.task_id, 600);
+      const res = r.result || {};
+      if (r.state === "done") say(d, `✓ ${T(trial ? "הפורמט הזמני במכונה ואומת. להדפיס מדבקה ולבדוק." : "הפורמט נכתב למכונה ואומת.")} ${res.note || ""}`, "ok");
+      else if (r.state === "reported") say(d, T("הוכן בחנות במצב דיווח – לא נכתב למכונה. ") + (res.why || res.note || ""), "bad");
+      else if (r.state === "waiting") say(d, T("המחשב בחנות עוד עובד – התוצאה תופיע בכרטיס אצל החבר."));
+      else say(d, T("לא בוצע: ") + (res.error || res.blocked_he || res.note || r.state), "bad");
+    } catch (e) { b.disabled = false; say(d, e.message || String(e), "bad"); }
+  }
+
+  /* ---------- כיול: צילום מדבקה מודפסת / גליל ריק (label_profile, 0101) ---------- */
+  async function reopenKeep() {                                // תצוגה חדשה מהחנות (אחרי כיול) בלי לאבד את העריכות
+    const keep = {edits: S.edits, hist: S.hist, fut: S.fut, sel: S.sel, tab: S.tab};
+    await open();
+    Object.assign(S, keep); afterChange();
+  }
+  async function loadProfile() {
+    const {data} = await sb.from("label_profiles").select("status,calib,format,updated_at").eq("store_id", STORE.id)
+      .eq("device_kind", "packer").eq("machine", S.machine).in("format", [String(S.fmt), "*"]);
+    const rows = data || [];
+    S.prof = rows.find(r => r.format === String(S.fmt)) || rows.find(r => r.format === "*") || null;
+    if (S.tab === "calib") drawRibbon();
+  }
+  function pickPhoto() {
+    return new Promise(ok => {
+      const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.setAttribute("capture", "environment");
+      i.onchange = () => ok(i.files && i.files[0]); i.click();
+    });
+  }
+  async function shrink(file, max = 2000) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = no; m.src = url; });
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.9).split(",")[1];
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function calibrate(action) {
+    const f = await pickPhoto(); if (!f) return;
+    const d = dlg(`<h3>${esc(T(action === "calibrate" ? "כיול לפי מדבקה מודפסת" : "רקע הגליל"))}</h3><p class="lb-dmsg">${esc(T("מכין את התמונה…"))}</p><div id="lbCalOut"></div>`);
+    S.calBusy = action; drawRibbon();
+    try {
+      const b64 = await shrink(f);
+      say(d, T("שולח למחשב בחנות – משווה לתצוגה…"));
+      const {data, error} = await sb.rpc("friend_label_profile_task", {p_store: STORE.id, p_payload:
+        {action, kind: "packer", machine: S.machine, format: "*", item: String(S.item), image_b64: b64, source: "photo"}});
+      if (error) throw new Error(/הרשאה/.test(error.message) ? T("כיול – רק בעלים או מנהל") : error.message);
+      const r = await waitTask(data.id, 150), res = r.result || {};
+      if (r.state === "waiting") throw new Error(T("המחשב בחנות לא ענה – לנסות שוב בעוד רגע"));
+      if (r.state !== "done" || res.error) throw new Error(res.error || T("החנות לא הצליחה"));
+      const img = res.overlay_png_b64 || res.preview_png_b64 || res.background_png_b64;
+      d.querySelector("#lbCalOut").innerHTML = img ? `<img class="lb-calimg" alt="${esc(T("תוצאת הכיול"))}" src="${png(img)}">` : "";
+      const okCal = action === "background" || res.calibrated;
+      say(d, (okCal ? "✓ " : "") + (res.note || res.reason || ""), okCal ? "ok" : "bad");
+      if (okCal) { await sb.rpc("friend_label_profile_store", {p_store: STORE.id, p_task: data.id}).catch(() => null); await loadProfile(); reopenKeep(); }
+    } catch (e) { say(d, e.message || String(e), "bad"); }
+    S.calBusy = ""; drawRibbon();
+  }
+
+  /* ---------- שורת מצב ---------- */
+  function drawStatus() {
+    const el = $("#lbStatus"); if (!el) return;
+    const n = Object.keys(cleanEdits()).length, it0 = S.sel != null ? orig(S.sel) : null;
+    let pos = "";
+    if (it0) { const v = toView(boxOf(eff(it0))), [VW] = VDIM(); pos = `<b>${esc(it0.what || T("פריט"))}</b> · ${esc(T("מימין"))} ${num(r1(VW - v.l - v.w))} · ${esc(T("מלמעלה"))} ${num(r1(v.t))} · ${num(r1(v.w))}×${num(r1(v.h))} ${esc(T("מ\"מ"))}`; }
+    const st = !n ? esc(T("בלי שינויים")) : S.live ? esc(T("מעדכן מהחנות…")) : S.after && JSON.stringify(cleanEdits()) === S.afterKey ? `✓ ${esc(T("מהחנות"))}` : esc(T("הערכה"));
+    el.innerHTML = `<span>${n ? `${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))} · ` : ""}${st}</span>
+      ${pos ? `<span class="lb-pos">${pos}</span>` : ""}
+      <span class="lb-zoom"><button type="button" data-z="-" aria-label="${esc(T("הקטן"))}">−</button>${num(Math.round(S.zoom * 100) + "%")}<button type="button" data-z="+" aria-label="${esc(T("הגדל"))}">+</button></span>`;
+    el.querySelectorAll("[data-z]").forEach(b => b.onclick = () => act("z" + b.dataset.z));
+  }
+
+  /* ---------- הבמה: "נייר" בגודל המדבקה על שולחן אפור, עם סרגלי מ"מ (0 מימין, כמו באופיס בעברית) ---------- */
   let K = 4, PW = 0, PH = 0, ROT = 0;
+  const RS = 22;                                                // עובי הסרגל
   function toPaper(ev) {                                       // נקודת מסך → מ"מ על המדבקה
     const st = $("#lbStage").getBoundingClientRect(), sx = ev.clientX - st.left, sy = ev.clientY - st.top;
     let px, py;
-    if (ROT === 90) { px = sy; py = PH - sx; } else if (ROT === 270) { px = PW - sy; py = sx; } else { px = sx; py = sy; }
+    if (ROT === 90) { px = sy; py = PH - sx; } else if (ROT === 270) { px = PW - sy; py = sx; } else if (ROT === 180) { px = PW - sx; py = PH - sy; } else { px = sx; py = sy; }
     return [px / K, py / K];
   }
-  function viewDelta(dx, dy) {                                  // חץ על המסך → הזזה על המדבקה
-    if (ROT === 90) return [dy, -dx];
-    if (ROT === 270) return [-dy, dx];
-    return [dx, dy];
+  function rulerSvg(len, horiz, hl) {
+    const L = len * K, pts = [], step = K >= 3 ? 1 : 5, every = K * 10 >= 22 ? 10 : 20;
+    for (let m = 0; m <= len + 0.01; m += step) {
+      const p = horiz ? (len - m) * K : m * K, t = m % 10 === 0 ? 10 : m % 5 === 0 ? 7 : 4;
+      pts.push(horiz ? `M${p.toFixed(1)} ${RS}v-${t}` : `M${RS} ${p.toFixed(1)}h-${t}`);
+    }
+    let lab = "";
+    for (let m = every; m < len; m += every) {
+      const p = horiz ? (len - m) * K : m * K;
+      lab += horiz ? `<text x="${p.toFixed(1)}" y="10" text-anchor="middle">${m}</text>` : `<text x="9" y="${p.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 9 ${p.toFixed(1)})">${m}</text>`;
+    }
+    const hi = hl ? (horiz ? `<rect class="hl" x="${hl[0] * K}" y="0" width="${hl[1] * K}" height="${RS}"/>` : `<rect class="hl" x="0" y="${hl[0] * K}" width="${RS}" height="${hl[1] * K}"/>`) : "";
+    return `<svg width="${horiz ? L : RS}" height="${horiz ? RS : L}" aria-hidden="true">${hi}<path d="${pts.join("")}"/>${lab}</svg>`;
   }
   function drawStage() {
     const box = $("#lbStageBox"); if (!box || !S.layout) return;
     const [W, H] = LBL(); ROT = viewRot();
-    const avail = Math.max(240, box.clientWidth || 320) * S.zoom;
-    const vw = ROT ? H : W;
-    K = avail / vw; PW = W * K; PH = H * K;
-    const SW = ROT ? PH : PW, SH = ROT ? PW : PH;
-    const tf = ROT === 90 ? `translate(${PH}px,0) rotate(90deg)` : ROT === 270 ? `translate(0,${PW}px) rotate(-90deg)` : "none";
+    const [VW, VH] = VDIM();
+    const avail = Math.max(200, (box.clientWidth || 320) - 24 - (S.rulers ? RS : 0)) * S.zoom;
+    K = avail / VW; PW = W * K; PH = H * K;
+    const SW = VW * K, SH = VH * K;
+    const tf = ROT === 90 ? `translate(${PH}px,0) rotate(90deg)` : ROT === 270 ? `translate(0,${PW}px) rotate(-90deg)` : ROT === 180 ? `translate(${PW}px,${PH}px) rotate(180deg)` : "none";
     const key = JSON.stringify(cleanEdits()), real = S.after && key === S.afterKey && !S.orig;
     const base = S.orig ? S.before : real ? S.after : S.before;
     const blk = blockedCodes();
-    const its = (S.layout.items || []);
     const px = b => `left:${b.l * K}px;top:${b.t * K}px;width:${b.w * K}px;height:${b.h * K}px`;
-    let holes = "", ghosts = "", boxes = "";
-    for (const it0 of its) {
+    let holes = "", ghosts = "", boxes = "", selV = null;
+    for (const it0 of items()) {
       const it = eff(it0), e = S.edits[it0.code] || {}, b0 = boxOf(it0), b = boxOf(it);
       const moved = Math.abs(b.l - b0.l) + Math.abs(b.t - b0.t) + Math.abs(b.w - b0.w) + Math.abs(b.h - b0.h) > 0.05;
       const restyled = (e.size != null && +e.size !== +it0.size) || (e.bold != null && !!e.bold !== !!it0.bold) || (e.align != null && +e.align !== +it0.align);
@@ -270,77 +657,22 @@
       }
       if (S.orig) continue;
       const sel = String(S.sel) === String(it0.code);
+      if (sel) selV = toView(b);
       boxes += `<div class="lb-box${sel ? " sel" : ""}${hidden ? " off" : ""}${blk.has(String(it0.code)) ? " blk" : ""}" data-code="${it0.code}" style="${px(b)}">
         ${sel && !fixedSize(it0) && !hidden ? HANDLES.map(h => `<i class="lb-h" data-h="${h}"></i>`).join("") : ""}</div>`;
     }
-    box.innerHTML = `<div class="lb-stagewrap${S.zoom > 1 ? " zoom" : ""}"><div class="lb-stage" id="lbStage" style="width:${SW}px;height:${SH}px">
+    const grid = S.grid ? `<div class="lb-gridl" style="background-size:${5 * K}px ${5 * K}px"></div>` : "";
+    const stage = `<div class="lb-stage" id="lbStage" style="width:${SW}px;height:${SH}px">
       <div class="lb-paper" id="lbPaper" style="width:${PW}px;height:${PH}px;transform:${tf}">
-        <img src="${png(base)}" alt="${esc(T("המדבקה"))}" draggable="false">${holes}${ghosts}${boxes}</div></div></div>`;
+        <img src="${png(base)}" alt="${esc(T("המדבקה"))}" draggable="false">${grid}${holes}${ghosts}${boxes}</div></div>`;
+    const keepX = box.scrollLeft, keepY = box.scrollTop;
+    box.classList.toggle("zoom", S.zoom > 1);
+    box.innerHTML = S.rulers ? `<div class="lb-sheet" style="grid-template-columns:${SW}px ${RS}px;grid-template-rows:${RS}px ${SH}px">
+        <div class="lb-hr">${rulerSvg(VW, true, selV ? [selV.l, selV.w] : null)}</div><div class="lb-corner"></div>
+        ${stage}<div class="lb-vr">${rulerSvg(VH, false, selV ? [selV.t, selV.h] : null)}</div></div>`
+      : `<div class="lb-sheet" style="grid-template-columns:${SW}px;grid-template-rows:${SH}px">${stage}</div>`;
+    box.scrollLeft = keepX; box.scrollTop = keepY;
     bindStage();
-  }
-
-  function drawTool() {
-    const el = $("#lbTool"); if (!el) return;
-    const it0 = S.sel != null ? orig(S.sel) : null;
-    if (!it0) { el.innerHTML = `<p class="mut lb-tip">${esc(T("בחרו פריט במדבקה כדי לערוך אותו."))}</p>`; return; }
-    const it = eff(it0), e = S.edits[it0.code] || {}, hidden = e.print === 0, text = +it0.size > 0;
-    const al = +it.align === 4 ? 3 : +it.align;
-    el.innerHTML = `<div class="lb-tool" role="toolbar" aria-label="${esc(T("עריכת הפריט"))}">
-      <div class="lb-tool-h"><b>${esc(it0.what || T("פריט") + " " + it0.code)}</b> <span class="mut">${num(it0.code)}</span>
-        <button type="button" class="lb-x" id="lbDesel" aria-label="${esc(T("סגור"))}">✕</button></div>
-      ${hidden ? `<button type="button" class="btn amber" data-a="show">${esc(T("החזר למדבקה"))}</button>` : `
-      <div class="lb-tool-row">
-        ${text ? `<span class="lb-grp"><button type="button" class="lb-tb" data-a="fs-" aria-label="${esc(T("גופן קטן יותר"))}">A−</button>
-          <span class="lb-val">${num(it.size)}</span>
-          <button type="button" class="lb-tb" data-a="fs+" aria-label="${esc(T("גופן גדול יותר"))}">A+</button></span>
-        <button type="button" class="lb-tb${it.bold ? " on" : ""}" data-a="bold" aria-pressed="${!!it.bold}"><b>B</b> ${esc(T("מודגש"))}</button>
-        <span class="lb-grp" role="group" aria-label="${esc(T("יישור"))}">
-          ${[[3, "ימין"], [2, "מרכז"], [1, "שמאל"]].map(([a, n]) => `<button type="button" class="lb-tb${al === a ? " on" : ""}" data-a="al${a}">${esc(T(n))}</button>`).join("")}</span>` : ""}
-      </div>
-      <div class="lb-tool-row">
-        <span class="lb-grp" role="group" aria-label="${esc(T("הזזה עדינה"))}">
-          <button type="button" class="lb-tb" data-a="mv-r" aria-label="${esc(T("ימינה"))}">→</button>
-          <button type="button" class="lb-tb" data-a="mv-u" aria-label="${esc(T("למעלה"))}">↑</button>
-          <button type="button" class="lb-tb" data-a="mv-d" aria-label="${esc(T("למטה"))}">↓</button>
-          <button type="button" class="lb-tb" data-a="mv-l" aria-label="${esc(T("שמאלה"))}">←</button></span>
-        <button type="button" class="lb-tb" data-a="undo1">${esc(T("החזר כמו שהיה"))}</button>
-        <button type="button" class="lb-tb bad" data-a="hide">${esc(T("הסתר מהמדבקה"))}</button>
-      </div>`}</div>`;
-    $("#lbDesel").onclick = () => { S.sel = null; drawStage(); drawTool(); };
-    el.querySelectorAll("[data-a]").forEach(b => b.onclick = () => toolAct(b.dataset.a));
-  }
-  function toolAct(a) {
-    const it0 = orig(S.sel); if (!it0) return;
-    const it = eff(it0), code = it0.code;
-    if (a === "show") return change(code, {print: 1});
-    if (a === "hide") return change(code, {print: 0});
-    if (a === "bold") return change(code, {bold: it.bold ? 0 : 1});
-    if (a === "fs-" || a === "fs+") {
-      const s = Math.max(5, Math.min(72, Math.round(+it.size) + (a === "fs+" ? 1 : -1)));
-      return change(code, {size: s});
-    }
-    if (/^al\d$/.test(a)) return change(code, {align: +a.slice(2)});
-    if (a === "undo1") { S.hist.push(JSON.stringify(S.edits)); delete S.edits[code]; return afterChange(); }
-    if (a.startsWith("mv-")) {
-      const st = 0.5, [dx, dy] = viewDelta(...({r: [st, 0], l: [-st, 0], u: [0, -st], d: [0, st]})[a.slice(3)]);
-      const b = boxOf(it), [W, H] = LBL();
-      b.l = Math.max(0, Math.min(W - b.w, b.l + dx)); b.t = Math.max(0, Math.min(H - b.h, b.t + dy));
-      return change(code, fromBox(b, it));
-    }
-  }
-
-  function drawTable() {
-    const el = $("#lbTable"); if (!el || !S.layout) return;
-    el.innerHTML = `<div class="lb-tablewrap"><table class="lb-table"><thead><tr><th>${esc(T("קוד"))}</th><th>${esc(T("מה"))}</th>${FIELDS.map(f => `<th>${esc(T(f[1]))}</th>`).join("")}</tr></thead>
-      <tbody>${(S.layout.items || []).map(it0 => {
-        const it = eff(it0), e = S.edits[it0.code] || {};
-        return `<tr data-code="${it0.code}" class="${e.print === 0 ? "off" : ""}${String(S.sel) === String(it0.code) ? " sel" : ""}"><td>${num(it0.code)}</td><td class="lb-what">${esc(it0.what || "")}</td>
-          ${FIELDS.map(([k, , st]) => `<td><input class="lb-in${e[k] != null && Math.abs(+e[k] - +it0[k]) > 0.05 ? " ch" : ""}" data-k="${k}" type="number" inputmode="decimal" step="${st}" value="${esc(String(it[k]))}" aria-label="${esc(T(FIELDS.find(f => f[0] === k)[1]))} ${it0.code}"></td>`).join("")}</tr>`;
-      }).join("")}</tbody></table></div>`;
-    el.querySelectorAll("tr[data-code]").forEach(tr => {
-      tr.querySelector(".lb-what").onclick = () => { S.sel = tr.dataset.code; drawStage(); drawTool(); drawTable(); $("#lbStageBox").scrollIntoView({block: "nearest", behavior: "smooth"}); };
-      tr.querySelectorAll("input").forEach(inp => inp.onchange = () => { if (inp.value !== "") change(tr.dataset.code, {[inp.dataset.k]: +inp.value}); });
-    });
   }
 
   /* ---------- מגע ועכבר ---------- */
@@ -353,11 +685,12 @@
       const [mx, my] = toPaper(ev);
       if (h && bx) return startDrag(ev, bx.dataset.code, "resize", h.dataset.h, mx, my);
       if (bx && String(bx.dataset.code) === String(S.sel)) return startDrag(ev, bx.dataset.code, "move", null, mx, my);
-      // פריט אחר / רקע: נגיעה = בחירה; לחיצה ארוכה = בחירה + גרירה
+      // פריט אחר / רקע: נגיעה = בחירה; לחיצה ארוכה = בחירה + גרירה (בעכבר – גרירה מיד)
       const p0 = {x: ev.clientX, y: ev.clientY, id: ev.pointerId, mx, my, t: Date.now()};
+      if (bx && ev.pointerType === "mouse") { select(bx.dataset.code); return startDrag(ev, bx.dataset.code, "move", null, mx, my); }
       D = {pending: true, p0, code: bx ? bx.dataset.code : null, timer: bx ? setTimeout(() => {
         if (!D || !D.pending) return;
-        S.sel = D.code; drawStage(); drawTool(); drawTable();
+        select(D.code);
         if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
         startDrag(null, D.code, "move", null, p0.mx, p0.my, p0.id);
       }, 380) : 0};
@@ -397,11 +730,11 @@
   }
   function onUp(ev) {
     if (!D) return;
-    if (D.pending) {                                            // נגיעה קצרה = בחירה (שוב על אותה נקודה – הפריט שמתחת)
+    if (D.pending) {                                            // נגיעה קצרה = בחירה
       clearTimeout(D.timer);
       const code = D.code; D = null;
-      if (code == null) { if (S.sel != null) { S.sel = null; drawStage(); drawTool(); drawTable(); } return; }
-      S.sel = code; drawStage(); drawTool(); drawTable(); return;
+      if (code == null) { if (S.sel != null) select(null); return; }
+      select(code); return;
     }
     if (ev && ev.pointerId !== D.id) return;
     const d = D; D = null;
@@ -412,22 +745,31 @@
   document.addEventListener("pointercancel", ev => { if (D && D.pending) { clearTimeout(D.timer); D = null; } else if (D && ev.pointerId === D.id) onUp(ev); });
   document.addEventListener("touchmove", ev => { if (D && !D.pending) ev.preventDefault(); }, {passive: false});   // בזמן גרירה – בלי גלילה
 
+  /* מקלדת (במחשב): חצים = הזזה (Shift = 2 מ"מ), Ctrl+Z / Ctrl+Y, Delete = הסתר, Esc = בטל בחירה */
+  document.addEventListener("keydown", ev => {
+    if (!$("#lbStage") || /^(INPUT|SELECT|TEXTAREA)$/.test((ev.target || {}).tagName || "")) return;
+    const dl = $("#lbDlg"); if (dl && dl.open) return;
+    const k = ev.key, c = ev.ctrlKey || ev.metaKey;
+    if (c && (k === "s" || k === "S")) { ev.preventDefault(); return saveDesign(false); }
+    if (c && (k === "z" || k === "Z")) { ev.preventDefault(); return ev.shiftKey ? redo() : undo(); }
+    if (c && (k === "y" || k === "Y")) { ev.preventDefault(); return redo(); }
+    if (S.sel == null) return;
+    const dir = {ArrowUp: "u", ArrowDown: "d", ArrowLeft: "l", ArrowRight: "r"}[k];
+    if (dir) { ev.preventDefault(); return nudge(dir, ev.shiftKey ? 2 : 0.5); }
+    if (k === "Delete" || k === "Backspace") { ev.preventDefault(); return act("hide"); }
+    if (k === "Escape") return select(null);
+  });
+
   function bindTop() {
     const m = $("#lbM"), f = $("#lbF"), i = $("#lbI");
-    if (m) m.onchange = () => { S.machine = m.value || null; S.fmt = S.item = null; reset(); draw(); };
-    if (f) f.onchange = () => { S.fmt = f.value || null; const its = S.fmt ? itemsOf(S.fmt) : []; S.item = its.length ? its[0].i : null; open(); };
-    if (i) i.onchange = () => { S.item = i.value || null; open(); };
-    const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
-    on("#lbUndo", () => { if (!S.hist.length) return; S.edits = JSON.parse(S.hist.pop()); afterChange(); });
-    on("#lbReset", () => { if (!Object.keys(S.edits).length) return; S.hist.push(JSON.stringify(S.edits)); S.edits = {}; afterChange(); });
-    on("#lbRot", () => { S.rot = (viewRot() + 90) % 360; drawStage(); });
-    on("#lbZoom", () => { S.zoom = S.zoom > 1 ? 1 : 2; draw(); });
-    const o = $("#lbOrig");
-    if (o) {
-      const set = v => { if (S.orig !== v) { S.orig = v; drawStage(); } };
-      o.onpointerdown = () => set(true);
-      ["pointerup", "pointerleave", "pointercancel"].forEach(t => o.addEventListener(t, () => set(false)));
-    }
+    const leave = () => !(dirty() && Object.keys(S.edits).length) || confirm(T("יש שינויים שלא נשמרו. להמשיך בלי לשמור?"));
+    const fresh = () => { S.design = null; S.savedKey = "{}"; S.prof = null; };
+    if (m) m.onchange = () => { if (!leave()) return draw(); S.machine = m.value || null; S.fmt = S.item = null; fresh(); reset(); draw(); };
+    if (f) f.onchange = () => { if (!leave()) return draw(); S.fmt = f.value || null; const its = S.fmt ? itemsOf(S.fmt) : []; S.item = its.length ? its[0].i : null; fresh(); open().then(loadProfile); };
+    if (i) i.onchange = () => {                                 // פריט לדוגמה אחר – אותו עיצוב, תמונה אחרת
+      S.item = i.value || null;
+      reopenKeep();
+    };
   }
 
   let rz = 0;
@@ -439,5 +781,5 @@
     if (!S.machine && machines().length) S.machine = machines().includes("012") ? "012" : machines()[0];
     draw();
   }
-  registerModule({key: "labels", title: "עיצוב מדבקות ותגים", desc: "מדבקות מכונות האריזה – עריכה בנגיעה ובגרירה, עם בדיקה לכל המוצרים שעל הפורמט.", view});
+  registerModule({key: "labels", title: "עיצוב מדבקות ותגים", desc: "מדבקות מכונות האריזה – עריכה כמו באופיס: סרגל כלים למעלה, המדבקה למטה, בדיקה לכל המוצרים שעל הפורמט.", view});
 })();
