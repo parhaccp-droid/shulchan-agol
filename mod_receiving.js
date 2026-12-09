@@ -685,7 +685,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const linesHtml = F.lines.length ? `<span class="mut rf-sm">מהתעודה${F.doc && F.doc.doc_no ? ` <span class="num">${esc(F.doc.doc_no)}</span>` : ""}:</span>`
       + F.lines.map(l => { const it = itemOf(l.supplier_item_id), n = (l.supplier_item_id && byItem[l.supplier_item_id]) || 0;
         return `<div class="rf-line"><span class="pc-h"><b>${esc(l.name || (it && it.doc_name) || l.code || "שורה")}</b>
-          <span class="rf-pill ${learned(it) ? "ok" : "new"}">${learned(it) ? "מוכר" : "מדבקה חדשה"}</span></span>
+          <span class="rf-pill ${learned(it) || finished(l) ? "ok" : "new"}">${learned(it) ? "מוכר" : finished(l) ? "נמכר בחנות" : "מדבקה חדשה"}</span></span>
           <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${n ? ` · נסרקו <b>${n}</b>` : ""}</span></div>`; }).join("") : "";
     el.innerHTML = `<div class="mob-list">${linesHtml}
         ${F.cartons.length ? `<span class="mut rf-sm">נסרקו <b class="num">${F.cartons.length}</b> קרטונים:</span>` + F.cartons.map((c, i) => `<div class="rf-line rf-ct">
@@ -1021,19 +1021,20 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     }
     let open = null;
     const draw = () => {
-      const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id))).length;
+      const lines = F.lines, unk = lines.filter(l => !deposit(l) && !learned(itemOf(l.supplier_item_id)) && !finished(l) && !needRaw(l)).length;
       box.innerHTML = `<h2>${esc(F.sup.name)}</h2>${step(5, "המוצרים בתעודה")}<div id="fdup">${dupHtml()}</div>${handHtml()}
         ${needOn() ? `<div id="fneed">${planBox()}</div>` : ""}
         ${unk ? `<p class="mut" style="margin:0">ליד מוצר שעוד לא מכירים את המדבקה שלו – צלם קרטון אחד. בפעם הבאה לא נבקש.</p>` : ""}
-        <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), ok = dep || learned(itemOf(l.supplier_item_id)), done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
-          return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : ok ? `<span class="rf-pill ok">מוכר</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
+        <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), known = learned(itemOf(l.supplier_item_id)), fin = !dep && !known && finished(l), ok = dep || known || fin,
+            done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
+          return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : known ? `<span class="rf-pill ok">מוכר</span>` : fin ? `<span class="rf-pill ok">נמכר בחנות</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
             <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${l.produced_on ? ` · ייצור ${dmyS(l.produced_on)}` : ""}${l.expires_on ? ` · תוקף ${dmyS(l.expires_on)}` : ""}</span>
             ${l.notes ? `<span class="rf-sm">✍ ${esc(l.notes)}</span>` : ""}
             ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
             ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
               <div id="frp" hidden><label>כמה הוחזר (${retUnit(l) === "kg" ? "ק\"ג" : "יחידות"})<span class="rf-num"><input id="frq" inputmode="decimal" class="num" dir="ltr" value="${r && !r.full ? esc(r.qty) : ""}"><button class="btn amber" type="button" data-okp="${i}">אישור</button></span></label></div></div>` : ""}
             ${rawHtml(l, i)}${expHtml(l, i)}
-            <div class="rf-lb">${!ok && !done ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
+            <div class="rf-lb">${!ok && !done && !needRaw(l) ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
       box.prepend(rfBack("שאלות", () => flowQuestions(box)));
@@ -1065,12 +1066,22 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       wireRaw(draw);
       wireExp(draw);
       loadNeed();
+      // מוצרי הקופה – כדי להציע "נמכר בחנות: <המוצר>" לפי הברקוד שבשורה
+      if (!PRODS && !prodsBusy && lines.some(needRaw)) { prodsBusy = true; prods().then(() => { prodsBusy = false; if ($("#flgo")) draw(); }, () => { prodsBusy = false; }); }
     };
     draw();
   }
   /* 0134 (אפי 07/12): חומר גלם שצריך תוקף ומנה בקבלה (raw_materials.recv_expiry – תבלינים לייצור).
      מהתעודה / מהדיאגנוסטיקה של הספק (נקרא עם הדפים), או צילום התאריך על השק, או הקלדה. נשלח עם הטופס (p_line_info) */
   const lineRaw = l => { const it = itemOf(l.supplier_item_id); return rawOf(l.link ? l.link.id : it && it.raw_material_id); };
+  /* 09/12 (אפי): מוצר שנמכר בחנות כמו שהוא (מקושר למוצר בקופה) – בלי "צלם קרטון אחד". צילום מדבקה – רק לחומר גלם */
+  const finished = l => { if (l.link) return false; if (l.sale) return true; const it = itemOf(l.supplier_item_id); return !!(it && it.sale_plu && !it.raw_material_id); };
+  /* הברקוד שבשורת התעודה = מוצר בקופה (שיפקה: כל 17 השורות הן ברקוד המוצר) → מציעים אותו ראשון */
+  const posMatch = l => {
+    if (!PRODS) return null;
+    const ds = [l.code, l.barcode].map(x => String(x || "").replace(/\D/g, "")).filter(x => x.length >= 7);
+    return ds.length ? PRODS.find(p => ds.some(d => String(p.plu) === d || String(p.bc || "") === d || String(p.plu) === d.replace(/^0+/, ""))) || null : null;
+  };
   const needExp = l => { if (deposit(l)) return false; const r = lineRaw(l); return !!(r && r.recv_expiry); };
   let expOpen = null;
   function expHtml(l, i) {
@@ -1172,7 +1183,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const rawPool = () => (D.raw || []).filter(r => r.category !== "resale");       // הצעה = חומר גלם, לא מוצר שנמכר כמו שהוא
   const linkArgs = (l, raw) => ({p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null, p_name: l.name || null, p_raw: raw});
   /* 0134d (אפי 07/12): מוצר שנמכר בחנות כמו שהוא – מקושר למוצר בקופה (PLU), לא לחומר גלם */
-  let PRODS = null;
+  let PRODS = null, prodsBusy = false;
   async function prods() {
     if (PRODS) return PRODS;
     const data = await loadProducts();              // בדפים של 1000 – עם מוצרי הקופה (1.1.69) יש יותר מ-4000
@@ -1180,7 +1191,16 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       w: !!(p.pos && (p.pos.weighable === true || p.pos.weighable === "true"))})).sort((a, b) => a.name.localeCompare(b.name, "he"));
     return PRODS;
   }
-  function saleSheet(title, done) {
+  /* בלי חיפוש: קודם המוצר שהברקוד שלו בשורה, אחר כך לפי מילים משותפות עם השם בתעודה ("מטבוחה **גביע 250 גרם**" → "מונטה קרלו- מטבוחה") */
+  const NOISE = new Set(["גביע", "גרם", "דלי", "ק\"ג", "קג", "יח'", "ליטר", "מ\"ל"]);
+  const words = s => String(s || "").replace(/[*"'׳״\-–,.()]/g, " ").split(/\s+/).filter(w => w.length >= 2 && !/^\d+$/.test(w) && !NOISE.has(w));
+  function rankProds(all, line, title) {
+    const pm = line ? posMatch(line) : null, ws = words(line ? line.name : title);
+    const sc = p => ws.reduce((n, w) => n + (p.name.includes(w) ? (w.length >= 4 ? 2 : 1) : 0), 0);
+    const top = all.map(p => ({p, s: sc(p)})).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 30).map(x => x.p);
+    return pm ? [pm, ...top.filter(p => p !== pm)] : top;
+  }
+  function saleSheet(title, done, line) {
     openSheet(`<b>נמכר בחנות כמו שהוא: "${esc(title)}"</b><span class="mut rf-sm">בוחרים את המוצר בקופה – הכמות נכנסת למלאי שלו, והמכירות בקופה מורידות ממנו</span>
       <input type="search" id="psq" placeholder="חיפוש – שם או קוד בקופה" autocomplete="off" aria-label="חיפוש מוצר בקופה">
       <label>כמה יחידות בקופה בכל יחידה בתעודה<input id="psp" inputmode="decimal" class="num" dir="ltr" placeholder="1"></label>
@@ -1189,7 +1209,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     prods().then(all => {
       const draw = () => {
         const q = $("#psq") ? $("#psq").value.trim() : ""; if (!$("#psl")) return;
-        const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : all).slice(0, 60);
+        const ranked = q ? [] : rankProds(all, line, title);
+        const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : ranked.length ? ranked : all).slice(0, 60);
         $("#psl").innerHTML = rows.map(p => `<button class="mcard" type="button" data-pp="${p.plu}"><b>${esc(p.name)}</b><span class="mut num">${p.plu}${p.w ? " · שקיל" : ""}</span></button>`).join("")
           || `<div class="empty">לא נמצא בקופה</div>`;
         $$("#psl [data-pp]").forEach(x => x.onclick = async () => {
@@ -1208,10 +1229,11 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (l.asked) { const a = l.asked === true ? {kind: "unknown"} : l.asked;
       return `<span class="rf-raw ok">${esc(ASK_HE[a.kind] || ASK_HE.unknown)}${a.name ? `: <b>${esc(a.name)}</b>` : ""} ✓ <button class="link" type="button" data-askx="${i}">שינוי</button></span>`; }
     if (!needRaw(l)) return "";
-    const sug = RCV.rankRaw(l.name, l.code, F.sup.id, rawPool(), D.items, 4);
-    return `<div class="rf-rawpick ${F.missHi && F.missHi.has(i) ? "rf-miss" : ""}" id="rfp${i}"><b>מה זה? לבחור אחד – גם "לא יודע" בסדר</b>
-      ${sug.map((s, k) => `<button class="btn ${k ? "ghost" : "amber"}" type="button" data-raw="${i}:${s.raw.id}">${k ? "" : "מומלץ: "}${esc(s.raw.name)}${s.raw.code != null ? ` <span class="num">${esc(s.raw.code)}</span>` : ""}</button>`).join("")}
-      ${sug.length ? "" : `<span class="mut rf-sm">לא מצאתי התאמה לפי השם – אפשר לחפש ברשימה</span>`}
+    const pm = posMatch(l), sug = RCV.rankRaw(l.name, l.code, F.sup.id, rawPool(), D.items, pm ? 2 : 4);
+    return `<div class="rf-rawpick ${F.missHi && F.missHi.has(i) ? "rf-miss" : ""}" id="rfp${i}"><b>${pm ? "פעם ראשונה – נמכר בחנות כמו שהוא, או חומר גלם לייצור?" : "מה זה? לבחור אחד – גם \"לא יודע\" בסדר"}</b>
+      ${pm ? `<button class="btn amber" type="button" data-salepm="${i}:${pm.plu}">נמכר בחנות: ${esc(pm.name)} <span class="num">${pm.plu}</span></button>` : ""}
+      ${sug.map((s, k) => `<button class="btn ${k || pm ? "ghost" : "amber"}" type="button" data-raw="${i}:${s.raw.id}">${pm ? "חומר גלם: " : k ? "" : "מומלץ: "}${esc(s.raw.name)}${s.raw.code != null ? ` <span class="num">${esc(s.raw.code)}</span>` : ""}</button>`).join("")}
+      ${sug.length || pm ? "" : `<span class="mut rf-sm">לא מצאתי התאמה לפי השם – אפשר לחפש ברשימה</span>`}
       <div class="rcv-row2"><button class="btn ghost" type="button" data-rawq="${i}">חיפוש חומר גלם</button><button class="btn ghost" type="button" data-sale="${i}">מוצר שנמכר בקופה</button></div>
       <div class="rcv-row2"><button class="btn ghost" type="button" data-dep="${i}">פיקדון – להחזיר לספק</button><button class="btn ghost" type="button" data-new="${i}">חדש – עוד לא קיים</button></div>
       <button class="btn mob-big rf-dunno" type="button" data-rawask="${i}">לא יודע</button></div>`;
@@ -1230,15 +1252,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     $$("[data-raw]").forEach(b => b.onclick = () => { const [i, rid] = b.dataset.raw.split(":"); b.disabled = true; pick(+i, rid); });
     $$("[data-rawx]").forEach(b => b.onclick = () => { const l = lines[+b.dataset.rawx]; l.link = null; const it = itemOf(l.supplier_item_id); if (it) it.raw_material_id = null; redraw(); });
     $$("[data-salex]").forEach(b => b.onclick = () => { const l = lines[+b.dataset.salex]; l.sale = null; const it = itemOf(l.supplier_item_id); if (it) it.sale_plu = null; redraw(); });
+    const linkSale = async (i, plu, per, name) => {
+      const l = lines[i];
+      const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null,
+        p_name: l.name || null, p_plu: plu, p_per: per});
+      l.sale = {plu, name: res.name || name}; l.link = null; l.asked = null; l.dep = null; if (F.missHi) F.missHi.delete(i);
+      const it = itemOf(l.supplier_item_id); if (it && res.status !== "pending") { it.sale_plu = plu; it.raw_material_id = null; }
+      toast(`"${l.name || l.code}" ← למכירה: ${l.sale.name}`); keep(); redraw();
+    };
     $$("[data-sale]").forEach(b => b.onclick = () => {
-      const l = lines[+b.dataset.sale];
-      saleSheet(l.name || l.code, async (plu, per, name) => {
-        const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null,
-          p_name: l.name || null, p_plu: plu, p_per: per});
-        l.sale = {plu, name: res.name || name}; l.link = null; l.asked = null; l.dep = null; if (F.missHi) F.missHi.delete(+b.dataset.sale);
-        const it = itemOf(l.supplier_item_id); if (it && res.status !== "pending") { it.sale_plu = plu; it.raw_material_id = null; }
-        toast(`"${l.name || l.code}" ← למכירה: ${l.sale.name}`); keep(); redraw();
-      });
+      const i = +b.dataset.sale, l = lines[i];
+      saleSheet(l.name || l.code, (plu, per, name) => linkSale(i, plu, per, name), l);
+    });
+    $$("[data-salepm]").forEach(b => b.onclick = async () => {
+      const [i, plu] = b.dataset.salepm.split(":"); b.disabled = true;
+      try { await linkSale(+i, +plu, null, (PRODS.find(p => p.plu === +plu) || {}).name); } catch (e) { b.disabled = false; fail(e); }
     });
     const flag = async (i, kind, name) => {
       const l = lines[i];
@@ -1849,8 +1877,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         if (v !== (hintOf(k).hint || "")) { try { await rpc("receiving_doc_hint_save", {p_supplier: id, p_kind: k, p_sample: null, p_hint: v}); } catch (er) { return fail(er); } }
       }
       upsert("suppliers", id, {name: $("#esn").value.trim(), categories: $$("#es [name=cat]:checked").map(x => x.value),
-      recv_forms: $$("#es [name=rf]:checked").map(x => x.value),
-      tax_id: $("#est").value.trim() || null, phone: $("#esp").value.trim() || null, mail_from: $("#esm").value.split(/[,\s]+/).filter(Boolean), notes: $("#esx").value || null, active: $("#esa").checked}, done); };
+      recv_forms: $$("#es [name=rf]:checked").map(x => x.value),      tax_id: $("#est").value.trim() || null, phone: $("#esp").value.trim() || null, mail_from: $("#esm").value.split(/[,\s]+/).filter(Boolean), notes: $("#esx").value || null, active: $("#esa").checked}, done); };
   }
   function editRaw(id, done, preset) {
     const r = id ? D.raw.find(x => x.id === id) : Object.assign({name: "", category: "raw", unit: "kg", storage: null, sold_direct: false, pos_plu: null, active: true}, preset || {});
@@ -1966,7 +1993,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       ${i.ask && i.ask.kind === "new_raw" ? `<button class="btn amber" type="button" data-newraw="${i.id}" data-nm="${esc(i.ask.new_name || i.doc_name)}">+ לפתוח חומר גלם "${esc(i.ask.new_name || i.doc_name)}"</button>` : ""}
       <div class="rf-sug">${(i.suggest || []).slice(0, 3).map((s, k) => `<button class="btn ${k === 0 ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
         <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button>
-        <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}">נמכר בחנות כמו שהוא</button>
+        <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}" data-cd="${esc(i.code || "")}">נמכר בחנות כמו שהוא</button>
         <button class="btn ghost" type="button" data-depi="${i.id}" data-sup="${i.supplier_id}">פיקדון</button></div>`;
   }
   function wireFix(root, redo) {
@@ -1974,7 +2001,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     q("[data-salei]").forEach(b => b.onclick = () => saleSheet(b.dataset.nm, async (plu, per) => {
       const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.salei, p_code: null, p_name: null, p_plu: plu, p_per: per});
       toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo();
-    }));
+    }, {name: b.dataset.nm, code: b.dataset.cd}));
     q("[data-r]").forEach(b => b.onclick = async () => {
       b.disabled = true;
       const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
