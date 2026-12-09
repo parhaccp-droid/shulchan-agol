@@ -39,6 +39,29 @@ body.tm-kiosk-on .tm-accbar{bottom:calc(76px + env(safe-area-inset-bottom))}
 .tm-al-by{color:var(--ink)}
 .tm-al-b{display:flex;flex-wrap:wrap;gap:8px}
 .tm-al-b .btn{min-height:46px;flex:1 1 120px}
+.tm-al-d{white-space:pre-line}
+.tm-al{touch-action:pan-y;transition:transform .15s}
+.tm-al.tm-swipe{background:var(--paper);border-color:var(--ink)}
+
+/* 09/12 – סינון לפי חשיבות, קבוצות לפי סוג, "בטל" */
+.tm-lvf{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.tm-chip{min-height:40px;padding:0 12px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:600;
+  border-inline-start:4px solid var(--st,var(--ink));cursor:pointer}
+.tm-chip.bad{--st:var(--bad)}.tm-chip.wait{--st:var(--amber)}.tm-chip.info{--st:var(--ink-2)}
+.tm-chip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.tm-chip b{font-weight:600;margin-inline-start:4px}
+.tm-grp{background:var(--card);border:1px solid var(--rule);border-inline-start:5px solid var(--st,var(--ink-2));border-radius:var(--r);padding:8px 10px;display:grid;gap:8px}
+.tm-grp.bad{--st:var(--bad)}.tm-grp.wait{--st:var(--amber)}.tm-grp.info{--st:var(--ink-2)}
+.tm-grp-h{display:flex;gap:8px;align-items:center}
+.tm-grp-t{flex:1;display:flex;gap:8px;align-items:center;min-height:46px;background:none;border:0;padding:0 4px;font:inherit;font-size:17px;font-weight:700;color:var(--ink);text-align:start;cursor:pointer}
+.tm-grp-t b{border:1px solid var(--ink);border-radius:var(--r);padding:0 7px;font-size:15px}
+.tm-grp-t i{font-style:normal;margin-inline-start:auto;color:var(--ink-2)}
+.tm-grp-h .btn{width:auto;min-height:46px;flex:0 0 auto}
+.tm-grp-s{margin:0 4px;font-size:14px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-undo{position:fixed;inset-inline:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:9;display:flex;gap:12px;align-items:center;justify-content:space-between;
+  background:var(--ink);color:var(--paper);border-radius:var(--r);padding:8px 8px 8px 14px;font-size:15px;font-weight:600}
+.tm-undo[hidden]{display:none}
+.tm-undo button{min-height:44px;padding:0 16px;background:var(--amber);color:var(--amber-ink);border:0;border-radius:var(--r);font:inherit;font-weight:700;cursor:pointer}
 
 /* צוות */
 .tm-people{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
