@@ -117,8 +117,8 @@ if (typeof registerModule === "function") (() => {
       </div>
       ${x.on_hand < 0 ? `<p class="mob-note">המלאי שלילי: יצא יותר ממה שנרשם שנכנס. כנראה חסרה קבלה או סריקה. אפשר לבדוק ביומן למטה, או לספור ולתקן.</p>` : ""}
       ${isBoss() ? `<div class="inv-nav"><button class="btn" id="aRecv" type="button">קבלה ידנית</button><button class="btn" id="aAdj" type="button">תיקון / נזרק</button>
-        ${type === "product" ? `<button class="btn" id="aFz" type="button">הקפאה</button>` : ""}<button class="btn" id="aSet" type="button">הגדרות</button></div>`
-        : type === "product" ? `<div class="inv-nav"><button class="btn" id="aFz" type="button">הקפאה</button></div>` : ""}
+        ${x.category !== "packaging" ? `<button class="btn" id="aFz" type="button">העברה לקפוא</button>` : ""}<button class="btn" id="aSet" type="button">הגדרות</button></div>`
+        : x.category !== "packaging" ? `<div class="inv-nav"><button class="btn" id="aFz" type="button">העברה לקפוא</button></div>` : ""}
       <h3>היומן – השורות שבנו את המספר</h3>
       ${rows.length ? `<div class="inv-log">${rows.map(m => `<div class="inv-mv ${m.place === "wip" ? "inv-wipmv" : ""}">
           <span class="inv-k">${KIND[m.kind] || m.kind}${m.place === "wip" ? " (בתהליך)" : m.place === "shop" ? " (חנות)" : ""}</span>
@@ -159,28 +159,73 @@ if (typeof registerModule === "function") (() => {
     };
   }
 
+  /* ---------- העברה מטרי לקפוא (0351): חומר גלם או מוצר → פריט קפוא קיים או חדש. עובד = הצעה לבעלים ---------- */
   async function freezeSheet(x, done) {
-    const all = await loadProducts();
-    openSheet(`<h3>הקפאה – ${esc(x.name)}</h3><p class="mut">מוצר קפוא הוא מוצר אחר: הכמות יורדת מ"${esc(x.name)}" ועוברת למוצר הקפוא שבוחרים.</p>
-      <label>המוצר הקפוא<input id="fq" placeholder="שם או קוד" autocomplete="off"></label><div class="list" id="fl"></div>
-      <label>ק"ג<input id="fk" inputmode="decimal" class="inv-bignum"></label><label>הערה (לא חובה)<input id="fn"></label>
-      <p class="err" id="fx"></p><button class="btn primary mob-big" id="fok" type="button" disabled>הקפאה</button>`);
-    let to = null;
-    const draw = () => {
-      const q = $("#fq").value.trim();
-      const rows = all.filter(p => String(p.plu) !== String(x.item_id) && (/קפוא/.test(pname(p)) || q) && (!q || pname(p).includes(q) || String(p.plu).startsWith(q))).slice(0, 8);
-      $("#fl").innerHTML = rows.map(p => `<button type="button" class="row ${to === p.plu ? "inv-pick" : ""}" data-p="${p.plu}"><span>${esc(pname(p))}</span><b>${p.plu}</b></button>`).join("");
-      $$("#fl [data-p]").forEach(b => b.onclick = () => { to = +b.dataset.p; $("#fok").disabled = false; draw(); });
+    const src = x && x.item_type !== "packaging" ? {type: x.item_type === "product" ? "product" : "raw", id: String(x.item_id), name: x.name} : null;
+    openSheet(`<h3>העברה לקפוא${src ? " – " + esc(src.name) : ""}</h3>
+      <p class="mut">יורד מהטרי ונכנס לקפוא באותה פעולה. טרי שלא מנוהל במלאי – נרשמת רק הכניסה לקפוא.${isBoss() ? "" : " נשלח לאישור הבעלים."}</p>
+      ${src ? "" : `<label>מהטרי<input id="fs" placeholder="שם או קוד" autocomplete="off"></label><div class="list" id="fsl"></div>`}
+      <label>לקפוא<input id="fq" placeholder="שם או קוד" autocomplete="off"></label><div class="list" id="fl"></div>
+      <div id="fnew" hidden><label>שם הפריט הקפוא החדש<input id="fnn" autocomplete="off"></label><label>קוד (לא חובה)<input id="fnc" inputmode="numeric" autocomplete="off"></label></div>
+      <label>ק"ג<input id="fk" inputmode="decimal" class="inv-bignum"></label>
+      <label>תוקף בקפוא (לא חובה)<input id="fe" type="date"></label>
+      <label>הערה (לא חובה)<input id="fn" placeholder="מי ומתי"></label>
+      <p class="err" id="fx"></p><button class="btn primary mob-big" id="fok" type="button" disabled>${isBoss() ? "העברה לקפוא" : "שליחה לאישור"}</button>`);
+    let from = src, to = null, isNew = false;
+    const ok = () => { $("#fok").disabled = !((to || (isNew && $("#fnn").value.trim())) && (from || !src)); };
+    const tag = i => `${i.type === "raw" ? "חומר גלם" : "קופה"}${i.tracked === false ? " · לא מנוהל" : i.on_hand != null ? " · " + qn(i.on_hand) + " ק\"ג" : ""}`;
+    const search = (inp, list, side, pick, extra) => {
+      let seq = 0;
+      const draw = async () => {
+        const q = $(inp).value.trim(), my = ++seq;
+        let rows = [];
+        if (q.length > 1) { try { rows = await rpc("inv_freeze_items", {p_store: STORE.id, p_q: q, p_side: side}); } catch (e) { $("#fx").textContent = e.message; } }
+        if (my !== seq) return;
+        $(list).innerHTML = rows.slice(0, 8).map((i, k) => `<button type="button" class="row" data-k="${k}"><span>${esc(i.name)}<br><span class="mut inv-sub">${tag(i)}</span></span><b class="num">${esc(i.code || (i.type === "product" ? i.id : ""))}</b></button>`).join("")
+          + (extra && q.length > 1 ? `<button type="button" class="row" data-new="1"><span>+ פריט קפוא חדש: "${esc(q)}"</span></button>` : "");
+        $$(list + " [data-k]").forEach(b => b.onclick = () => { pick(rows[+b.dataset.k]); $(inp).value = rows[+b.dataset.k].name; $(list).innerHTML = ""; ok(); });
+        const nb = $(list + " [data-new]"); if (nb) nb.onclick = () => { extra(q); $(list).innerHTML = ""; ok(); };
+      };
+      $(inp).oninput = draw;
     };
-    $("#fq").oninput = draw; draw();
+    if (!src) search("#fs", "#fsl", "from", i => { from = i; });
+    search("#fq", "#fl", "to", i => { to = i; isNew = false; $("#fnew").hidden = true; },
+      q => { to = null; isNew = true; $("#fnew").hidden = false; $("#fnn").value = /קפוא/.test(q) ? q : q + " קפוא"; });
+    $("#fnn").oninput = ok;
     $("#fok").onclick = async () => {
       const kg = INVC.num($("#fk").value);
       if (!(kg > 0)) return $("#fx").textContent = "לכתוב משקל";
       try {
-        await rpc("inv_freeze", {p_store: STORE.id, p_from_plu: +x.item_id, p_to_plu: to, p_kg: kg, p_note: $("#fn").value.trim() || null, p_src_key: "ui:" + crypto.randomUUID()});
-        closeSheet(); toast("נרשמה הקפאה"); done();
+        const r = await rpc("inv_freeze_move", {p_store: STORE.id, p_from_type: from ? from.type : null, p_from_id: from ? String(from.id) : null,
+          p_to_type: to ? to.type : null, p_to_id: to ? String(to.id) : null, p_kg: kg, p_expires: $("#fe").value || null,
+          p_note: $("#fn").value.trim() || null, p_new_name: isNew ? $("#fnn").value.trim() : null, p_new_code: isNew ? $("#fnc").value.trim() || null : null,
+          p_lot: null, p_photo: null, p_ref: "ui:" + crypto.randomUUID(), p_via: "app"});
+        closeSheet(); ST.ov = null;
+        toast(r.status === "proposed" ? "נשלח לאישור הבעלים" : r.warn ? "הועבר. " + r.warn : `הועבר: ${qn(r.kg)} ק"ג → ${r.to}`);
+        done && done();
       } catch (e) { $("#fx").textContent = e.message; }
     };
+  }
+
+  /* ---------- הקפאות: ממתינות לאישור + אחרונות, עם ביטול ---------- */
+  async function freezesView() {
+    const v = $("#v"); v.innerHTML = head("הקפאות – מטרי לקפוא", true) + `<div class="empty">טוען…</div>`;
+    let L; try { L = await rpc("inv_freeze_list", {p_store: STORE.id, p_days: 30}); } catch (e) { v.innerHTML = head("הקפאות", true) + `<p class="err">${esc(e.message)}</p>`; return; }
+    const owner = ROLE === "owner";
+    const STH = {proposed: "ממתין לאישור", done: "בוצע", cancelled: "בוטל", rejected: "נדחה"};
+    const row = f => `<div class="row inv-row ${f.status === "proposed" ? "warn" : f.status === "done" ? "" : "mut"}">
+      <span><b class="num">${qn(f.kg)} ק"ג</b> ${f.from_name ? esc(f.from_name) + " ← " : ""}<b>${esc(f.to_name)}</b>${f.to_code ? ` <span class="mut num">${esc(f.to_code)}</span>` : ""}
+        <br><span class="mut inv-sub">${STH[f.status] || f.status} · ${when(f.created_at)} · ${esc(f.created_name || "")}${f.expires_on ? " · תוקף " + esc(f.expires_on) : ""}${f.from_type && !f.from_out ? " · רק כניסה (הטרי לא מנוהל)" : ""}${f.note ? " · " + esc(f.note) : ""}${f.undo_reason ? " · " + esc(f.undo_reason) : ""}</span></span>
+      <span>${f.status === "proposed" && owner ? `<button class="btn primary" data-ok="${f.id}" type="button">אישור</button><button class="btn" data-no="${f.id}" type="button">דחייה</button>`
+        : f.status === "done" && isBoss() ? `<button class="btn" data-un="${f.id}" type="button">ביטול</button>` : ""}</span></div>`;
+    v.innerHTML = head("הקפאות – מטרי לקפוא", true) + `
+      <div class="inv-nav"><button class="btn primary mob-big" id="fzNew" type="button">העברה לקפוא</button></div>
+      ${L.length ? `<div class="list">${L.map(row).join("")}</div>` : `<div class="empty">אין הקפאות ב־30 הימים האחרונים.</div>`}`;
+    $("#fzNew").onclick = () => freezeSheet(null, freezesView);
+    const act = async (fn, a, msg) => { try { await rpc(fn, a); ST.ov = null; toast(msg); freezesView(); } catch (e) { toast(e.message); } };
+    $$("[data-ok]").forEach(b => b.onclick = () => act("inv_freeze_approve", {p_id: +b.dataset.ok}, "אושר ובוצע"));
+    $$("[data-no]").forEach(b => b.onclick = () => { const why = prompt("סיבה לדחייה (לא חובה)") ; act("inv_freeze_reject", {p_id: +b.dataset.no, p_reason: why || null}, "נדחה"); });
+    $$("[data-un]").forEach(b => b.onclick = () => { const why = prompt("לבטל את ההקפאה? הקפוא יורד והטרי חוזר. סיבה:"); if (why === null) return; act("inv_freeze_cancel", {p_id: +b.dataset.un, p_reason: why || null}, "בוטל"); });
   }
 
   async function suppliers() {
@@ -631,7 +676,7 @@ if (typeof registerModule === "function") (() => {
     let r; try { r = await stockNow(true); } catch (e) { v.innerHTML = head("מה יש לי") + `<p class="err">${esc(e.message)}</p>`; return; }
     const orders = isBoss() || canSee("inventory.orders");
     v.innerHTML = head("מה יש לי") + todoBox(r) + `
-      <div class="inv-nav"><a class="btn" href="#inventory:count">ספירה</a>
+      <div class="inv-nav"><a class="btn" href="#inventory:count">ספירה</a><a class="btn" href="#inventory:freeze">הקפאות</a>
         ${orders ? `<a class="btn" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}</div>
       <div class="seg ih-seg hv-tabs" id="hvT" role="tablist">${TABS.map(([k, t]) => `<button type="button" role="tab" data-k="${k}" class="${H.tab === k ? "on" : ""}" aria-selected="${H.tab === k}">${t}</button>`).join("")}</div>
       <div id="hvB"></div>`;
@@ -921,6 +966,7 @@ if (typeof registerModule === "function") (() => {
       // הרשאות לפי פעולה (אפי 02/12): "inventory" = ניתוח מלאי (וגם ספירה), "inventory.count" = רק ספירה, "inventory.orders" = ספקים והזמנות
       const seeAll = canSee("inventory"), orders = isBoss() || canSee("inventory.orders");
       if (sub === "count" || sub === "gaps") return sub === "count" ? counts(a) : gapsView(a);
+      if (sub === "freeze") return freezesView();     // 0351 – כל מי שנכנס למלאי (עובד = הצעה; ה-SQL אוכף)
       if (sub === "order" && orders) return order();
       if (sub === "rules" && orders) return rules();
       if (!seeAll) { location.replace(orders && !canSee("inventory.count") ? "#inventory:rules" : "#inventory:count"); return; }
