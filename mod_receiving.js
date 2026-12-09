@@ -1028,7 +1028,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <div class="mob-list">${lines.map((l, i) => { const dep = deposit(l), known = learned(itemOf(l.supplier_item_id)), fin = !dep && !known && finished(l), ok = dep || known || fin,
             done = F.cartons.some(c => c.label_pending && c.line_i === i), r = l.ret;
           return `<div class="rf-line ${r ? "rf-ret" : ""}"><span class="pc-h"><b>${esc(l.name || l.code || "מוצר")}</b>${dep ? `<span class="rf-pill">פיקדון – להחזיר לספק</span>` : known ? `<span class="rf-pill ok">מוכר</span>` : fin ? `<span class="rf-pill ok">נמכר בחנות</span>` : done ? `<span class="ok-msg">צולם ✓</span>` : ""}</span>
-            <span class="mut num">${l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : ""}${l.units != null ? ` · ${qn(l.units)} יח'` : ""}${l.produced_on ? ` · ייצור ${dmyS(l.produced_on)}` : ""}${l.expires_on ? ` · תוקף ${dmyS(l.expires_on)}` : ""}</span>
+            <span class="mut num">${[(l.barcode || l.code) && (String(l.barcode || l.code).replace(/\D/g, "").length >= 8 ? "ברקוד " : "קוד ") + esc(l.barcode || l.code), l.qty_kg != null && qn(l.qty_kg) + " ק\"ג", l.units != null && qn(l.units) + " יח'",
+              l.produced_on && "ייצור " + dmyS(l.produced_on), l.expires_on && "תוקף " + dmyS(l.expires_on)].filter(Boolean).join(" · ")}</span>
             ${l.notes ? `<span class="rf-sm">✍ ${esc(l.notes)}</span>` : ""}
             ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
             ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
@@ -1201,7 +1202,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     return pm ? [pm, ...top.filter(p => p !== pm)] : top;
   }
   function saleSheet(title, done, line) {
-    openSheet(`<b>נמכר בחנות כמו שהוא: "${esc(title)}"</b><span class="mut rf-sm">בוחרים את המוצר בקופה – הכמות נכנסת למלאי שלו, והמכירות בקופה מורידות ממנו</span>
+    const lc = line && (line.barcode || line.code);
+    openSheet(`<b>נמכר בחנות כמו שהוא: "${esc(title)}"</b>${lc ? `<span class="num">${String(lc).replace(/\D/g, "").length >= 8 ? "ברקוד" : "קוד"} בתעודה: ${esc(lc)}</span>` : ""}<span class="mut rf-sm">בוחרים את המוצר בקופה – הכמות נכנסת למלאי שלו, והמכירות בקופה מורידות ממנו</span>
       <input type="search" id="psq" placeholder="חיפוש – שם או קוד בקופה" autocomplete="off" aria-label="חיפוש מוצר בקופה">
       <label>כמה יחידות בקופה בכל יחידה בתעודה<input id="psp" inputmode="decimal" class="num" dir="ltr" placeholder="1"></label>
       <div class="mob-list" id="psl"><div class="empty">טוען…</div></div><button class="btn ghost" type="button" id="psx">סגירה</button>`);
@@ -1211,7 +1213,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         const q = $("#psq") ? $("#psq").value.trim() : ""; if (!$("#psl")) return;
         const ranked = q ? [] : rankProds(all, line, title);
         const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : ranked.length ? ranked : all).slice(0, 60);
-        $("#psl").innerHTML = rows.map(p => `<button class="mcard" type="button" data-pp="${p.plu}"><b>${esc(p.name)}</b><span class="mut num">${p.plu}${p.w ? " · שקיל" : ""}</span></button>`).join("")
+        $("#psl").innerHTML = rows.map(p => `<button class="mcard" type="button" data-pp="${p.plu}"><b>${esc(p.name)}</b><span class="mut num">${p.plu}${p.bc && String(p.bc) !== String(p.plu) ? ` · ברקוד ${esc(p.bc)}` : ""}${p.w ? " · שקיל" : ""}</span></button>`).join("")
           || `<div class="empty">לא נמצא בקופה</div>`;
         $$("#psl [data-pp]").forEach(x => x.onclick = async () => {
           const per = RCV.num($("#psp").value); if (per != null && per <= 0) return toast("כמות ליחידה לא תקינה");
@@ -1231,7 +1233,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     if (!needRaw(l)) return "";
     const pm = posMatch(l), sug = RCV.rankRaw(l.name, l.code, F.sup.id, rawPool(), D.items, pm ? 2 : 4);
     return `<div class="rf-rawpick ${F.missHi && F.missHi.has(i) ? "rf-miss" : ""}" id="rfp${i}"><b>${pm ? "פעם ראשונה – נמכר בחנות כמו שהוא, או חומר גלם לייצור?" : "מה זה? לבחור אחד – גם \"לא יודע\" בסדר"}</b>
-      ${pm ? `<button class="btn amber" type="button" data-salepm="${i}:${pm.plu}">נמכר בחנות: ${esc(pm.name)} <span class="num">${pm.plu}</span></button>` : ""}
+      ${pm ? `<button class="btn amber" type="button" data-salepm="${i}:${pm.plu}">נמכר בחנות: ${esc(pm.name)} <span class="num">${esc(pm.bc || pm.plu)}</span></button>` : ""}
       ${sug.map((s, k) => `<button class="btn ${k || pm ? "ghost" : "amber"}" type="button" data-raw="${i}:${s.raw.id}">${pm ? "חומר גלם: " : k ? "" : "מומלץ: "}${esc(s.raw.name)}${s.raw.code != null ? ` <span class="num">${esc(s.raw.code)}</span>` : ""}</button>`).join("")}
       ${sug.length || pm ? "" : `<span class="mut rf-sm">לא מצאתי התאמה לפי השם – אפשר לחפש ברשימה</span>`}
       <div class="rcv-row2"><button class="btn ghost" type="button" data-rawq="${i}">חיפוש חומר גלם</button><button class="btn ghost" type="button" data-sale="${i}">מוצר שנמכר בקופה</button></div>
@@ -1925,6 +1927,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     } catch (e) { box.innerHTML = `<h2>${TITLE}</h2><p class="mob-note">${/הרשאה/.test(e.message || "") ? "אין לך הרשאה למסך הזה. הבעלים יכול להוסיף אותה במסך ההרשאות (\"הסחורה שהתקבלה היום\")." : esc(e.message || "")}</p>`; return; }
     const rs = res.receipts || [], d = res.day || d0, isToday = d === todayIso;
     unl = unl || [];
+    if (unl.length && !PRODS) await prods().catch(() => null);     // כדי להציע ישר "נמכר בחנות: <המוצר>" לפי הברקוד של הפריט
     const unlById = {}; unl.forEach(i => { unlById[i.id] = i; });
     // לכל שורה – פריט הספק (לפי סדר השורות בקבלה), כדי לתקן במקום
     if (adm && rs.length && unl.length) {
@@ -1986,12 +1989,14 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }
   /* כפתורי התיקון לפריט שלא נכנס למלאי (0128/0134d/0134e) – אותם כפתורים בשורה בקבלה ובראש המסך */
   function fixHtml(i, inLine) {
-    return `${inLine ? `<span class="rt-warn">לא במלאי – מה זה?</span>` : ""}
+    const pm = !(i.ask && i.ask.kind === "new_sale") ? posMatch({code: i.code}) : null;
+    return `${inLine ? `<span class="rt-warn">לא במלאי – מה זה?${i.code ? ` <span class="num">${String(i.code).replace(/\D/g, "").length >= 8 ? "ברקוד" : "קוד"} ${esc(i.code)}</span>` : ""}</span>` : ""}
+      ${pm ? `<button class="btn amber" type="button" data-posl="${pm.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">נמכר בחנות: ${esc(pm.name)} <span class="num">${esc(pm.bc || pm.plu)}</span></button>` : ""}
       ${i.ask ? `<span class="rf-sm"><b>${esc(i.ask.by || "העובד")}:</b> ${i.ask.kind === "new_sale" ? `מוצר חדש למכירה – "${esc(i.ask.new_name || "")}"` : i.ask.kind === "new_raw" ? `חומר גלם חדש – "${esc(i.ask.new_name || "")}"` : "לא ידע"}</span>` : ""}
       ${i.ask && i.ask.kind === "new_sale" ? `<div class="rf-sug">${(i.pos || []).map(p => `<button class="btn amber" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">הוקם בקופה: ${esc(p.name)} <span class="num">${p.plu}</span></button>`).join("")
           || `<span class="mut rf-sm">עוד לא הוקם בקופה – כשיוקם יופיע כאן (ותגיע הודעה)</span>`}</div>` : ""}
       ${i.ask && i.ask.kind === "new_raw" ? `<button class="btn amber" type="button" data-newraw="${i.id}" data-nm="${esc(i.ask.new_name || i.doc_name)}">+ לפתוח חומר גלם "${esc(i.ask.new_name || i.doc_name)}"</button>` : ""}
-      <div class="rf-sug">${(i.suggest || []).slice(0, 3).map((s, k) => `<button class="btn ${k === 0 ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${esc(s.name)}</button>`).join("")}
+      <div class="rf-sug">${(i.suggest || []).slice(0, pm ? 2 : 3).map((s, k) => `<button class="btn ${k === 0 && !pm ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${pm ? "חומר גלם: " : ""}${esc(s.name)}</button>`).join("")}
         <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button>
         <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}" data-cd="${esc(i.code || "")}">נמכר בחנות כמו שהוא</button>
         <button class="btn ghost" type="button" data-depi="${i.id}" data-sup="${i.supplier_id}">פיקדון</button></div>`;
