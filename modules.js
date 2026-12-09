@@ -3,7 +3,7 @@
    הגרסה נקראת מ-version.json בלי מטמון, כך שעדכון מגיע לטלפון מיד (ולא אחרי שעה). */
 "use strict";
 (async function () {
-  const KEYS = ["friend", "receiving", "recipes", "production", "inventory", "safety", "profit", "team", "catalog", "events", "msg", "carton", "cooling", "scalevid", "labels"];
+  const KEYS = ["friend", "receiving", "recipes", "production", "inventory", "safety", "profit", "team", "catalog", "events", "msg", "carton", "cooling", "scalevid", "labels", "devreq"];
   let v = String(Date.now() >> 22);
   try { const j = await (await fetch("version.json", { cache: "no-store" })).json(); if (j && j.v) v = String(j.v); } catch (_) {}
   window.SA_VERSION = v;
