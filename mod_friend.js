@@ -350,6 +350,7 @@
     log.innerHTML = items.map((i) => i.html).join("") || `<div class="empty">השיחה ריקה</div>`;
     wire(log); scrollDown(!S.embedded || S.stick);   // משולב: לא מושכים את הדף לסוף בפתיחה (הבאנר למעלה)
     if (!S.busy) watch(S.thread, 0);
+    else waitBubble(true);   // 09/12 (אפי) – חזרו למסך בזמן שהתשובה עוד נכתבת: "עדיין עובד", ובסוף – השיחה מצוירת מחדש (send/finally)
   }
 
   /* 09/12 (אפי) – תשובה שעוד רצה ברקע (יצאו מהמסך באמצע) או שנקטעה:
@@ -834,6 +835,9 @@
     } finally {
       if (cur && cur.isConnected) { cur.classList.remove("live"); const tl = cur.querySelector(".fr-tool"); if (tl) tl.textContent = ""; }
       S.busy = false; const b = $("#frSend"); if (b) b.disabled = false;
+      // 09/12 (אפי) – יצאו מהמסך באמצע וחזרו: הבועה שנכתבה כבר לא על המסך → מציירים את השיחה מהשרת (עם התשובה)
+      if (!log.isConnected && $("#frLog") && S.thread) S.after = () => drawThread();   // drawThread → watch אם עוד רץ / נקטע
+      if (gotDone && !gotErr) answered(tid || S.thread, buf, log.isConnected);
       if (ROLE === "owner") usage();
       const af = S.after; S.after = null;
       const nx = S.queue && S.queue.shift();
@@ -854,6 +858,29 @@
     if (raw) return res;
     if (!res.ok) throw new Error(String(res.status));
     return res.json();
+  }
+
+  /* 09/12 (אפי) – "התקבלה תשובה": מי שיצא מהמסך של החבר (או מהאפליקציה) באמצע לא צריך לחכות.
+     במסך אחר באפליקציה – הודעה קטנה למטה, לחיצה פותחת את השיחה. האפליקציה ברקע – התראה בטלפון (אם ההתראות מופעלות). */
+  function answered(tid, text, onScreen) {
+    if (!tid) return;
+    const line = String(text || "").replace(/[*#_`>|]/g, "").split("\n").map((s) => s.trim()).find(Boolean) || "התשובה מחכה בשיחה";
+    const url = "#friend:" + tid;
+    if (document.hidden) {
+      try {
+        if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker)
+          navigator.serviceWorker.getRegistration().then((r) => r && r.showNotification("החבר ענה", { body: line.slice(0, 140), dir: "rtl", lang: "he", tag: "friend-" + tid, data: { url } })).catch(() => {});
+      } catch (_) { /* */ }
+      return;
+    }
+    if (onScreen || $("#frLog")) return;   // רואים את השיחה – אין צורך
+    let el = document.getElementById("frDone");
+    if (!el) { el = document.createElement("button"); el.type = "button"; el.id = "frDone"; el.className = "toast fr-done"; el.style.cssText = "border:0;border-inline-start:4px solid #E8A317;font:inherit;font-weight:600;font-size:16px;min-height:48px;cursor:pointer;text-align:start"; document.body.appendChild(el); }
+    el.textContent = "החבר ענה – לחיצה לפתיחה";
+    el.title = line;
+    el.hidden = false;
+    el.onclick = () => { el.hidden = true; location.hash = url; };
+    clearTimeout(answered.t); answered.t = setTimeout(() => { el.hidden = true; }, 10000);
   }
 
   /* כפתור קבוע לחבר מכל מסך (לא במסך החבר עצמו) */
