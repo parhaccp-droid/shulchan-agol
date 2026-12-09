@@ -467,20 +467,117 @@
   window.addEventListener("hashchange", applyAccessMode);
 
   // ---------------------------------------------------------------- מרכז התראות
-  let ALERT_ST = "open";
+  // 09/12 (אפי, "ערמת התראות"): סינון לפי חשיבות, קיבוץ לפי סוג עם "סגור הכול", "טופל" בנגיעה אחת / החלקה + "בטל",
+  // בלי טעינה מחדש של כל הרשימה.
+  let ALERT_ST = "open", ALERT_LV = "", ALERT_ROWS = [], ALERT_OPEN_G = new Set();
+  const GROUP_NAME = { profit_drop: "רווחיות – מתחת לעלות / ירדה", profit_pos_cost: "עלויות שגויות בקופה",
+    profit_pos_price: "מחיר שהורד בקופה", profit_pos_manual: "הנחה ידנית בקופה", safety_missed: "טופס לא מולא",
+    production_not_cut: "סחורה שעוד לא נפרסה", production_noscan: "נארז בלי סריקה", production_expiry: "תוקף בייצור",
+    production_tray_late: "מגש עם תוקף אחרי הפלסטון", receiving_label: "מדבקת ספק לאישור", receiving_link_ask: "לא נמצא חומר גלם בקבלה",
+    receiving_links: "פריטי ספק שקושרו", team_msg: "הודעות", team_training: "הדרכות", store_back: "הקשר עם החנות חזר" };
+  const groupName = k => GROUP_NAME[k] || T.kindLabel(k);
   async function alerts(st, kioskMode) {
     ALERT_ST = st || ALERT_ST;
     const v = $("#v");
     const head = kioskMode ? `<p><a class="link" href="#team:kiosk">← ${esc(T.t(K.emp.language, "back"))}</a></p><h2>${esc(T.t(K.emp.language, "alerts"))}</h2>` : nav("alerts");
     v.innerHTML = head + `<div class="seg tm-seg" role="tablist">${["open", "acked", "closed"].map(s => `<button type="button" data-s="${s}" class="${s === ALERT_ST ? "on" : ""}">${T.STATUS[s]}</button>`).join("")}</div>
+      <div class="tm-lvf" id="tmLv"></div>
       <div class="tm-list" id="tmL"><div class="empty">טוען…</div></div>`;
     v.querySelectorAll(".tm-seg button").forEach(b => b.onclick = () => alerts(b.dataset.s, kioskMode));
-    let rows;
-    try { rows = await rpc("team_alerts", { p_tenant: tid(), p_status: ALERT_ST, p_limit: 100 }); }
+    try { ALERT_ROWS = await rpc("team_alerts", { p_tenant: tid(), p_status: ALERT_ST, p_limit: 300 }) || []; }
     catch (e) { $("#tmL").innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    $("#tmL").innerHTML = rows.length ? rows.map(a => alertCard(a)).join("")
-      : `<div class="empty">${ALERT_ST === "open" ? "אין התראות פתוחות." : ALERT_ST === "acked" ? "אין התראות בטיפול." : "אין התראות שטופלו."}</div>`;
-    bindAlertButtons($("#tmL"), () => alerts(ALERT_ST, kioskMode));
+    drawAlerts(kioskMode);
+  }
+  function drawAlerts(kioskMode) {
+    const L = $("#tmL"), F = $("#tmLv"); if (!L) return;
+    const cnt = { fail: 0, warn: 0, info: 0 };
+    ALERT_ROWS.forEach(a => { cnt[a.level] = (cnt[a.level] || 0) + 1; });
+    if (ALERT_LV && !cnt[ALERT_LV]) ALERT_LV = "";
+    F.innerHTML = ALERT_ROWS.length ? [["", "הכול", ALERT_ROWS.length], ["fail", "תקלה", cnt.fail], ["warn", "לתשומת לב", cnt.warn], ["info", "לידיעה", cnt.info]]
+      .filter(x => x[0] === "" || x[2]).map(([lv, t, n]) => `<button type="button" class="tm-chip ${lv ? T.LEVEL[lv].cls : ""} ${lv === ALERT_LV ? "on" : ""}" data-lv="${lv}" aria-pressed="${lv === ALERT_LV}">${t} <b class="num">${n}</b></button>`).join("") : "";
+    F.querySelectorAll("[data-lv]").forEach(b => b.onclick = () => { ALERT_LV = b.dataset.lv; drawAlerts(kioskMode); });
+    const rows = ALERT_ROWS.filter(a => !ALERT_LV || a.level === ALERT_LV);
+    if (!rows.length) {
+      L.innerHTML = `<div class="empty">${ALERT_ST === "open" ? "אין התראות פתוחות." : ALERT_ST === "acked" ? "אין התראות בטיפול." : "אין התראות שטופלו."}</div>`;
+    } else {
+      // קבוצות לפי סוג, בסדר: תקלה → אזהרה → מידע, ובתוך כל רמה – החדשה למעלה
+      const rank = { fail: 0, warn: 1, info: 2 }, groups = new Map();
+      rows.forEach(a => { const g = groups.get(a.kind) || []; g.push(a); groups.set(a.kind, g); });
+      const list = [...groups.entries()].sort((x, y) => (rank[x[1][0].level] ?? 3) - (rank[y[1][0].level] ?? 3)
+        || String(y[1][0].created_at).localeCompare(String(x[1][0].created_at)));
+      const canBulk = ALERT_ST !== "closed";
+      L.innerHTML = list.map(([k, g]) => {
+        if (g.length === 1) return alertCard(g[0]);
+        const open = ALERT_OPEN_G.has(k), Lv = T.LEVEL[g[0].level] || T.LEVEL.info;
+        return `<section class="tm-grp ${Lv.cls}" data-g="${esc(k)}">
+          <div class="tm-grp-h"><button type="button" class="tm-grp-t" data-gt="${esc(k)}" aria-expanded="${open}">
+            <span>${esc(groupName(k))}</span> <b class="num">${g.length}</b><i aria-hidden="true">${open ? "▴" : "▾"}</i></button>
+            ${canBulk ? `<button type="button" class="btn" data-gall="${esc(k)}">סגור הכול</button>` : ""}</div>
+          ${open ? `<div class="tm-list">${g.map(a => alertCard(a)).join("")}</div>` : `<p class="tm-grp-s">${esc(String(g[0].detail).split("\n")[0])}${g.length > 1 ? ` · ועוד ${g.length - 1}` : ""}</p>`}
+        </section>`;
+      }).join("");
+      L.querySelectorAll("[data-gt]").forEach(b => b.onclick = () => {
+        const k = b.dataset.gt; ALERT_OPEN_G.has(k) ? ALERT_OPEN_G.delete(k) : ALERT_OPEN_G.add(k); drawAlerts(kioskMode); });
+      L.querySelectorAll("[data-gall]").forEach(b => b.onclick = () => closeGroup(b.dataset.gall, kioskMode));
+    }
+    bindAlertButtons(L, () => alerts(ALERT_ST, kioskMode), { quick: true, redraw: () => drawAlerts(kioskMode) });
+    bindSwipe(L, kioskMode);
+  }
+  // סגירה מהירה: מוציאים מהרשימה מיד, "בטל" 5 שניות מחזיר
+  function quickClose(ids, label, kioskMode) {
+    const set = new Set(ids), gone = ALERT_ROWS.filter(a => set.has(a.id));
+    if (!gone.length) return;
+    ALERT_ROWS = ALERT_ROWS.filter(a => !set.has(a.id));
+    drawAlerts(kioskMode);
+    const note = gone.length > 1 ? "נסגר בקבוצה" : null;
+    const done = Promise.allSettled(gone.map(a => rpc("team_alert_set", { p_alert: a.id, p_status: "closed", p_note: note })));
+    done.then(r => {
+      const bad = r.map((x, i) => x.status === "rejected" ? gone[i] : null).filter(Boolean);
+      if (bad.length) { ALERT_ROWS = ALERT_ROWS.concat(bad); drawAlerts(kioskMode); fail(r.find(x => x.status === "rejected").reason); }
+      bellTick();
+    });
+    undoBar(label, async () => {
+      await done;
+      await Promise.allSettled(gone.map(a => rpc("team_alert_set", { p_alert: a.id, p_status: ALERT_ST === "acked" ? "acked" : "open", p_note: null })));
+      alerts(ALERT_ST, kioskMode);
+    });
+  }
+  function closeGroup(k, kioskMode) {
+    const g = ALERT_ROWS.filter(a => a.kind === k && (!ALERT_LV || a.level === ALERT_LV));
+    const fails = g.filter(a => a.level === "fail").length;
+    openSheet(`<h3>לסגור ${g.length} התראות "${esc(groupName(k))}"?</h3>
+      ${fails ? `<p class="state bad">${fails} מהן תקלה – לוודא שטופלו.</p>` : ""}
+      <button class="btn amber mob-big" id="tmGOk" type="button">סגור את כל ${g.length}</button><button class="btn mob-big" type="button" onclick="closeSheet()">ביטול</button>`);
+    $("#tmGOk").onclick = () => { closeSheet(); quickClose(g.map(a => a.id), `נסגרו ${g.length} – ${groupName(k)}`, kioskMode); };
+  }
+  let undoTimer = null;
+  function undoBar(text, onUndo) {
+    let bar = $("#tmUndo");
+    if (!bar) { bar = document.createElement("div"); bar.id = "tmUndo"; bar.className = "tm-undo"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+    bar.innerHTML = `<span>${esc(text)}</span><button type="button">בטל</button>`;
+    bar.hidden = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { bar.hidden = true; }, 5000);
+    bar.querySelector("button").onclick = () => { clearTimeout(undoTimer); bar.hidden = true; onUndo().catch(fail); };
+  }
+  // החלקה ימינה/שמאלה על כרטיס פתוח = טופל
+  function bindSwipe(root, kioskMode) {
+    if (ALERT_ST === "closed") return;
+    root.querySelectorAll("article.tm-al[data-aid]").forEach(card => {
+      let x0 = null, y0 = 0, dx = 0;
+      card.addEventListener("touchstart", e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; card.style.transition = "none"; }, { passive: true });
+      card.addEventListener("touchmove", e => {
+        if (x0 === null) return; const t = e.touches[0]; dx = t.clientX - x0;
+        if (Math.abs(t.clientY - y0) > Math.abs(dx)) { x0 = null; card.style.transform = ""; return; }
+        card.style.transform = `translateX(${dx}px)`; card.classList.toggle("tm-swipe", Math.abs(dx) > 90);
+      }, { passive: true });
+      card.addEventListener("touchend", () => {
+        card.style.transition = ""; const id = +card.dataset.aid;
+        if (x0 !== null && Math.abs(dx) > 90) { const a = ALERT_ROWS.find(r => r.id === id); quickClose([id], "טופל" + (a ? ` – ${groupName(a.kind)}` : ""), kioskMode); }
+        else { card.style.transform = ""; card.classList.remove("tm-swipe"); }
+        x0 = null;
+      });
+    });
   }
   // 0134e / 0134g: כפתור למסך שבו מטפלים. הכתובת מהשרת (a.go – למדבקה עצמה), אחרת לפי הסוג
   const GO_KIND = {receiving_link_ask: ["#receiving:link", "לתיקון"], receiving_label: ["#receiving:labels", "לאישור המדבקה"],
@@ -497,7 +594,7 @@
     else if (can("alerts.manage")) b = btn("reopen", "לפתוח מחדש");
     const go = a.status !== "closed" && GO_KIND[a.kind], href = go && (a.go || go[0]);   // קישור ישיר למסך שבו מטפלים
     if (href && /^#[\w:~-]+$/.test(href)) b = `<a class="btn amber" href="${esc(href)}">${go[1]}</a>` + b;
-    return `<article class="tm-al ${L.cls}">
+    return `<article class="tm-al ${L.cls}" data-aid="${a.id}">
       <div class="tm-al-h"><span class="tm-lv">${L.word}</span><a class="num mut" href="#team:alert-${a.id}">${when(a.created_at)}</a></div>
       <p class="tm-al-d">${esc(a.detail)}</p>
       <div class="tm-al-m">${meta.map(x => `<span>${esc(x)}</span>`).join("")}</div>
@@ -506,13 +603,19 @@
       ${full && a.rule_name ? `<div class="tm-al-to">הכלל: ${esc(a.rule_name)}</div>` : ""}
       <div class="tm-al-b">${b}</div></article>`;
   }
-  function bindAlertButtons(root, reload) {
+  function bindAlertButtons(root, reload, opt = {}) {
     root.onclick = async ev => {
       const b = ev.target.closest("button[data-act]"); if (!b) return;
       const id = +b.dataset.id, act = b.dataset.act;
+      // ברשימה: בלי טעינה מחדש – מוציאים/מעדכנים רק את הכרטיס
+      const dropRow = () => { ALERT_ROWS = ALERT_ROWS.filter(r => r.id !== id); opt.redraw(); };
       try {
-        if (act === "take") { await rpc("team_alert_set", { p_alert: id, p_status: "acked", p_note: null }); say("סומן: בטיפול שלך"); reload(); }
-        else if (act === "reopen") { await rpc("team_alert_set", { p_alert: id, p_status: "open", p_note: null }); say("נפתח מחדש"); reload(); }
+        if (opt.quick && (act === "close" || act === "done")) {
+          const a = ALERT_ROWS.find(r => r.id === id);
+          quickClose([id], (act === "done" ? "בוצע" : "טופל") + (a ? ` – ${groupName(a.kind)}` : ""));
+        }
+        else if (act === "take") { await rpc("team_alert_set", { p_alert: id, p_status: "acked", p_note: null }); say("סומן: בטיפול שלך"); opt.quick ? dropRow() : reload(); }
+        else if (act === "reopen") { await rpc("team_alert_set", { p_alert: id, p_status: "open", p_note: null }); say("נפתח מחדש"); opt.quick ? dropRow() : reload(); }
         else if (act === "done") { await rpc("team_alert_set", { p_alert: id, p_status: "closed", p_note: null }); say("סומן: בוצע"); bellTick(); reload(); }
         else if (act === "close") {
           openSheet(`<h3>סימון "טופל"</h3><label class="tm-f">מה נעשה? (לא חובה)<textarea id="tmNote" rows="3" maxlength="500"></textarea></label>
