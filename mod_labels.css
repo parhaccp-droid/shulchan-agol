@@ -1,0 +1,42 @@
+/* שולחן עגול – עורך המדבקות (mod_labels). שפת "תווית": קווים דקים, בלי צללים, ספרות ב-Mono, ענבר רק למה שדורש פעולה. */
+.lb{min-width:0;max-width:100%;overflow-x:clip}
+.lb-tabs{display:flex;border:1.5px solid var(--ink);border-radius:var(--r);overflow:hidden;margin:0 0 8px}
+.lb-tabs span{flex:1;text-align:center;padding:10px 8px;min-height:44px;display:grid;place-items:center;font-weight:600}
+.lb-tabs span+span{border-inline-start:1.5px solid var(--ink)}
+.lb-tabs .on{background:var(--amber);color:var(--amber-ink)}
+.lb-tabs .soon{color:var(--ink-2);font-weight:400}
+.lb-hint{font-size:14px;margin:0 0 10px}
+.lb-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:0 0 12px}
+.lb-pick label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.lb-pick select{min-height:44px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:inherit;font:inherit;padding:6px 8px}
+.lb-busy{color:var(--ink-2)}
+.lb-err{border:1px solid var(--bad,#D22F27);border-inline-start:5px solid var(--bad,#D22F27);border-radius:var(--r);padding:8px 10px;background:var(--card)}
+.lb-imgs{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:4px 0}
+.lb-imgs figure{margin:0;display:grid;gap:4px;max-width:100%}
+.lb-imgs figcaption{font-size:13px;font-weight:600}
+.lb-imgs figure{flex:1 1 280px;min-width:0}
+.lb-imgs img{width:100%;max-width:420px;height:auto;border:1px solid var(--rule);border-radius:var(--r);background:#fff;display:block}
+.lb-imgs figure.after img{border:2px solid var(--amber)}
+.lb-note{font-size:13px;margin:4px 0}.lb-note summary{cursor:pointer;color:var(--ink-2)}
+.lb-checks{border:1px solid var(--rule);border-radius:var(--r);padding:10px 12px;margin:10px 0;background:var(--card)}
+.lb-checks ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.lb-checks li{display:grid;gap:2px;padding-inline-start:10px;border-inline-start:4px solid var(--amber);font-size:14px}
+.lb-checks li.blk{border-inline-start-color:var(--bad,#D22F27)}
+.lb-checks li b{font-size:13px}
+.lb-stop{color:var(--bad,#D22F27);font-weight:700}
+.lb-ok{color:var(--ok,#1F8A4C);font-weight:600;margin:8px 0}
+.lb-tablewrap{max-width:100%;overflow-x:auto;border:1px solid var(--rule);border-radius:var(--r)}
+.lb-table{border-collapse:collapse;width:100%;font-size:14px}
+.lb-table th,.lb-table td{padding:4px 6px;border-bottom:1px solid var(--rule);text-align:start;white-space:nowrap}
+.lb-table th{font-weight:600;font-size:13px;background:var(--card)}
+.lb-table tr.off td{color:var(--ink-2)}
+.lb-table tr.off .lb-what{text-decoration:line-through}
+.lb-what{white-space:normal;min-width:110px}
+.lb-in{width:66px;min-height:36px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:inherit;font-family:"IBM Plex Mono",monospace;font-size:14px;padding:2px 4px}
+.lb-in.ch{border:2px solid var(--amber)}
+.lb-table input[type=checkbox]{width:22px;height:22px}
+.lb-bar{position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:10px;flex-wrap:wrap;
+  background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:10px 12px;margin:10px 0}
+.lb-bar .btn{width:auto;flex:1}
+.btn.amber{background:var(--amber);color:var(--amber-ink);border-color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink)}
