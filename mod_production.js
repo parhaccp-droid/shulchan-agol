@@ -1244,24 +1244,43 @@ if (typeof registerModule === "function") (function () {
       if (y.plu && !plain.has(+y.plu) && !outs.some(z => z.plu === y.plu)) outs.push(y); }));
     return outs;
   }
-  async function myScreen(all) {
+  // אפי 09/12: לראות גם אתמול ושלשום. הפונקציה מחזירה 3 ימים (p_days 2) והיום נבחר כאן – מעבר בין ימים בלי טעינה.
+  // ביום שעבר: מחיקה רק למנהל/בעלים; "לתבל חלק?" – היום ואתמול (כמו תיבול מסחורה בתהליך).
+  const MY_DAYS = ["היום", "אתמול", "שלשום"];
+  let MY_DAY = 0, MY_DATA = null;
+  const dayKey = d => { const x = new Date(d); return x.getFullYear() * 10000 + (x.getMonth() + 1) * 100 + x.getDate(); };
+  const dayAgo = n => { const x = new Date(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - n); return x; };
+  async function myScreen(all, keep) {
     const m = await me();
-    $("#v").innerHTML = head("מה סרקתי היום") + `<div class="empty">טוען…</div></div>`;
-    let r; try { r = await rpc("pscan_my", {p_store: STORE.id, p_all: !!all, p_days: all ? 3 : 0}); } catch (e) { $("#v").innerHTML = head("מה סרקתי היום") + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    const H0 = all ? "סריקות – כולם" : "מה סרקתי";
+    if (!keep || !MY_DATA || MY_DATA.all !== !!all) {
+      $("#v").innerHTML = head(H0 + " " + MY_DAYS[MY_DAY]) + `<div class="empty">טוען…</div></div>`;
+      try { MY_DATA = {all: !!all, r: await rpc("pscan_my", {p_store: STORE.id, p_all: !!all, p_days: 2})}; }
+      catch (e) { $("#v").innerHTML = head(H0 + " " + MY_DAYS[MY_DAY]) + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    }
     if (!SC.cfg) { try { await scanCfg(); } catch (e) {} }
+    const R = MY_DATA.r, dk = dayKey(dayAgo(MY_DAY)), past = MY_DAY > 0;
+    const r = {boss: R.boss, rows: (R.rows || []).filter(x => dayKey(x.at) === dk), misses: (R.misses || []).filter(x => dayKey(x.at) === dk)};
     const twice = r.rows.filter(x => x.twice).length;
-    $("#v").innerHTML = head(all ? "סריקות – כולם (4 ימים)" : "מה סרקתי היום") +
-      (r.boss ? `<div class="seg pf-seg"><a class="${all ? "" : "on"}" href="#production:my">שלי היום</a><a class="${all ? "on" : ""}" href="#production:my=all">כולם</a></div>` : "") +
-      `<p class="pl-sum">${r.rows.length} סריקות${twice ? ` · <b class="bad-t">${twice} עם ברקוד שנסרק פעמיים</b>` : ""}</p>` +
+    const dTxt = dayAgo(MY_DAY).toLocaleDateString("he-IL", {weekday: "long", day: "2-digit", month: "2-digit"});
+    $("#v").innerHTML = head(H0 + " " + MY_DAYS[MY_DAY]) +
+      (r.boss ? `<div class="seg pf-seg"><a class="${all ? "" : "on"}" href="#production:my">שלי</a><a class="${all ? "on" : ""}" href="#production:my=all">כולם</a></div>` : "") +
+      `<div class="my-days"><button class="my-arr" data-dstep="1" ${MY_DAY >= 2 ? "disabled" : ""} aria-label="יום קודם">›</button>` +
+      MY_DAYS.map((t, j) => `<button class="${j === MY_DAY ? "on" : ""}" data-day="${j}">${t}</button>`).reverse().join("") +
+      `<button class="my-arr" data-dstep="-1" ${MY_DAY <= 0 ? "disabled" : ""} aria-label="יום הבא">‹</button></div>` +
+      `<p class="pl-sum">${esc(dTxt)} · ${r.rows.length} סריקות${twice ? ` · <b class="bad-t">${twice} עם ברקוד שנסרק פעמיים</b>` : ""}</p>` +
+      (past && !r.boss ? `<p class="mut">יום שעבר – לצפייה. מחיקה – רק מנהל.</p>` : "") +
       (r.rows.length ? r.rows.map((x, i) => {
         const p = x.src === "s" && SC.cfg && x.code ? PX.findProduct(C(), {item: x.code}) : null;
         const chosen = (x.outs || []).map(o => o.plu);
         const seasOpts = seasOuts(p).filter(y => !chosen.includes(y.plu));
         return `<div class="my-r ${x.twice ? "twice" : ""}"><span><b>${esc(x.name || "")}</b>${x.kg != null ? ` · <span class="num">${qn(x.kg)}</span> ק"ג` : ""}<br>
           <small>${new Date(x.at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(x.worker || "")}${x.opt ? " · " + esc(x.opt) : ""}${x.status === "pending" ? " · ⚠ ממתין לזיהוי" : ""}${x.twice ? " · נסרק פעמיים" : ""}</small></span>
-          <span class="mo-acts">${seasOpts.length && x.status !== "deleted" ? `<button class="link" data-part="${i}">לתבל חלק?</button>` : ""}${(x.mine || r.boss) && x.src === "s" && ["open", "pending"].includes(x.status) ? `<button class="link bad" data-del="${i}">מחיקה</button>` : ""}
-          ${(x.mine || r.boss) && x.src === "o" ? `<button class="link bad" data-odel="${i}">מחיקה</button>` : ""}</span></div>`; }).join("")
-        : `<div class="empty">עוד לא נסרק היום</div>`) + myMisses(r.misses) + `</div>`;
+          <span class="mo-acts">${seasOpts.length && x.status !== "deleted" && MY_DAY <= 1 ? `<button class="link" data-part="${i}">לתבל חלק?</button>` : ""}${(past ? r.boss : (x.mine || r.boss)) && x.src === "s" && ["open", "pending"].includes(x.status) ? `<button class="link bad" data-del="${i}">מחיקה</button>` : ""}
+          ${(past ? r.boss : (x.mine || r.boss)) && x.src === "o" ? `<button class="link bad" data-odel="${i}">מחיקה</button>` : ""}</span></div>`; }).join("")
+        : `<div class="empty">${MY_DAY === 0 ? "עוד לא נסרק היום" : "לא נסרק כלום ב" + MY_DAYS[MY_DAY]}</div>`) + myMisses(r.misses) + `</div>`;
+    $$("[data-day]").forEach(b => b.onclick = () => { MY_DAY = +b.dataset.day; myScreen(all, true); });
+    $$("[data-dstep]").forEach(b => b.onclick = () => { MY_DAY = Math.max(0, Math.min(2, MY_DAY + +b.dataset.dstep)); myScreen(all, true); });
     $$("[data-del]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
       try { await rpc("pscan_delete", {p_store: STORE.id, p_id: r.rows[+b.dataset.del].id}); toast("✓ נמחק"); myScreen(all); } catch (e) { toast(e.message); } });
     $$("[data-odel]").forEach(b => b.onclick = async () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח?"; return; }
