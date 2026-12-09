@@ -109,7 +109,10 @@
 .lb-hr .hl,.lb-vr .hl{fill:rgba(232,163,23,.35)}
 .lb-stage{position:relative;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;outline:1px solid #B9B8B2}
 .lb-paper{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
-.lb-paper>img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.lb-clip{position:absolute;inset:0;overflow:hidden;background:#fff}
+.lb-paper.shaped{background:transparent}
+.lb-paper.shaped .lb-clip{box-shadow:0 0 0 1px #9A9994}
+.lb-clip>img{position:absolute;display:block;pointer-events:none;max-width:none}
 .lb-gridl{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,rgba(31,110,190,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(31,110,190,.22) 1px,transparent 1px)}
 .lb-hole{position:absolute;background:#fff;pointer-events:none}
 .lb-ghost{position:absolute;overflow:hidden;pointer-events:none}
@@ -117,6 +120,7 @@
 .lb-box{position:absolute;outline:1px dashed rgba(98,98,94,.40);outline-offset:0;cursor:pointer;touch-action:auto}
 .lb-box:hover{outline:1px solid rgba(98,98,94,.8)}
 .lb-box.blk{outline:2px solid var(--bad,#D22F27)}
+.lb-box.wrn{outline:2px dashed #E8A317}
 .lb-box.off{outline:1px dotted var(--ink-2);background:repeating-linear-gradient(45deg,rgba(98,98,94,.12) 0 4px,transparent 4px 8px)}
 .lb-box.sel{outline:1.5px solid #3B3B38;background:rgba(232,163,23,.08);cursor:move;touch-action:none;z-index:2}
 .lb-h{position:absolute;width:11px;height:11px;background:#fff;border:1.5px solid #3B3B38;border-radius:1px;touch-action:none;z-index:3}
@@ -146,3 +150,35 @@
   .lb-hr,.lb-vr,.lb-corner{background:#1E1E1C;color:#B5B5B0}
   .lb-hr path,.lb-vr path{stroke:#B5B5B0}.lb-hr text,.lb-vr text{fill:#B5B5B0}
 }
+
+/* גודל וצורה (09/12 לילה) */
+.lb-sizenote{margin:8px 0;padding:8px 10px;border:1px solid #E8A317;background:rgba(232,163,23,.10);border-radius:2px;font-size:14px}
+.lb-dchoice label.off{opacity:.5}
+.lb-steps{margin:6px 0 10px;padding-inline-start:22px;display:grid;gap:8px;font-size:15px;line-height:1.45}
+.lb-dbtns .btn svg{width:18px;height:18px;vertical-align:-4px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* מצלמת הכיול – מסך מלא; רק המסגרת שקופה, כל השאר שחור */
+.lb-cam{position:fixed;inset:0;z-index:1000;background:#000;overflow:hidden;color:#fff;font-family:"IBM Plex Sans Hebrew",sans-serif;direction:rtl;touch-action:none}
+.lb-cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.lb-cam-frame{position:absolute;box-shadow:0 0 0 200vmax #000;outline:3px solid #fff;outline-offset:0;transition:outline-color .15s}
+.lb-cam-frame.ok{outline-color:#1F8A4C}
+.lb-cam-frame[style*="50%"]{outline:none;border:3px solid #fff}
+.lb-cam-frame[style*="50%"].ok{border-color:#1F8A4C}
+.lb-cam-prog{position:absolute;left:0;right:0;bottom:-12px;height:5px;background:#1F8A4C;transform:scaleX(0);transform-origin:right;transition:transform .15s}
+.lb-cam-top{position:absolute;top:0;left:0;right:0;padding:14px 16px 0;text-align:center}
+.lb-cam-title{font-family:Karantina,"IBM Plex Sans Hebrew",sans-serif;font-size:30px;line-height:1}
+.lb-cam-hint{margin-top:6px;font-size:17px;font-weight:600;min-height:24px;color:#F3F2EE}
+.lb-cam.ok .lb-cam-hint{color:#7FD39E}
+.lb-cam.err .lb-cam-hint{color:#FFB3AE}
+.lb-level{position:absolute;top:14px;left:14px;width:64px;height:64px;border-radius:50%;border:2px solid #E8A317;background:rgba(255,255,255,.06)}
+.lb-level-ring{position:absolute;left:50%;top:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:1.5px dashed rgba(255,255,255,.7)}
+.lb-bubble{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#E8A317;transition:transform .12s linear}
+.lb-level.ok{border-color:#1F8A4C}.lb-level.ok .lb-bubble{background:#1F8A4C}
+.lb-level.none{opacity:.35}
+.lb-cam-bot{position:absolute;bottom:0;left:0;right:0;height:120px;display:flex;align-items:center;justify-content:center;gap:28px;padding-bottom:env(safe-area-inset-bottom)}
+.lb-cam-x{min-width:84px;min-height:48px;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:2px;font:inherit;font-size:16px}
+.lb-cam-shot{width:68px;height:68px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.15)}
+.lb-cam-shot:active{background:#fff}
+.lb-cam-auto{min-width:84px;font-size:13px;color:rgba(255,255,255,.75);text-align:center}
+.lb-cam-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+.lb-cam-flash.on{opacity:.85}
