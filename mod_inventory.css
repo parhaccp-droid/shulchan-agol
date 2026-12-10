@@ -112,3 +112,27 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 .hv-tabs button{min-height:44px}
 .hv-det{margin:14px 0 4px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);padding:8px 12px}
 .hv-det summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+
+/* "מה יש לי" בפשטות (אפי 11/12, 0364) */
+.hv-todo{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13.5px;margin:0 0 6px}
+.hv-chip{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:2px 10px;border:1px solid var(--amber);border-radius:var(--r);background:var(--card);color:inherit;font:inherit;font-size:13.5px;cursor:pointer;text-decoration:none}
+.hv-chip.bad{border-color:var(--bad);color:var(--bad)}
+.hv-chip[aria-expanded="true"]{background:var(--rule-2)}
+.hv-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}
+.hv-bar input[type=search]{flex:1 1 220px;margin:0}
+.hv-f{display:flex;flex-direction:column;font-size:12.5px;color:var(--ink-2);gap:2px;margin:0}
+.hv-f select{min-height:40px}
+.hv-chk{flex-direction:row;align-items:center;gap:6px;min-height:40px;font-size:14px;color:inherit}
+.hv-t{font-size:14px}
+.hv-t th{white-space:nowrap}
+.hv-sort{cursor:pointer;user-select:none}
+.hv-wide{min-width:760px}
+.hv-gh td{background:var(--rule-2);font-weight:700}
+.hv-raw td{font-weight:600;border-top:2px solid var(--rule)}
+.hv-raw[data-h] td{cursor:pointer}
+.hv-prod td:nth-child(2){padding-inline-start:18px}
+.hv-actions{margin-top:14px}
+/* 7 לשוניות – שורות לפי הרוחב (0365) */
+.seg.hv-tabs{grid-auto-flow:row;grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}
+.seg.hv-tabs button{border-bottom:1px solid var(--ink)}
+#hvB,#hvB .op-wrap{min-width:0;max-width:100%}
