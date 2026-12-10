@@ -427,7 +427,7 @@
         <label>${esc(T(W_("i")))}<select id="lbI" ${S.fmt ? "" : "disabled"}><option value="">—</option>${its.map(i => `<option value="${esc(String(i.i))}"${String(i.i) === String(S.item) ? " selected" : ""}>${esc(String(i.i))} · ${esc(itemName(i))}</option>`).join("")}</select></label>
       </div>
       ${S.dev === "esl" ? `<p class="mut lb-devnote">${esc(T("תגים: מזיזים ומשנים גודל וגופן. התמונה מתעדכנת כהערכה – התמונה האמיתית מגיעה כשהעיצוב נשמר (בכרטיס לבעלים), כעיצוב חדש שאף תג לא משתמש בו עדיין."))}</p>`
-        : S.dev === "scale" ? `<p class="mut lb-devnote">${esc(T("משקלים: מזיזים, משנים גודל תיבה ומסתירים. גודל הגופן – לפי הפורמט. פרסום = ניסיון על מוצר אחד בפורמט זמני."))}</p>` : ""}`}
+        : S.dev === "scale" ? `<p class="mut lb-devnote">${esc(T("משקלים: מזיזים, משנים גודל תיבה, מספר שורות ומסתירים. גודל הגופן – לפי הפורמט. פרסום = קודם ניסיון על מוצר אחד, ואחרי הדפסה טובה – לכל המוצרים על הפורמט."))}</p>` : ""}`}
       ${S.busy ? `<p class="lb-busy">${esc(T("מבקש מהמחשב בחנות…"))}</p>` : ""}
       ${S.layout && S.before ? `
         <div class="lb-office">
@@ -461,14 +461,16 @@
     const none = !it0, hidden = e.print === 0, txt = it0 && isText(it0) && !hidden, al = it ? (+it.align === 4 ? 3 : +it.align) : 0;
     const alOk = txt && (S.dev !== "esl" || it0.align != null);
     const anyEd = Object.keys(S.edits).length > 0;
-    const tabs = [["home", "בית"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]].filter(([k]) => S.dev === "packer" || (k !== "calib" && (k !== "label" || S.dev === "scale")));
+    const tabs = [["home", "בית"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]].filter(([k]) => S.dev === "packer" || (S.dev === "scale" ? true : k !== "calib" && k !== "label"));
     if (!tabs.some(([k]) => k === S.tab)) S.tab = "home";
     const fontOk = txt && S.fonts.length && it0.font != null && it0.font !== "";
     const fontSel = `<label class="lb-fontsel" title="${esc(T(fontOk ? "הגופן של הפריט – רק גופנים שהמכונה מכירה" : S.fonts.length ? "בחרו פריט טקסט" : "בחירת גופן תיפתח אחרי עדכון התוכנה במחשב בחנות"))}">
         <select id="lbFont" ${fontOk ? "" : "disabled"} aria-label="${esc(T("גופן"))}">${fontOk ? S.fonts.map(f => `<option${f === (it.font || it0.font) ? " selected" : ""}>${esc(f)}</option>`).join("") : `<option>${esc(T(S.fonts.length || !txt || S.dev !== "packer" ? "גופן" : "גופן – בקרוב"))}</option>`}</select></label>`;
     let body = "";
     if (S.tab === "home") {
+      const lnOk = S.dev === "scale" && it0 && it0.lines != null && !hidden, ln = lnOk ? +(it.lines || it0.lines) : 0;
       body = grp("פעולות", btn("undo", "undo", "בטל", {off: !S.hist.length, tip: "בטל (Ctrl+Z)"}) + btn("redo", "redo", "בצע שוב", {off: !S.fut.length, tip: "בצע שוב (Ctrl+Y)"}) + btn("resetall", "reset", "התחל מחדש", {off: !anyEd}))
+        + (S.dev === "scale" ? grp("שורות", `<div class="lb-fontrow">${btn("ln+", "grow", "עוד שורה", {off: !lnOk || ln >= 9, tip: "עוד שורה לטקסט"})}<div class="lb-size" title="${esc(T("כמה שורות המשקל מדפיס בטקסט הזה"))}">${lnOk ? num(ln) : "—"}</div>${btn("ln-", "shrink", "פחות", {off: !lnOk || ln <= 1, tip: "שורה אחת פחות"})}</div>`) : "")
         + grp("גופן", `<div class="lb-fontbox">${fontSel}<div class="lb-fontrow">${btn("fs+", "grow", "הגדל", {off: !txt, tip: "הגדל גופן"})}<div class="lb-size" title="${esc(T("גודל גופן"))}">${txt ? num(it.size) : "—"}</div>${btn("fs-", "shrink", "הקטן", {off: !txt, tip: "הקטן גופן"})}${btn("bold", "bold", "מודגש", {off: !txt, on: txt && !!it.bold})}</div></div>`)
         + grp("יישור", btn("al3", "ar", "ימין", {off: !alOk, on: alOk && al === 3, tip: "יישור לימין"}) + btn("al2", "ac", "מרכז", {off: !alOk, on: alOk && al === 2, tip: "מרכוז"}) + btn("al1", "al", "שמאל", {off: !alOk, on: alOk && al === 1, tip: "יישור לשמאל"}))
         + grp("פריט", (hidden ? btn("show", "eye", "הצג", {tip: "החזר למדבקה"}) : btn("hide", "eyeoff", "הסתר", {off: none, tip: "הסתר מהמדבקה (Delete)"})) + btn("undo1", "revert", "כמו שהיה", {off: none || !S.edits[it0.code], tip: "החזר את הפריט כמו שהיה"}) + btn("next", "next", "הפריט הבא", {tip: "בחר את הפריט הבא"}));
@@ -505,7 +507,7 @@
         <span class="lb-qa">
           <button type="button" class="lb-qb" data-a="open" title="${esc(T("פתח עיצוב שמור"))}">${ico("open")}<span>${esc(T("פתח"))}</span></button>
           <button type="button" class="lb-qb${dirty() ? " dirty" : ""}" data-a="save" title="${esc(T("שמור את העיצוב (Ctrl+S)"))}">${ico("save")}<span>${esc(T("שמור"))}</span></button>
-          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() ? "" : "disabled"} title="${esc(T(S.dev === "esl" ? "שמירת העיצוב בשרת התגים – באישור הבעלים" : S.dev === "scale" ? "ניסיון במשקל על מוצר אחד – באישור הבעלים" : "שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
+          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() || (S.dev === "scale" && scaleTrial()) ? "" : "disabled"} title="${esc(T(S.dev === "esl" ? "שמירת העיצוב בשרת התגים – באישור הבעלים" : S.dev === "scale" ? "ניסיון על מוצר אחד או כל הפורמט – באישור הבעלים" : "שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
         </span></div>
       <div class="lb-rtabs" role="tablist">${tabs.map(([k, n]) => `<button type="button" role="tab" class="${S.tab === k ? "on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${esc(T(n))}</button>`).join("")}</div>
       <div class="lb-rbody">${body}</div>`;
@@ -575,6 +577,7 @@
     if (a === "show") return change(code, {print: 1});
     if (a === "hide") return change(code, {print: 0});
     if (a === "bold") return change(code, {bold: it.bold ? 0 : 1});
+    if (a === "ln-" || a === "ln+") return change(code, {lines: Math.max(1, Math.min(9, Math.round(+(it.lines || it0.lines || 1)) + (a === "ln+" ? 1 : -1)))});
     if (a === "fs-" || a === "fs+") return change(code, {size: Math.max(5, Math.min(72, Math.round(+it.size) + (a === "fs+" ? 1 : -1)))});
     if (/^al\d$/.test(a)) return change(code, {align: +a.slice(2)});
     if (a === "undo1") { if (!S.edits[code]) return; snap(); delete S.edits[code]; return afterChange(); }
@@ -682,9 +685,10 @@
               to: e.remove ? "לא מודפס" : keys.map(k => showVal(k, e[k])).join(", ")};
     });
   }
-  function publishDlg() {
+  async function publishDlg() {
+    if (S.dev === "scale") { const sc = await loadSc().catch(() => null); if (sc && sc[S.machine]) S.sc = sc; }   // מצב הפורמט הזמני – עדכני
     const ed = cleanEdits(), n = Object.keys(ed).length, sz = sizeEd();
-    if (!n && !sz) return;
+    if (!n && !sz && !(S.dev === "scale" && scaleTrial())) return;
     if (S.dev !== "packer") return publishDevDlg(ed);
     const fresh = !n || (S.after && JSON.stringify(ed) === S.afterKey);
     const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0)
@@ -750,25 +754,96 @@
     }
     return out;
   }
+  /* משקל – "לכל המוצרים על הפורמט": אחרי ניסיון מוצלח. הפורמט הזמני (העיצוב שנוסה והודפס) נשאר (keep),
+     ושאר המוצרים שעל הפורמט המקורי עוברים אליו (assign, עד 50 בכרטיס; בחנות: ניסיון על מוצר אחד → השאר → אימות).
+     הפורמט המקורי עצמו לא משתנה – להחזרה: unassign / restore. */
+  function scaleTrial() {
+    const sc = (S.sc || {})[S.machine] || {}, src = "F" + S.fmt, t = sc.temp;
+    if (t && t.slot && !t.restored && !t.failed && String(t.source || t.orig_fmt || "").toUpperCase() === src) return {slot: t.slot, plu: t.plu, kept: false};
+    const k = (sc.kept || []).slice().reverse().find(x => String(x.orig_fmt || "").toUpperCase() === src);
+    return k ? {slot: k.slot, plu: k.plu, kept: true} : null;
+  }
   function publishDevDlg(ed) {
     const n = Object.keys(ed).length, own = owner(), scale = S.dev === "scale";
     const its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
     const fresh = !scale || (S.after && JSON.stringify(ed) === S.afterKey);
     const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0) + localChecks().filter(c => c.level === "block").length;
-    dlg(`<h3>${esc(T(scale ? "ניסיון במשקל על מוצר אחד" : "שמירת עיצוב התג"))}</h3>
+    const tr = scale ? scaleTrial() : null, rest = tr ? its.filter(i => String(i.i) !== String(tr.plu)) : [];
+    dlg(`<h3>${esc(T(scale ? "פרסום הפורמט למשקל" : "שמירת עיצוב התג"))}</h3>
       <p>${esc(T(W_("m")))} ${num(S.machine)} · ${esc(T(W_("f")))} ${num((scale ? "F" : "") + S.fmt)} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}</p>
-      ${scale ? `<p>${esc(T("פורמט זמני עם העיצוב – רק למוצר"))} ${num(S.item)} ${esc(sample ? itemName(sample) : "")}. ${esc(T("שאר המוצרים לא משתנים. מדפיסים מדבקה, בודקים, ואז בחבר: להשאיר או להחזיר."))}</p>`
-        : `<p>${esc(T("העיצוב"))} ${num(S.fmt)} ${esc(T("+ השינויים נשמר בשרת התגים כעיצוב חדש, במשבצת פנויה. אף תג לא משתנה – החלפת העיצוב בתגים היא החלטה נפרדת."))}</p>`}
+      ${scale ? `<fieldset class="lb-dchoice"><legend>${esc(T("איך לפרסם"))}</legend>
+        <label><input type="radio" name="lbHow" value="trial" checked> <b>${esc(T("ניסיון על מוצר אחד"))}</b>
+          <span class="mut">${num(S.item)} ${esc(sample ? itemName(sample) : "")} – ${esc(T("פורמט זמני עם העיצוב רק למוצר הזה. שאר המוצרים לא משתנים. מדפיסים מדבקה ובודקים."))}</span></label>
+        <label${tr ? "" : ` class="off"`}><input type="radio" name="lbHow" value="all"${tr && rest.length ? "" : " disabled"}> <b>${esc(T("לכל המוצרים על הפורמט"))}</b>
+          <span class="mut">${tr ? `${num(rest.length)} ${esc(T("מוצרים על"))} F${num(S.fmt)} ${esc(T("יעברו לפורמט"))} ${num(tr.slot)} – ${esc(T("העיצוב שנוסה על מוצר"))} ${num(tr.plu)}. ${esc(T("רק אחרי שהמדבקה שלו הודפסה ונראית טוב. העריכות שבמסך עכשיו לא נכנסות – רק מה שנוסה."))}`
+            : esc(T("קודם ניסיון על מוצר אחד והדפסת מדבקה. אחרי שהיא טובה – חוזרים לכאן ובוחרים באפשרות הזו."))}</span></label>
+      </fieldset>`
+        : `<p>${esc(T("העיצוב"))} ${num(S.fmt)} ${esc(T("+ השינויים נשמר בשרת התגים כעיצוב חדש, במשבצת פנויה."))}</p>
+      <fieldset class="lb-dchoice"><legend>${esc(T("ואחרי השמירה"))}</legend>
+        <label><input type="radio" name="lbHow" value="save" checked> <b>${esc(T("רק לשמור"))}</b> <span class="mut">${esc(T("אף תג לא משתנה. רואים את התמונה האמיתית ומחליטים."))}</span></label>
+        <label${own ? "" : ` class="off"`}><input type="radio" name="lbHow" value="apply"${own && its.length ? "" : " disabled"}> <b>${esc(T("לשמור ולהחליף בתגים"))}</b>
+          <span class="mut">${num(its.length)} ${esc(T("מוצרים שמוצגים היום בעיצוב"))} ${num(S.fmt)} ${esc(T("יעברו לעיצוב החדש – כרטיס נפרד אחרי השמירה. מוצר שיש לו גם תג מסוג אחר – מדולג."))}${own ? "" : " " + esc(T("(רק לבעלים)"))}</span></label>
+      </fieldset>`}
       ${!fresh ? `<p class="lb-err">${esc(T("הבדיקות מהחנות עוד לא הגיעו לעיצוב הזה – מחכים רגע ומנסים שוב."))}</p>` : blocks ? `<p class="lb-err">${esc(T("יש חסימה במדבקה – לתקן קודם (הפריט במסגרת אדומה)."))}</p>` : ""}
-      ${scale ? `<label class="lb-dcheck"><input type="checkbox" id="lbAtMachine"> ${esc(T("אני ליד המשקל, ואף אחד לא שוקל עכשיו את המוצר הזה"))}</label>` : ""}
-      <p class="mut">${esc(T(scale ? "בחנות תמיד: גיבוי → פורמט זמני → קריאה חוזרת ואימות. החסימות נבדקות שוב לפני הכתיבה." : "בחנות: רק משבצת פנויה, גיבוי, קריאה חוזרת ותמונה אמיתית מהשרת."))} ${own ? "" : esc(T("הבקשה תגיע לבעלים לאישור."))}</p>
+      ${scale ? `<label class="lb-dcheck"><input type="checkbox" id="lbAtMachine"> ${esc(T("אני ליד המשקל, ואף אחד לא שוקל עכשיו את המוצרים האלה"))}</label>` : ""}
+      <p class="mut">${esc(T(scale ? "בחנות תמיד: גיבוי → ניסיון על מוצר אחד → קריאה חוזרת ואימות. החסימות נבדקות שוב לפני הכתיבה." : "בחנות: רק משבצת פנויה, גיבוי, קריאה חוזרת ותמונה אמיתית מהשרת."))} ${own ? "" : esc(T("הבקשה תגיע לבעלים לאישור."))}</p>
       <div class="lb-pubimg"></div>
       <p class="lb-dmsg"></p>
       <div class="lb-dbtns"><button type="button" class="btn" data-close>${esc(T("ביטול"))}</button>
-        <button type="button" class="btn amber" id="lbPub" ${!fresh || blocks ? "disabled" : ""}>${esc(T(own ? (scale ? "שלח לניסיון" : "שמור בשרת התגים") : "שלח לאישור הבעלים"))}</button></div>`,
-      d => { d.querySelector("#lbPub").onclick = () => doPublishDev(d, ed); });
+        <button type="button" class="btn amber" id="lbPub" ${(!fresh || blocks) ? "disabled" : ""}>${esc(T(own ? (scale ? "שלח למשקל" : "שמור בשרת התגים") : "שלח לאישור הבעלים"))}</button></div>`,
+      d => {
+        const how = () => (d.querySelector("input[name=lbHow]:checked") || {}).value;
+        const b = d.querySelector("#lbPub");
+        if (scale && !n && tr && rest.length) d.querySelector("input[value=all]").checked = true;
+        const sync = () => { if (scale) b.disabled = how() === "all" ? false : (!fresh || !!blocks || !n); };
+        d.querySelectorAll("input[name=lbHow]").forEach(r => r.onchange = sync); sync();
+        b.onclick = () => scale && how() === "all" ? doScaleAll(d, tr, rest) : doPublishDev(d, ed, how());
+      });
   }
-  async function doPublishDev(d, ed) {
+  /* כרטיס לבעלים + אישור (בעלים) + המתנה לתוצאה מהחנות. מחזיר {state, result} או {pending:true} */
+  async function sendCard(kind, title, changes, payload) {
+    const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind,
+      title: title.slice(0, 200), summary: T("מעורך המדבקות") + (S.design ? `: ${S.design.name}` : ""), changes, payload}).select("id").single();
+    if (error) throw new Error(error.message);
+    if (!owner()) return {pending: true, id: ins.id};
+    const {data: dd, error: e2} = await sb.rpc("friend_decide", {p_action: ins.id, p_approve: true});
+    if (e2) throw new Error(e2.message);
+    if (!dd || dd.status !== "applied") throw new Error((dd && dd.error) || T("לא בוצע"));
+    return Object.assign(await waitTask(dd.result && dd.result.task_id, 600), {id: ins.id});
+  }
+  async function doScaleAll(d, tr, rest) {
+    if (!d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המשקל"), "bad");
+    const b = d.querySelector("#lbPub"); b.disabled = true;
+    const label = `${T("משקל")} ${S.machine}`, src = "F" + S.fmt;
+    const chunks = []; for (let i = 0; i < rest.length; i += 50) chunks.push(rest.slice(i, i + 50));
+    try {
+      if (!tr.kept) {
+        say(d, T("שלב 1: הפורמט הזמני נשאר למוצר הניסיון…"));
+        const r = await sendCard("scale_format", `${label}: ${T("להשאיר את")} ${tr.slot} ${T("למוצר")} ${tr.plu} (${T("לפני מעבר כל הפורמט")})`,
+          [{where: `${label} · ${T("מוצר")} ${tr.plu}`, field: T("פורמט"), from: tr.slot + " " + T("(זמני)"), to: tr.slot + " " + T("(קבוע)")}],
+          {op: "keep", machine: S.machine});
+        if (!r.pending && r.state !== "done") throw new Error(T("השלב הראשון לא בוצע: ") + ((r.result || {}).error || (r.result || {}).note || r.state));
+      }
+      for (let i = 0; i < chunks.length; i++) {
+        const part = chunks[i], items = {};
+        part.forEach(x => items[String(x.i)] = tr.slot);
+        say(d, `${T("מעביר מוצרים לפורמט")} ${tr.slot}… (${i + 1}/${chunks.length})`);
+        const r = await sendCard("scale_format", `${label}: ${part.length} ${T("מוצרים")} ${src} → ${tr.slot}${chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : ""}`,
+          part.map(x => ({where: `${label} · ${T("מוצר")} ${x.i} ${itemName(x)}`, field: T("פורמט"), from: src, to: tr.slot})).concat([
+            {where: T("בחנות"), field: T("איך"), from: null, to: T("גיבוי → ניסיון על מוצר אחד → השאר → קריאה חוזרת ואימות")}]),
+          {op: "assign", machine: S.machine, items});
+        if (r.pending) continue;
+        const res = r.result || {};
+        if (r.state === "reported") throw new Error(T("הוכן בחנות במצב בדיקה – לא נכתב. ") + (res.note || ""));
+        if (r.state !== "done") throw new Error(T("לא בוצע: ") + (res.error || (res.problems || []).join(" · ") || res.note || r.state));
+      }
+      b.remove();
+      say(d, owner() ? `✓ ${rest.length} ${T("מוצרים עברו לפורמט")} ${tr.slot} ${T("ואומתו. להחזרה – בחבר: \"להחזיר מוצרים לפורמט מהכללים\".")}`
+                     : T("נשלח לבעלים – הכרטיסים יופיעו אצלו ב\"ממתין לאישור\" (קודם \"להשאיר\", אחר כך המעבר)."), "ok");
+      S.sc = null; loadDev().catch(() => {});
+    } catch (e) { b.disabled = false; say(d, e.message || String(e), "bad"); }
+  }
+  async function doPublishDev(d, ed, how) {
     const scale = S.dev === "scale";
     if (scale && !d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המשקל"), "bad");
     const b = d.querySelector("#lbPub"); b.disabled = true; say(d, T("שולח…"));
@@ -796,11 +871,29 @@
       const res = r.result || {};
       const pic = res.preview_png_b64 || res.after_png_b64;
       if (pic) d.querySelector(".lb-pubimg").innerHTML = `<img class="lb-pubpng" alt="${esc(T("התוצאה"))}" src="${png(pic)}">`;
-      if (r.state === "done") say(d, `✓ ${T(scale ? "הפורמט הזמני במשקל ואומת. להדפיס מדבקה ולבדוק." : "העיצוב נשמר בשרת התגים.")} ${res.note || ""}`, "ok");
+      if (r.state === "done" && !scale && how === "apply" && res.design) return applyEsl(d, +res.design, its);
+      if (r.state === "done") say(d, `✓ ${T(scale ? "הפורמט הזמני במשקל ואומת. להדפיס מדבקה ולבדוק. אחרי שהמדבקה טובה – \"פרסם\" שוב ו\"לכל המוצרים על הפורמט\"." : "העיצוב נשמר בשרת התגים.")} ${res.note || ""}`, "ok");
       else if (r.state === "reported") say(d, T("הוכן בחנות במצב בדיקה – לא נכתב. ") + (res.why || res.note || ""), "bad");
       else if (r.state === "waiting") say(d, T("המחשב בחנות עוד עובד – התוצאה תופיע בכרטיס אצל החבר."));
       else say(d, T("לא בוצע: ") + (res.error || (res.blocked_he || []).join?.(" · ") || res.note || r.state), "bad");
     } catch (e) { b.disabled = false; say(d, e.message || String(e), "bad"); }
+  }
+  /* תג – אחרי שהעיצוב נשמר: המוצרים שמוצגים היום בעיצוב המקור עוברים לעיצוב החדש (esl_item_design, 0325):
+     בחנות – "מה ישתנה", יומן לשחזור, ניסיון על מוצר אחד, קריאה חוזרת. admin.esl_item_design.mode=report → רק "מה ישתנה". */
+  async function applyEsl(d, design, its) {
+    const label = `${T("תג סוג")} ${S.machine}`, items = its.map(x => String(x.i)).slice(0, 300);
+    say(d, `${T("העיצוב נשמר כעיצוב")} ${design}. ${T("מחליף בתגים…")}`);
+    try {
+      const r = await sendCard("esl_item_design", `${label}: ${items.length} ${T("מוצרים מעיצוב")} ${S.fmt} → ${design}`,
+        its.slice(0, 300).map(x => ({where: `${T("מוצר")} ${x.i} ${itemName(x)}`, field: T("עיצוב התג"), from: String(S.fmt), to: String(design)})).concat([
+          {where: T("בחנות"), field: T("איך"), from: null, to: T("יומן לשחזור → ניסיון על מוצר אחד → קריאה חוזרת → השאר")}]),
+        {action: "apply", design, items});
+      const res = r.result || {};
+      if (r.state === "done") say(d, `✓ ${T("התגים עברו לעיצוב")} ${design}. ${res.note || ""}`, "ok");
+      else if (r.state === "reported") say(d, `${T("העיצוב נשמר כעיצוב")} ${design}. ${T("ההחלפה בתגים הוכנה במצב בדיקה – לא נשלחה לתגים (מחכה להפעלה בחנות).")} ${res.note || ""}`, "bad");
+      else if (r.state === "waiting") say(d, T("המחשב בחנות עוד עובד – התוצאה תופיע בכרטיס אצל החבר."));
+      else say(d, `${T("העיצוב נשמר, ההחלפה בתגים לא בוצעה: ")}${res.error || res.note || r.state}`, "bad");
+    } catch (e) { say(d, `${T("העיצוב נשמר כעיצוב")} ${design}. ${T("ההחלפה בתגים לא נשלחה: ")}${e.message || e}`, "bad"); }
   }
   async function doPublish(d, how, ed) {
     if (how === "trial" && !d.querySelector("#lbAtMachine").checked) return say(d, T("קודם לאשר שאתם ליד המכונה"), "bad");
@@ -844,11 +937,13 @@
     await open();
     Object.assign(S, keep); afterChange();
   }
+  const profFmt = () => S.dev === "scale" ? "F" + S.fmt : String(S.fmt);   // משקל: פרופיל לכל פורמט (F7); מכונת אריזה: לכל המכונה (*)
   async function loadProfile() {
+    const f = profFmt();
     const {data} = await sb.from("label_profiles").select("status,calib,format,updated_at").eq("store_id", STORE.id)
-      .eq("device_kind", "packer").eq("machine", S.machine).in("format", [String(S.fmt), "*"]);
+      .eq("device_kind", S.dev).eq("machine", S.machine).in("format", [f, "*"]);
     const rows = data || [];
-    S.prof = rows.find(r => r.format === String(S.fmt)) || rows.find(r => r.format === "*") || null;
+    S.prof = rows.find(r => r.format === f) || rows.find(r => r.format === "*") || null;
     if (S.tab === "calib") drawRibbon();
   }
   function pickPhoto() {
@@ -1053,7 +1148,7 @@
     try {
       say(d, T("שולח למחשב בחנות – משווה לתצוגה…"));
       const {data, error} = await sb.rpc("friend_label_profile_task", {p_store: STORE.id, p_payload:
-        {action, kind: "packer", machine: S.machine, format: "*", item: String(S.item), image_b64: b64, source: "photo"}});
+        {action, kind: S.dev, machine: S.machine, format: S.dev === "scale" ? profFmt() : "*", item: String(S.item), image_b64: b64, source: "photo"}});
       if (error) throw new Error(/הרשאה/.test(error.message) ? T("כיול – רק בעלים או מנהל") : error.message);
       const r = await waitTask(data.id, 150), res = r.result || {};
       if (r.state === "waiting") throw new Error(T("המחשב בחנות לא ענה – לנסות שוב בעוד רגע"));
