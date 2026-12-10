@@ -108,6 +108,7 @@
 .rc2-krow input:first-child{flex:1}.rc2-krow input.num{width:84px;flex:none}
 .rc2-vr{display:flex;gap:8px;align-items:flex-start;border-bottom:1px solid var(--rule);padding:8px 0}
 .rc2-vr .n{flex:1;font-size:14.5px}.rc2-vr small{display:block;color:var(--ink-2);font-size:13px}
+.rc2-chg{font-size:13px;color:var(--ink2,#62625E);margin-top:3px;line-height:1.45}
 .rc2-diff{font-size:13.5px;background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:6px 10px;margin:4px 0 8px}
 @media (max-width:520px){.rc2{padding:10px 16px 24px}.rc2-f,.rc2-f2{grid-template-columns:1fr 1fr}.rc2-title{font-size:26px}}
 
