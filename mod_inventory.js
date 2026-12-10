@@ -752,7 +752,8 @@ if (typeof registerModule === "function") (() => {
     catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     if (ST.hv.tab !== "fresh" || !el.isConnected) return;
     ST.ly = ST.ly || {q: ""};
-    const P = L.products || [], RAW = L.raw || [], RUNS = L.runs || [];
+    const P = L.products || [], RAW = L.raw || [], RUNS = L.runs || [], POOLS = L.pools || [];
+    const estLoss = RUNS.reduce((s, g) => s + (+g.est_loss_kg || 0), 0);
     const tot = k => P.reduce((s, x) => s + (+x[k] || 0), 0);
     const rawN = RAW.reduce((s, x) => s + (+x.n || 0), 0), rawKg = RAW.reduce((s, x) => s + (+x.kg || 0), 0);
     const pname = Object.fromEntries(P.map(x => [String(x.plu), x.name]));
@@ -769,13 +770,24 @@ if (typeof registerModule === "function") (() => {
           <td class="num">${+x.wip_kg ? `~${K1(x.wip_kg)}` : "—"}</td>
           <td class="num">${+x.tray_kg ? K1(x.tray_kg) : "—"}${+x.tray_pending_n ? `<span class="mut ly-s"> (${x.tray_pending_n} מגשים ממתינים)</span>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="4" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי בשכבות"}</td></tr>`;
+      if (rows.length > 1) {
+        const s = k => rows.reduce((a, x) => a + (+x[k] || 0), 0);
+        $("#lyT").innerHTML += `<tr class="ly-tot"><td><b>סה"כ</b></td><td class="num"><b>~${K1(s("raw_kg"))}</b></td>
+          <td class="num"><b>~${K1(s("wip_kg"))}</b></td><td class="num"><b>${K1(s("tray_kg"))}</b></td></tr>`;
+      }
       $$("#lyT [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
     };
     el.innerHTML = `
       <div class="kpis ih-kp">
         <div class="kpi"><span class="k">חומר גלם</span><b>${K1(rawKg)}</b><span class="s"><span class="num">${rawN}</span> פלסטונים</span></div>
         <div class="kpi"><span class="k">בתהליך (הערכה)</span><b>~${K1(tot("wip_kg"))}</b><span class="s"><span class="num">${RUNS.length}</span> פתוחים</span></div>
-        <div class="kpi"><span class="k">מגשים</span><b>${K1(tot("tray_kg"))}</b><span class="s">ק"ג</span></div></div>
+        <div class="kpi"><span class="k">מגשים</span><b>${K1(tot("tray_kg"))}</b><span class="s">ק"ג</span></div>
+        ${estLoss ? `<div class="kpi"><span class="k">פחת משוער בתהליך</span><b>~${K1(estLoss)}</b><span class="s">נקבע בסגירת השבוע</span></div>` : ""}</div>
+      ${POOLS.length ? `<h3>מוצרי ביניים (הערכה)</h3>
+        <div class="op-wrap"><table class="inv-t"><thead><tr><th>מוצר ביניים</th><th class="num">צפוי</th><th class="num">יצא</th><th class="num">נשאר</th><th class="num">קבוצות</th></tr></thead><tbody>
+        ${POOLS.map(p => `<tr><td>${esc(p.name)}${p.plu ? ` <span class="mut num">${p.plu}</span>` : ""}</td><td class="num">~${K1(p.expected_kg)}</td>
+          <td class="num">${K1(p.out_kg)}</td><td class="num"><b>~${K1(p.left_kg)}</b></td><td class="num">${p.groups}</td></tr>`).join("")}</tbody></table></div>
+        <p class="mut ly-s">כל המוצרים שיוצאים ממוצר ביניים (שניצל טרי/קפוא/מתובל/תפזורת, טחון, מוקפץ, שיפודים…) יורדים מאותה הערכה – לא משנה מאיזה פלסטון.</p>` : ""}
       <input type="search" id="lyQ" placeholder="חיפוש מוצר לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(ST.ly.q)}">
       <div class="op-wrap"><table class="inv-t ly-t"><thead><tr><th>מוצר</th><th class="num">חומר גלם</th><th class="num">בתהליך</th><th class="num">מגשים</th></tr></thead><tbody id="lyT"></tbody></table></div>
       <h3>בתהליך עכשיו</h3>
@@ -783,7 +795,8 @@ if (typeof registerModule === "function") (() => {
           <div><b>${esc(g.name || "")}</b> <span class="mut">${esc(g.opt || "")}</span>
             <div class="mut ly-s">${esc(g.sup || "")}${g.worker ? " · " + esc(g.worker) : ""} · <span class="num">${hmL(g.at)}</span> · <span class="num">${g.n}</span> פלסטונים · נכנס <span class="num">${K1(g.in_kg)}</span> ק"ג</div>
             ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname[e.plu] || e.plu)}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}
-            ${+g.frozen_kg ? `<div class="ly-s">הוקפא בתפזורת: <span class="num">${K1(g.frozen_kg)}</span> ק"ג</div>` : ""}</div>
+            ${+g.frozen_kg ? `<div class="ly-s">הוקפא בתפזורת: <span class="num">${K1(g.frozen_kg)}</span> ק"ג</div>` : ""}
+            ${+g.est_loss_kg ? `<div class="ly-s mut">פחת משוער: ~<span class="num">${K1(g.est_loss_kg)}</span> ק"ג</div>` : ""}</div>
           <button class="btn" data-frz="${g.grp}" type="button">הוקפא בתפזורת</button></div>`).join("") || `<p class="mut">אין פלסטונים פתוחים בתהליך.</p>`}</div>
       <div id="hvW"></div>
       <h3>חומר גלם – פלסטונים שלא נסרקו</h3>
@@ -797,7 +810,8 @@ if (typeof registerModule === "function") (() => {
         <div class="list">${palRaw.map(x => `<a class="row" href="${itemHref(x)}"><span>${esc(x.name)} ${flagTags(x.flags)}</span><b class="num" dir="ltr">${qtyCell(x)}</b></a>`).join("")}</div></details>` : ""}
       <div class="inv-nav">${isBoss() ? `<a class="btn" href="#inventory:yields">ניצולת לפי תהליך, ספק ועובד</a>` : ""}</div>
       <div class="foot"><span>חומר גלם = פלסטונים מהקבלה שעוד לא נסרקו (אחרי ספירה – לפי מה שנספר), ובשורת המוצר – כמה צפוי לצאת מהם לפי מה שיצא בעבר.
-        בתהליך = פלסטונים שנסרקו ועוד לא נארזו, לפי הניצולת שנלמדה. מגשים = מה שבמלאי (מחסן + חנות) ומגשים מהמכונה שממתינים.</span></div>`;
+        בתהליך = פלסטונים שנסרקו ועוד לא נארזו, לפי הניצולת (מהאפליקציה הישנה, ואחר כך מה שנלמד לכל משחטה). מגשים = מה שבמלאי (מחסן + חנות) ומגשים מהמכונה שממתינים.
+        הפחת האמיתי נקבע בסגירת השבוע.</span></div>`;
     $("#lyQ").oninput = e => { ST.ly.q = e.target.value; draw(); };
     el.querySelectorAll("#lyR [data-frz]").forEach(b => b.onclick = () => frozenSheet(+b.dataset.frz));
     el.querySelectorAll(".ih-t [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
