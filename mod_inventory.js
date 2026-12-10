@@ -215,7 +215,7 @@ if (typeof registerModule === "function") (() => {
     const STH = {proposed: "ממתין לאישור", done: "בוצע", cancelled: "בוטל", rejected: "נדחה"};
     const row = f => `<div class="row inv-row ${f.status === "proposed" ? "warn" : f.status === "done" ? "" : "mut"}">
       <span><b class="num">${qn(f.kg)} ק"ג</b> ${f.from_name ? esc(f.from_name) + " ← " : ""}<b>${esc(f.to_name)}</b>${f.to_code ? ` <span class="mut num">${esc(f.to_code)}</span>` : ""}
-        <br><span class="mut inv-sub">${STH[f.status] || f.status} · ${when(f.created_at)} · ${esc(f.created_name || "")}${f.expires_on ? " · תוקף " + esc(f.expires_on) : ""}${f.from_type && !f.from_out ? " · רק כניסה (הטרי לא מנוהל)" : ""}${f.note ? " · " + esc(f.note) : ""}${f.undo_reason ? " · " + esc(f.undo_reason) : ""}</span></span>
+        <br><span class="mut inv-sub">${STH[f.status] || f.status} · ${when(f.created_at)} · ${esc(f.created_name || "")}${f.expires_on ? " · תוקף " + esc(f.expires_on) : ""}${f.wip && +f.wip.kg > 0 ? ` · ירד מ"בתהליך" ${qn(f.wip.kg)} ק"ג` : f.from_type && !f.from_out ? " · רק כניסה (הטרי לא מנוהל)" : ""}${f.note ? " · " + esc(f.note) : ""}${f.undo_reason ? " · " + esc(f.undo_reason) : ""}</span></span>
       <span>${f.status === "proposed" && owner ? `<button class="btn primary" data-ok="${f.id}" type="button">אישור</button><button class="btn" data-no="${f.id}" type="button">דחייה</button>`
         : f.status === "done" && isBoss() ? `<button class="btn" data-un="${f.id}" type="button">ביטול</button>` : ""}</span></div>`;
     v.innerHTML = head("הקפאות – מטרי לקפוא", true) + `
@@ -782,7 +782,8 @@ if (typeof registerModule === "function") (() => {
       <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
           <div><b>${esc(g.name || "")}</b> <span class="mut">${esc(g.opt || "")}</span>
             <div class="mut ly-s">${esc(g.sup || "")}${g.worker ? " · " + esc(g.worker) : ""} · <span class="num">${hmL(g.at)}</span> · <span class="num">${g.n}</span> פלסטונים · נכנס <span class="num">${K1(g.in_kg)}</span> ק"ג</div>
-            ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname[e.plu] || e.plu)}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}</div>
+            ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname[e.plu] || e.plu)}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}
+            ${+g.frozen_kg ? `<div class="ly-s">הוקפא בתפזורת: <span class="num">${K1(g.frozen_kg)}</span> ק"ג</div>` : ""}</div>
           <button class="btn" data-frz="${g.grp}" type="button">הוקפא בתפזורת</button></div>`).join("") || `<p class="mut">אין פלסטונים פתוחים בתהליך.</p>`}</div>
       <div id="hvW"></div>
       <h3>חומר גלם – פלסטונים שלא נסרקו</h3>
@@ -804,27 +805,39 @@ if (typeof registerModule === "function") (() => {
     wipSection($("#hvW"), wl || []);
   }
 
+  /* 0353 – הוקפא בתפזורת מהפלסטון שבתהליך: פריט קפוא (חומר גלם כמו 9901, או מוצר בקופה) + תוקף.
+     נרשם כהקפאה (מסך "הקפאות" – אפשר לבטל), והכמות יורדת מהפלסטון. עובד = לאישור הבעלים. */
   async function frozenSheet(grp) {
-    const prods = await loadProducts();
-    openSheet(`<h3>הוקפא בתפזורת</h3><p class="mut">המוצר הקפוא נכנס למלאי, והכמות יורדת מהפלסטון שבתהליך.</p>
-      <input type="search" id="fzQ" placeholder="המוצר הקפוא – שם או קוד" autocomplete="off"><div class="list" id="fzL"></div>
+    openSheet(`<h3>הוקפא בתפזורת</h3><p class="mut">הפריט הקפוא נכנס למלאי, והכמות יורדת מהפלסטון שבתהליך.${isBoss() ? "" : " נשלח לאישור הבעלים."}</p>
+      <input type="search" id="fzQ" placeholder="הפריט הקפוא – שם או קוד" autocomplete="off"><div class="list" id="fzL"></div>
       <div id="fzP" class="ly-s"></div>
       <label>ק"ג <input id="fzK" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      <label>תוקף בקפוא (לא חובה)<input id="fzE" type="date"></label>
+      <p class="err" id="fzX"></p>
       <div class="tbar"><button class="btn" type="button" id="fzC">ביטול</button><button class="btn amber" type="button" id="fzS">רישום</button></div>`);
-    let pick = null;
-    $("#fzQ").oninput = e => {
-      const q = e.target.value.trim();
-      $("#fzL").innerHTML = q ? prods.filter(p => String(pname(p)).includes(q) || String(p.plu).startsWith(q)).slice(0, 8)
-        .map(p => `<button type="button" class="row" data-p="${p.plu}">${esc(pname(p))} <span class="mut num">${p.plu}</span></button>`).join("") : "";
-      $$("#fzL [data-p]").forEach(b => b.onclick = () => { pick = +b.dataset.p; $("#fzP").textContent = "נבחר: " + b.textContent; $("#fzL").innerHTML = ""; $("#fzK").focus(); });
+    let pick = null, seq = 0;
+    $("#fzQ").oninput = async e => {
+      const q = e.target.value.trim(), my = ++seq;
+      let rows = [];
+      if (q.length > 1) { try { rows = await rpc("inv_freeze_items", {p_store: STORE.id, p_q: q, p_side: "to"}) || []; } catch (er) { rows = []; } }
+      if (my !== seq) return;
+      $("#fzL").innerHTML = rows.slice(0, 8).map((i, k) => `<button type="button" class="row" data-k="${k}"><span>${esc(i.name)}${i.frozen ? "" : ` <span class="mut">(לא קפוא)</span>`}</span>
+        <span class="mut num">${esc(i.code || (i.type === "product" ? i.id : ""))}</span></button>`).join("");
+      $$("#fzL [data-k]").forEach(b => b.onclick = () => { pick = rows[+b.dataset.k]; $("#fzP").textContent = "נבחר: " + pick.name; $("#fzL").innerHTML = ""; $("#fzK").focus(); });
     };
     $("#fzC").onclick = closeSheet;
     $("#fzS").onclick = async () => {
       const kg = +$("#fzK").value;
-      if (!pick) return toast("לבחור את המוצר הקפוא");
+      if (!pick) return toast("לבחור את הפריט הקפוא");
       if (!(kg > 0)) return toast("לרשום כמה ק\"ג");
-      try { await rpc("inv_wip_bulk", {p_store: STORE.id, p_grp: grp, p_plu: pick, p_kg: kg, p_note: null}); closeSheet(); toast("נרשם"); have("fresh"); }
-      catch (e) { toast(e.message); }
+      try {
+        const r = await rpc("inv_freeze_move", {p_store: STORE.id, p_from_type: null, p_from_id: null, p_to_type: pick.type, p_to_id: String(pick.id),
+          p_kg: kg, p_expires: $("#fzE").value || null, p_note: null, p_new_name: null, p_new_code: null, p_lot: null, p_photo: null,
+          p_ref: "ui:" + crypto.randomUUID(), p_via: "app", p_wip_grp: grp});
+        closeSheet(); ST.ov = null;
+        toast(r.status === "proposed" ? "נשלח לאישור הבעלים" : +r.wip_kg < +r.kg - 0.0005 ? `נרשם – ${qn(r.wip_kg)} ק"ג ירדו מהפלסטון (יותר מזה לא היה בו)` : "נרשם");
+        have("fresh");
+      } catch (e) { $("#fzX").textContent = e.message; }
     };
   }
 
