@@ -867,8 +867,10 @@ if (typeof registerModule === "function") (function () {
     b.innerHTML = `<p class="mut rc2-hint">בוחרים גרסה → היא נטענת לעורך → בודקים ולוחצים "שמירה". מרגע השמירה היא הגרסה הקובעת (מקבלת מספר גרסה חדש).</p>
       ${H.length ? H.map((h, i) => {
         const same = sig(h.ln) === cur;
-        return `<div class="rc2-vr"><div class="n"><b>גרסה <span class="num">${esc(h.version)}</span></b> · <span class="num">${esc(when(h.at))}</span> · ${esc(h.by)}${same ? ` · <b class="rc2-ok">זהה לנוכחית</b>` : ""}
-          <small>${esc(h.action)} · ${h.ln.length} רכיבים${h.unit_g ? ` · ${fN(h.unit_g)} גרם ליחידה` : ""}${h.units ? ` · ${fN(h.units)} במגש` : ""}</small></div>
+        const ch = h.changes || [];
+        return `<div class="rc2-vr"><div class="n"><b>גרסה <span class="num">${esc(h.version)}</span></b> · <span class="num">${esc(when(h.at))}</span> · ${esc(h.by)}${h.proposed_by ? ` (הציע: ${esc(h.proposed_by)})` : ""}${h.via ? ` · ${esc(h.via)}` : ""}${same ? ` · <b class="rc2-ok">זהה לנוכחית</b>` : ""}
+          <small>${esc(h.action)} · ${h.ln.length} רכיבים${h.unit_g ? ` · ${fN(h.unit_g)} גרם ליחידה` : ""}${h.units ? ` · ${fN(h.units)} במגש` : ""}</small>
+          ${ch.length ? `<div class="rc2-chg">${ch.slice(0, 8).map(c => `<div>${esc(c.field)}: <span class="num">${esc(c.from ?? "—")}</span> ← <span class="num">${esc(c.to ?? "—")}</span></div>`).join("")}${ch.length > 8 ? `<div class="mut">ועוד ${ch.length - 8} שינויים</div>` : ""}</div>` : ""}</div>
           <button class="rc2-b" data-rhv="${i}">הצג</button>${same ? "" : `<button class="rc2-b" data-rhl="${i}">טען לעריכה</button>`}</div><div id="rhd${i}"></div>`;
       }).join("") : `<p>אין שמירות קודמות בהיסטוריה למוצר הזה.</p>`}
       <div class="rc2-bar"><button class="btn ghost" id="rhclose">סגירה</button></div>`;
