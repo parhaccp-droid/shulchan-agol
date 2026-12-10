@@ -836,6 +836,20 @@ if (typeof registerModule === "function") (function () {
     if (p.badDay) { r.note = `יום שחיטה במדבקה לא תקין (${p.badDay}) – נקלט בלי תאריך שחיטה`; missLog("badDay", codes, {item: p.item, name: r.name, kg: r.kg === "" ? null : r.kg}); }
     // אותו קרטון ב-14 הימים האחרונים / בסריקה הזאת
     const ck = PX.crateKey(r);
+    // 10/12: רק הברקוד הארוך (729 + משקל, בלי אצווה) עקף את בדיקת הכפילות – אותו פלסטון מילועוף נשמר פעמיים.
+    // בלי אצווה: אותו מוצר ואותו משקל ב-14 הימים / בסריקה הזאת → שואלים "אותו קרטון או אחר".
+    if (!ck && SC.mode === "prod" && r.code && r.kg !== "" && r.kg != null) {
+      const kg2 = (+r.kg).toFixed(2), hit = k => k && k.startsWith(r.code + "|") && k.endsWith("|" + kg2);
+      const inSession = SC.items.some(x => hit(x.ck) || (x.rec && x.rec.code === r.code && x.rec.kg !== "" && (+x.rec.kg).toFixed(2) === kg2));
+      const wk = Object.keys(SC.cfg.seen || {}).find(hit), was = wk ? SC.cfg.seen[wk] : null;
+      if (inSession || was) {
+        missLog(was ? "dup14" : "dupC", codes, {item: p.item || null, name: r.name, kg: +r.kg, when: was || null, note: "בלי אצווה – אותו מוצר ואותו משקל; נשאל: אותו קרטון או אחר"});
+        openSheet(`<h3>${esc(r.name)} באותו משקל (${kg2} ק"ג) כבר נסרק${was ? ` (${esc(was)})` : ""}</h3><p>סרקת בטעות את אותו קרטון פעמיים, או שזה קרטון אחר?</p>
+          <button class="btn mob-big" onclick="closeSheet()">סרקתי בטעות פעמיים – לא להוסיף</button><button class="btn ghost mob-big" id="sc-dup3">זה קרטון אחר – להוסיף</button>`);
+        $("#sc-dup3").onclick = () => { closeSheet(); r.dupOk = true; pushOk(r, key, ck, now, p); scDraw(); };
+        return false;
+      }
+    }
     if (ck && SC.mode === "prod") {
       const inSession = SC.items.some(x => x.ck === ck), was = (SC.cfg.seen || {})[ck];
       if (inSession || was) {
