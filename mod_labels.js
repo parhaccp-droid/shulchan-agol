@@ -509,7 +509,7 @@
         <span class="lb-qa">
           <button type="button" class="lb-qb" data-a="open" title="${esc(T("פתח עיצוב שמור"))}">${ico("open")}<span>${esc(T("פתח"))}</span></button>
           <button type="button" class="lb-qb${dirty() ? " dirty" : ""}" data-a="save" title="${esc(T("שמור את העיצוב (Ctrl+S)"))}">${ico("save")}<span>${esc(T("שמור"))}</span></button>
-          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() || (S.dev === "scale" && scaleTrial()) ? "" : "disabled"} title="${esc(T(S.dev === "esl" ? "שמירת העיצוב בשרת התגים – באישור הבעלים" : S.dev === "scale" ? "ניסיון על מוצר אחד או כל הפורמט – באישור הבעלים" : "שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
+          <button type="button" class="lb-qb pub" data-a="publish" ${Object.keys(cleanEdits()).length || sizeEd() || (S.imgs || []).length || (S.dev === "scale" && scaleTrial()) ? "" : "disabled"} title="${esc(T(S.dev === "esl" ? "שמירת העיצוב בשרת התגים – באישור הבעלים" : S.dev === "scale" ? "ניסיון על מוצר אחד או כל הפורמט – באישור הבעלים" : "שליחת הפורמט למכונה – באישור הבעלים"))}">${ico("send")}<span>${esc(T("פרסם"))}</span></button>
         </span></div>
       <div class="lb-rtabs" role="tablist">${tabs.map(([k, n]) => `<button type="button" role="tab" class="${S.tab === k ? "on" : ""}" aria-selected="${S.tab === k}" data-tab="${k}">${esc(T(n))}</button>`).join("")}</div>
       <div class="lb-rbody">${body}</div>`;
@@ -690,8 +690,9 @@
   }
   async function publishDlg() {
     if (S.dev === "scale") { const sc = await loadSc().catch(() => null); if (sc && sc[S.machine]) S.sc = sc; }   // מצב הפורמט הזמני – עדכני
-    const ed = cleanEdits(), n = Object.keys(ed).length, sz = sizeEd();
-    if (!n && !sz && !(S.dev === "scale" && scaleTrial())) return;
+    const ed = cleanEdits(), n = Object.keys(ed).length, sz = sizeEd(), ni = (S.imgs || []).length;
+    if (!n && !sz && !ni && !(S.dev === "scale" && scaleTrial())) return;
+    if (S.dev === "packer" && ni && !n && !sz) return toast(T("תמונה במכונות האריזה – עוד לא נשלחת מהעורך (במשקלים ובתגים – כן)"));
     if (S.dev !== "packer") return publishDevDlg(ed);
     const fresh = !n || (S.after && JSON.stringify(ed) === S.afterKey);
     const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0)
@@ -767,13 +768,14 @@
     return k ? {slot: k.slot, plu: k.plu, kept: true} : null;
   }
   function publishDevDlg(ed) {
-    const n = Object.keys(ed).length, own = owner(), scale = S.dev === "scale";
+    const n = Object.keys(ed).length, own = owner(), scale = S.dev === "scale", ni = (S.imgs || []).length;
     const its = itemsOf(S.fmt), sample = its.find(i => String(i.i) === String(S.item));
-    const fresh = !scale || (S.after && JSON.stringify(ed) === S.afterKey);
+    const fresh = !scale || !n || (S.after && JSON.stringify(ed) === S.afterKey);
     const blocks = (fresh && Array.isArray(S.checks) ? S.checks.filter(c => c.level === "block").length : 0) + localChecks().filter(c => c.level === "block").length;
     const tr = scale ? scaleTrial() : null, rest = tr ? its.filter(i => String(i.i) !== String(tr.plu)) : [];
     dlg(`<h3>${esc(T(scale ? "פרסום הפורמט למשקל" : "שמירת עיצוב התג"))}</h3>
-      <p>${esc(T(W_("m")))} ${num(S.machine)} · ${esc(T(W_("f")))} ${num((scale ? "F" : "") + S.fmt)} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}</p>
+      <p>${esc(T(W_("m")))} ${num(S.machine)} · ${esc(T(W_("f")))} ${num((scale ? "F" : "") + S.fmt)} · ${num(n)} ${esc(T(n === 1 ? "פריט שונה" : "פריטים שונו"))}${ni ? ` · ${num(ni)} ${esc(T(ni === 1 ? "תמונה" : "תמונות"))}` : ""}</p>
+      ${ni ? `<p class="mut">${esc(T(scale ? "התמונה נשלחת בדיוק כמו בעורך – בנקודות של המשקל, במשבצת תמונה פנויה בפורמט הזמני." : "התמונה נשלחת בדיוק כמו בעורך – קובץ לכל צבע, ברכיב לוגו בעיצוב החדש."))}${scale && ni > 1 ? " " + esc(T("במשקל – תמונה אחת בכל פרסום (הראשונה).")) : ""}</p>` : ""}
       ${scale ? `<fieldset class="lb-dchoice"><legend>${esc(T("איך לפרסם"))}</legend>
         <label><input type="radio" name="lbHow" value="trial" checked> <b>${esc(T("ניסיון על מוצר אחד"))}</b>
           <span class="mut">${num(S.item)} ${esc(sample ? itemName(sample) : "")} – ${esc(T("פורמט זמני עם העיצוב רק למוצר הזה. שאר המוצרים לא משתנים. מדפיסים מדבקה ובודקים."))}</span></label>
@@ -798,7 +800,7 @@
         const how = () => (d.querySelector("input[name=lbHow]:checked") || {}).value;
         const b = d.querySelector("#lbPub");
         if (scale && !n && tr && rest.length) d.querySelector("input[value=all]").checked = true;
-        const sync = () => { if (scale) b.disabled = how() === "all" ? false : (!fresh || !!blocks || !n); };
+        const sync = () => { if (scale) b.disabled = how() === "all" ? false : (!fresh || !!blocks || (!n && !ni)); };
         d.querySelectorAll("input[name=lbHow]").forEach(r => r.onchange = sync); sync();
         b.onclick = () => scale && how() === "all" ? doScaleAll(d, tr, rest) : doPublishDev(d, ed, how());
       });
@@ -859,6 +861,26 @@
       {where: T("בחנות"), field: T("איך"), from: null, to: scale ? T("גיבוי → פורמט זמני → קריאה חוזרת → הדפסת ניסיון") : T("גיבוי → שמירה במשבצת פנויה → קריאה חוזרת → תמונה")}]);
     const payload = scale ? {op: "temp_create", machine: S.machine, plu: String(S.item), source: "F" + S.fmt, elements: scaleElements(ed)}
                           : {action: "edit", tag_type: +S.machine, src_type: +S.machine, src_design: +S.fmt, ean: String(S.item), edits: eslEdits(ed)};
+    /* תמונות מהעורך (0358, סוכן 1.1.90) */
+    const imgs = S.imgs || [];
+    if (imgs.length && scale) {
+      const m = imgs[0], L = imgLayers(m).find(x => x.color === "black");
+      if (L) {
+        Object.assign(payload, {placement: "box", style: "ready", image_b64: L.b64,
+          box: {x: r1(m.l), y: r1(LBL()[1] - m.t - m.h), w: r1(m.w), h: r1(m.h)}});
+        changes.splice(changes.length - 2, 0, {where: where0, field: T("תמונה"), from: null, to: `${r1(m.w)}×${r1(m.h)} ${T("מ\"מ")} – ${T("מימין")} ${r1(LBL()[0] - m.l - m.w)}, ${T("מלמעלה")} ${r1(m.t)}`});
+      }
+    } else if (imgs.length) {
+      const [Wp, Hp] = S.layout.px || [296, 128];
+      payload.add = [];
+      for (const m of imgs) {
+        const x = Math.max(0, Math.round(m.l / EU)), y = Math.max(0, Math.round(m.t / EU));
+        const w = Math.min(m.px[0], Wp - x), h = Math.min(m.px[1], Hp - y);
+        for (const L of imgLayers(m)) payload.add.push({kind: "logo", x, y, w, h, color: L.color, png_b64: L.b64});
+        changes.splice(changes.length - 2, 0, {where: where0, field: T("תמונה"), from: null, to: `${m.px[0]}×${m.px[1]} ${T("נקודות")}, ${T("צבעים")}: ${imgLayers(m).map(L => T(INK_HE[L.color])).join(", ")}`});
+      }
+      payload.add = payload.add.slice(0, 8);
+    }
     const title = `${label}: ${T("עיצוב")} ${scale ? "F" : ""}${S.fmt}${S.design ? " – " + S.design.name : ""} (${T(scale ? "ניסיון על מוצר אחד" : "עיצוב חדש לתגים")})`.slice(0, 200);
     try {
       const {data: ins, error} = await sb.from("friend_actions").insert({tenant_id: STORE.tenant_id, store_id: STORE.id, kind: scale ? "scale_format" : "esl_design",
@@ -1288,6 +1310,23 @@
     for (let i = 0; i < mk.length; i++) { const p = pal[mk[i]]; if (!p) continue; id.data.set(p, i * 4); id.data[i * 4 + 3] = 255; if (mk[i] === 1) ink1++; }
     x.putImageData(id, 0, 0);
     return {url: c.toDataURL("image/png"), cover: ink1 / mk.length};
+  }
+  /* לשליחה למכשיר: התמונה כמו שהיא על המדבקה (כולל הרקע), בנקודות של המכשיר → שכבה לכל צבע (שחור על שקוף).
+     לבן = נייר – לא נשלח (דיו לבן על רקע = חור ברקע). משקל/מכונה: שכבה שחורה אחת. */
+  function imgLayers(m) {
+    const [tw, th] = m.px, g = imgGray(m, tw, th), cols = colorsOf(m.mode), mk = imgMask(g, tw, th, m.kind, cols.length);
+    const {ink, bg, t2, t3} = imgInks(m), pal = [S.dev === "esl" ? bg : "none", ink, t2, t3], by = {};
+    for (let i = 0; i < mk.length; i++) {
+      const c = pal[mk[i]]; if (!c || c === "none" || c === "white") continue;
+      (by[c] = by[c] || new Uint8Array(mk.length))[i] = 1;
+    }
+    return Object.entries(by).map(([color, a]) => {
+      const c = document.createElement("canvas"); c.width = tw; c.height = th;
+      const x = c.getContext("2d"), id = x.createImageData(tw, th);
+      for (let i = 0; i < a.length; i++) if (a[i]) id.data[i * 4 + 3] = 255;   // שחור אטום; השאר שקוף
+      x.putImageData(id, 0, 0);
+      return {color, b64: c.toDataURL("image/png").split(",")[1]};
+    });
   }
   function imgTrim(src) {                                       // חיתוך שוליים לבנים/שקופים
     const s = Math.min(1, 400 / Math.max(src.width, src.height)), w = Math.max(1, Math.round(src.width * s)), h = Math.max(1, Math.round(src.height * s));
