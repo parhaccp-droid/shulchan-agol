@@ -635,53 +635,68 @@ if (typeof registerModule === "function") (() => {
   }
   const soonOf = (r, x) => x.exp_first && x.exp_first <= addDay(r.today, 1) && +x.total > 0;
 
-  /* ---------- "מה יש לי" (סדר במסכי המלאי, אפי 07/12) ----------
-     מסך אחד במקום: דף הבית של המלאי, "מה יש לי עכשיו", "כל הפריטים", "התראות מלאי" ו"בתהליך".
-     למעלה "לטיפול"; לשוניות: טריים (גלם / בתהליך / מגשים – המקום היחיד של "בתהליך"), קפוא ושאר המוצרים, יבש ותבלינים, אריזות.
-     כל פריט מופיע בלשונית אחת בלבד (tabOf). חישוב אחד: inv_stock_now (0247). */
-  const TABS = [["fresh", "טריים"], ["prod", "קפוא ושאר"], ["dry", "יבש ותבלינים"], ["pack", "אריזות"]];
-  const tabOf = x => x.category === "product" ? (x.fresh ? "fresh" : "prod")
-    : x.category === "raw" || x.category === "resale" ? (x.pallet ? "fresh" : "dry") : "pack";
+  /* ---------- "מה יש לי" (אפי 11/12, 0364): כמויות בלבד, בלי ₪ ----------
+     למעלה – "לטיפול" בקטן. חמש לשוניות:
+       טריים – לכל חומר גלם (עוף, אחר כך הודו, בתוך כל אחד א'–ב') שורה עם הפלסטונים, ומתחתיה המוצרים שיוצאים ממנו:
+               בתהליך (~הערכה) / במגשים / סה"כ / צפי מכר היום ויום העבודה הבא. השכבות מ-inv_layers, השיוך והצפי מ-inv_have.
+       קפואים – בקר / עופות / כבש / דגים / אווז / ירקות קפואים / אחר. שורה לכל קבלה שעוד במלאי (יבואן, משחטה, קרטונים, תוקף).
+       תבלינים, ירק וחומרי ייצור / אריזות ומדבקות / ניקוי ומתכלים – טבלה עם חיפוש, סינון לפי ספק וקבוצה, מיון בלחיצה על כותרת.
+     כל פריט מופיע בלשונית אחת בלבד (tabOf). */
+  const TABS = [["fresh", "טריים"], ["frozen", "קפואים"], ["cool", "קירור חנות"], ["shelf", "מוצרי מדף"], ["dry", "תבלינים, ירק וחומרי ייצור"], ["pack", "אריזות ומדבקות"], ["admin", "ניקוי ומתכלים"]];
+  const MEAT = ["בקר", "עוף", "הודו", "כבש וטלה", "דגים", "אווז"];
+  const MEAT_RX = /בקר|עגל|טלה|כבש|עוף|הודו|אנטריקוט|טומהוק|אסאדו|פרגי|כרעיים|ירכיים/;
+  const dmy = d => d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}` : "—";
+  const tabOf = x => x.category === "packaging" ? "pack" : x.category === "cleaning" || x.category === "consumable" ? "admin"
+    : x.storage === "frozen" ? "frozen"
+    : x.item_type === "product" ? (x.fresh ? "fresh" : /קפוא/.test(x.name || "") ? "frozen" : ST.shop && ST.shopK.has(String(x.item_id)) ? "shop" : "dry")
+    : (x.pallet || (x.storage === "fresh" && (MEAT.includes(x.rgrp) || MEAT_RX.test(x.name || "")))) ? "fresh" : "dry";
   const tabName = k => (TABS.find(t => t[0] === k) || [0, ""])[1];
   const itemHref = x => `#inventory:item:${x.item_type}:${encodeURIComponent(x.item_id)}`;
-  const qtyCell = x => `${+x.total < 0 ? `<span class="down">${qn(INVC.r3(x.total))}</span>` : qn(INVC.r3(x.total))}${x.unit === "unit" ? " יח'" : ""}`;
+  const uN = x => x.unit === "unit" ? "יח'" : 'ק"ג';
+  const qtyCell = x => `${+x.total < 0 ? `<span class="down">${qn(INVC.r3(x.total))}</span>` : qn(INVC.r3(x.total))} <span class="mut">${uN(x)}</span>`;
+  const HE_DAY = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+  const dayOf = d => new Date(d + "T12:00:00").getDay();
+  const use60Cell = x => x.use60 == null || +x.use60 === 0 ? `<span class="mut">אין עדיין</span>`
+    : `${qn(Math.round(+x.use60 * 10) / 10)} <span class="mut">${uN(x)}</span>`;
 
-  function todoBox(r) {
+  /* "לטיפול" – שורה קטנה של תגיות; לחיצה פותחת את הרשימה */
+  function todoSmall(r) {
     const rows = r.rows, oc = r.open_counts || [];
     const neg = rows.filter(x => +x.total < -0.0005).sort((a, b) => +a.total - +b.total);
-    const low = rows.filter(x => (x.flags || []).includes("low") && +x.total >= -0.0005);
     const soon = rows.filter(x => soonOf(r, x)).sort((a, b) => a.exp_first.localeCompare(b.exp_first));
-    const soonQ = x => Math.min(+x.exp_soon || 0, +x.total), soonKg = soon.reduce((a, x) => a + soonQ(x), 0);
+    const low = rows.filter(x => (x.flags || []).includes("low") && +x.total >= -0.0005);
     const list = (k, xs, sub) => `<div class="hv-td" id="td-${k}" hidden>${xs.map(x => `<a class="row" href="${itemHref(x)}"><span>${esc(x.name)}<br><span class="mut inv-sub">${sub(x)}</span></span><b class="num" dir="ltr">${qtyCell(x)}</b></a>`).join("")}</div>`;
-    const line = (k, dot, txt, b) => `<button type="button" class="ih-ln hv-ln" data-td="${k}" aria-expanded="false"><span><i class="ih-dot ${dot}"></i>${txt}</span><b>${b} <span class="hv-chev" aria-hidden="true">▾</span></b></button>`;
-    const parts = [
-      neg.length && line("neg", "bad", "מלאי שלילי – חסרה קבלה או סריקה", `<span class="num">${neg.length}</span>`) + list("neg", neg, x => tabName(tabOf(x))),
-      soon.length && line("soon", "", "תוקף עד מחר", `<span class="num">${qn(INVC.r3(soonKg))}</span> ק"ג`)
-        + list("soon", soon, x => `תוקף <span class="num">${dm(x.exp_first)}</span> · <span class="num">${qn(INVC.r3(soonQ(x)))}</span> פג עד מחר`),
-      low.length && line("low", "", "מלאי נמוך – צריך להזמין", `<span class="num">${low.length}</span>`)
-        + list("low", low, x => x.min != null ? `מינימום <span class="num">${qn(x.min)}</span>` : ""),
-      oc.length && `<a class="ih-ln" href="#inventory:count${oc.length === 1 ? ":" + oc[0].id : ""}"><span><i class="ih-dot"></i>${oc.length === 1 ? `ספירה פתוחה – ${esc(oc[0].title || "")}` : "ספירות פתוחות שלא נסגרו"}</span><b class="num">${oc.length}</b></a>`
+    const chip = (k, cls, txt) => `<button type="button" class="hv-chip ${cls}" data-td="${k}" aria-expanded="false">${txt}</button>`;
+    const chips = [
+      neg.length && chip("neg", "bad", `<b class="num">${neg.length}</b> במינוס`),
+      soon.length && chip("soon", "", `<b class="num">${soon.length}</b> תוקף עד מחר`),
+      low.length && chip("low", "", `<b class="num">${low.length}</b> נמוך`),
+      oc.length && `<a class="hv-chip" href="#inventory:count${oc.length === 1 ? ":" + oc[0].id : ""}">ספירה פתוחה</a>`
     ].filter(Boolean);
-    return parts.length ? `<div class="ih-tile ih-act"><span class="ih-q ih-nochev">לטיפול</span>${parts.join("")}</div>`
-      : `<div class="ih-tile"><span class="ih-q ih-nochev">לטיפול</span><span class="mut ih-s">אין כרגע משהו דחוף במלאי.</span></div>`;
+    return `<div class="hv-todo"><span class="mut">לטיפול:</span> ${chips.join("") || `<span class="mut">אין כרגע</span>`}</div>`
+      + (neg.length ? list("neg", neg, x => `${tabName(tabOf(x))} · חסרה קבלה, סריקה או ספירה`) : "")
+      + (soon.length ? list("soon", soon, x => `תוקף <span class="num">${dm(x.exp_first)}</span>`) : "")
+      + (low.length ? list("low", low, x => x.min != null ? `מינימום <span class="num">${qn(x.min)}</span>` : "") : "");
   }
 
-  async function have(tab, mode) {
+  async function have(tab) {
     const v = $("#v");
-    ST.hv = ST.hv || {tab: "fresh", mode: "group", q: "", open: {}};
+    ST.hv = ST.hv || {tab: "fresh", t: {}};
     const H = ST.hv;
     if (TABS.some(t => t[0] === tab)) H.tab = tab;
-    if (mode === "exp") H.mode = "exp";
     v.innerHTML = head("מה יש לי") + `<div class="empty">טוען…</div>`;
-    let r; try { r = await stockNow(true); } catch (e) { v.innerHTML = head("מה יש לי") + `<p class="err">${esc(e.message)}</p>`; return; }
+    ST.shop = null;
+    let r; try { [r, ST.shop] = await Promise.all([rpc("inv_have", {p_store: STORE.id}), rpc("inv_shop", {p_store: STORE.id}).catch(() => null)]); ST.have = r; ST.shopK = shopKeys(ST.shop); }
+    catch (e) { v.innerHTML = head("מה יש לי") + `<p class="err">${esc(e.message)}</p>`; return; }
     const orders = isBoss() || canSee("inventory.orders");
-    v.innerHTML = head("מה יש לי") + todoBox(r) + `
-      <div class="inv-nav"><a class="btn" href="#inventory:count">ספירה</a><a class="btn" href="#inventory:freeze">הקפאות</a>
-        ${orders ? `<a class="btn" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}</div>
+    v.innerHTML = head("מה יש לי") + todoSmall(r) + `
       <div class="seg ih-seg hv-tabs" id="hvT" role="tablist">${TABS.map(([k, t]) => `<button type="button" role="tab" data-k="${k}" class="${H.tab === k ? "on" : ""}" aria-selected="${H.tab === k}">${t}</button>`).join("")}</div>
-      <div id="hvB"></div>`;
+      <div id="hvB"></div>
+      <div class="inv-nav hv-actions"><a class="btn" href="#inventory:count">ספירה</a><a class="btn" href="#inventory:freeze">הקפאות</a>
+        ${orders ? `<a class="btn" href="#inventory:order">המלצת הזמנה</a><a class="btn" href="#inventory:rules">ספקים והזמנות</a>` : ""}</div>`;
     $$("[data-td]").forEach(b => b.onclick = () => { const l = $("#td-" + b.dataset.td); l.hidden = !l.hidden; b.setAttribute("aria-expanded", String(!l.hidden)); });
-    const show = () => H.tab === "fresh" ? freshTab(r, $("#hvB")) : listTab(r, H.tab, $("#hvB"));
+    const show = () => H.tab === "fresh" ? freshTab(r, $("#hvB")) : H.tab === "frozen" ? frozenTab(r, $("#hvB"))
+      : H.tab === "cool" || H.tab === "shelf" ? shopTab(r, H.tab, $("#hvB")) : plainTab(r, H.tab, $("#hvB"));
     $$("#hvT button").forEach(b => b.onclick = () => {
       H.tab = b.dataset.k;
       $$("#hvT button").forEach(y => { y.classList.toggle("on", y === b); y.setAttribute("aria-selected", String(y === b)); });
@@ -691,130 +706,271 @@ if (typeof registerModule === "function") (() => {
     await show();
   }
 
-  /* לשונית רשימה (קפוא ושאר / יבש ותבלינים / אריזות): לפי קבוצה או תוקף קרוב */
-  function listTab(r, tab, el) {
-    const N = ST.hv;
-    const mine = r.rows.filter(x => tabOf(x) === tab && (+x.total !== 0 || (x.flags || []).length));
+  /* מצב לכל לשונית: חיפוש, סינונים, מיון */
+  const tabState = k => (ST.hv.t[k] = ST.hv.t[k] || {q: "", f: {}, sort: null, dir: 1});
+  const match = (q, ...xs) => !q || xs.some(s => String(s == null ? "" : s).includes(q));
+  const sel = (id, label, vals, cur) => vals.length > 1 ? `<label class="hv-f">${label}<select id="${id}"><option value="">הכול</option>${vals.map(x => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>` : "";
+  const uniq = xs => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, "he"));
+  const sortRows = (rows, S, cols) => {
+    const c = cols.find(c => c.k === S.sort);
+    if (!c) return rows;
+    return rows.slice().sort((a, b) => { const x = c.v(a), y = c.v(b);
+      if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+      return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "he")) * S.dir; });
+  };
+  const thead = (cols, S) => `<thead><tr>${cols.map(c => `<th class="${c.num ? "num" : ""} hv-sort" data-s="${c.k}">${c.t}${S.sort === c.k ? (S.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>`;
+  const bindSort = (el, S, draw) => el.querySelectorAll("[data-s]").forEach(th => th.onclick = () => {
+    if (S.sort === th.dataset.s) { if (S.dir < 0) S.sort = null; else S.dir = -1; } else { S.sort = th.dataset.s; S.dir = 1; }
+    draw(); });
+
+  /* קירור חנות / מוצרי מדף (0365): מוצרים מהקופה לפי הקבוצה שלהם. כמות = מה שנקלט אצלנו פחות מה שנמכר מאז;
+     מוצר שלא נקלט אף פעם – "לא נקלט" (רק מכירות וצפי). נטען רק כשפותחים את הלשונית. */
+  const shopKeys = s => new Set((s && s.rows || []).flatMap(y => [y.plu, y.barcode].filter(Boolean)));
+  async function shopTab(r, tab, el) {
+    const S = tabState(tab);
+    if (!ST.shop) { el.innerHTML = `<div class="empty">טוען…</div>`;
+      try { ST.shop = await rpc("inv_shop", {p_store: STORE.id}); } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; } }
+    const sh = ST.shop;
+    if (!(sh.groups || []).length) { el.innerHTML = `<p class="mut">עוד לא נקבע אילו קבוצות מהקופה שייכות ללשונית הזו.</p>`; return; }
+    const mine = sh.rows.filter(y => y.tab === tab);
+    const u = y => `<span class="mut">יח'</span>`;
+    const cols = [
+      {k: "code", t: "קוד", v: y => +y.plu || y.plu, c: y => `<span class="num">${esc(y.plu)}</span>`},
+      {k: "name", t: "פריט", v: y => y.name, c: y => esc(y.name || "")},
+      {k: "sup", t: "ספק", v: y => y.sup, c: y => esc(y.sup || "—")},
+      {k: "qty", t: "כמות", num: true, v: y => y.qty == null ? null : +y.qty,
+        c: y => y.qty == null ? `<span class="mut">לא נקלט</span>` : `${+y.qty < 0 ? `<span class="down">${qn(y.qty)}</span>` : qn(y.qty)} ${u(y)}`},
+      {k: "s30", t: "נמכר ב־30 יום", num: true, v: y => +y.sold30 || 0, c: y => `${qn(y.sold30)} ${u(y)}`},
+      {k: "last", t: "מכירה אחרונה", num: true, v: y => y.last_sale, c: y => dmy(y.last_sale)},
+      {k: "use", t: "צפי מכר לחודשיים", num: true, v: y => y.use60 == null ? null : +y.use60,
+        c: y => y.use60 == null ? `<span class="mut">אין עדיין</span>` : `${qn(y.use60)} ${u(y)}`}];
     const draw = () => {
-      const q = N.q.trim();
-      const shown = mine.filter(x => !q || String(x.name).includes(q) || String(x.item_id).startsWith(q));
-      const s = sums(mine.filter(x => +x.total > 0));
-      const cell = x => `<td class="num" dir="ltr">${qtyCell(x)}</td>
-        ${r.money ? `<td class="num">${x.value != null ? qn(Math.round(+x.value)) : "—"}</td>` : ""}
-        <td class="num">${x.days_left != null ? qn(x.days_left) : "—"}</td>
-        <td class="num ${soonOf(r, x) ? "ih-soon" : ""}">${dm(x.exp_first)}</td>`;
-      const row = x => `<tr class="ih-it" data-h="${itemHref(x)}"><td>${esc(x.name)} ${flagTags(x.flags)}</td>${cell(x)}</tr>`;
-      const th = `<thead><tr><th>${N.mode === "exp" ? "פריט" : "קבוצה / פריט"}</th><th class="num">כמות</th>${r.money ? `<th class="num">₪</th>` : ""}<th class="num">ימים</th><th class="num">תוקף</th></tr></thead>`;
+      const q = S.q.trim();
+      const rows = mine.filter(y => match(q, y.name, y.plu, y.barcode, y.sup) && (!S.f.sup || y.sup === S.f.sup) && (!S.f.grp || y.grp === S.f.grp)
+        && (!S.f.got || y.qty != null));
+      const tr = y => `<tr>${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.c(y)}</td>`).join("")}</tr>`;
       let body;
-      if (N.mode === "exp") {
-        const ex = shown.filter(x => x.exp_first && +x.total > 0).sort((a, b) => a.exp_first.localeCompare(b.exp_first));
-        body = ex.map(row).join("") || `<tr><td colspan="5" class="mut">אין תוקף רשום למה שבמלאי. תוקף נרשם בקבלת סחורה, בקרטון ובאריזה.</td></tr>`;
-      } else {
-        const by = {};
-        shown.forEach(x => { const g = x.group || (tab === "prod" ? "בלי קבוצה" : catName(x.category)); (by[g] = by[g] || []).push(x); });
-        const gs = Object.entries(by).map(([g, xs]) => {
-          const ss = sums(xs.filter(x => +x.total > 0)), ex = xs.filter(x => x.exp_first && +x.total > 0).map(x => x.exp_first).sort()[0];
-          return {g, xs, ss, ex, bad: xs.some(x => +x.total < 0 || soonOf(r, x))};
-        }).sort((a, b) => (r.money ? b.ss.value - a.ss.value : 0) || b.ss.kg - a.ss.kg);
-        body = gs.map(G => {
-          const open = q || N.open[tab + ":" + G.g];
-          return `<tr class="ih-grp ${open ? "on" : ""}" data-g="${esc(G.g)}"><td>${open ? "▾" : "◂"} ${esc(G.g)} <span class="mut num">${G.xs.length}</span>${G.bad ? ` <i class="ih-dot"></i>` : ""}</td>
-            <td class="num">${qn(Math.round(G.ss.kg * 10) / 10)}</td>${r.money ? `<td class="num">${qn(Math.round(G.ss.value))}</td>` : ""}
-            <td class="num">${G.ss.days != null ? qn(Math.round(G.ss.days * 10) / 10) : "—"}</td><td class="num ${G.ex && G.ex <= addDay(r.today, 1) ? "ih-soon" : ""}">${dm(G.ex)}</td></tr>
-            ${open ? G.xs.sort((a, b) => (+b.value || 0) - (+a.value || 0) || +b.total - +a.total).map(row).join("") : ""}`;
-        }).join("") || `<tr><td colspan="5" class="mut">${q ? "לא נמצא" : "אין מלאי בלשונית הזו"}</td></tr>`;
+      if (S.sort) body = sortRows(rows, S, cols).map(tr).join("");
+      else {
+        const by = {}; rows.forEach(y => (by[y.grp] = by[y.grp] || []).push(y));
+        body = Object.keys(by).sort((a, b) => a.localeCompare(b, "he")).map(g => `<tr class="hv-gh"><td colspan="${cols.length}">${esc(g)} <span class="mut num">${by[g].length}</span></td></tr>`
+          + by[g].sort((a, b) => String(a.name).localeCompare(String(b.name), "he")).map(tr).join("")).join("");
       }
-      $("#nvBody").innerHTML = `
-        <div class="kpis ih-kp">${r.money ? `<div class="kpi"><span class="k">שווי</span><b>${NIS(s.value)}</b>${s.noCost ? `<span class="s">${s.noCost} בלי עלות</span>` : ""}</div>` : ""}
-          <div class="kpi"><span class="k">${tab === "pack" ? "פריטים" : 'ק"ג'}</span><b>${tab === "pack" ? qn(mine.filter(x => +x.total > 0).length) : qn(Math.round(s.kg))}</b></div>
-          <div class="kpi"><span class="k">ימים למלאי</span><b>${s.days != null ? qn(Math.round(s.days * 10) / 10) : "—"}</b></div></div>
-        <div class="op-wrap"><table class="inv-t ih-t">${th}<tbody>${body}</tbody></table></div>`;
-      $$("#nvBody [data-g]").forEach(t => t.onclick = () => { const k = tab + ":" + t.dataset.g; N.open[k] = !N.open[k]; draw(); });
-      $$("#nvBody [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
+      $("#spT").innerHTML = thead(cols, S) + `<tbody>${body || `<tr><td colspan="${cols.length}" class="mut">${q ? "לא נמצא" : "אין מוצרים בלשונית הזו"}</td></tr>`}</tbody>`;
+      bindSort($("#spT"), S, draw);
     };
-    el.innerHTML = `
-      <div class="seg ih-seg" id="nvM"><button type="button" data-m="group" class="${N.mode === "group" ? "on" : ""}">לפי קבוצה</button><button type="button" data-m="exp" class="${N.mode === "exp" ? "on" : ""}">תוקף קרוב</button></div>
-      <input type="search" id="nvQ" placeholder="חיפוש לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(N.q)}">
-      <div id="nvBody"></div>
-      <div class="foot"><span>כמות = אחסנה + חנות. ימים = כמה זמן זה יחזיק לפי מה שיצא ב־28 הימים האחרונים. תוקף = הקרוב ביותר במה שעוד במלאי.${r.money ? " ₪ לפי העלות האחרונה, לפני מע\"מ." : ""}</span></div>`;
-    $$("#nvM button").forEach(b => b.onclick = () => { N.mode = b.dataset.m; $$("#nvM button").forEach(y => y.classList.toggle("on", y === b)); draw(); });
-    $("#nvQ").oninput = e => { N.q = e.target.value; draw(); };
+    el.innerHTML = `<div class="hv-bar"><input type="search" id="spQ" placeholder="חיפוש – שם, קוד, ברקוד או ספק" aria-label="חיפוש" autocomplete="off" value="${esc(S.q)}">
+        ${sel("spS", "ספק", uniq(mine.map(y => y.sup)), S.f.sup)}${sel("spG", "קבוצה בקופה", uniq(mine.map(y => y.grp)), S.f.grp)}
+        <label class="hv-f hv-chk"><input type="checkbox" id="spN" ${S.f.got ? "checked" : ""}> רק מה שנקלט במלאי</label></div>
+      <div class="op-wrap"><table class="inv-t ih-t hv-t" id="spT"></table></div>
+      <div class="foot"><span>הרשימה = מוצרים מהקבוצות האלה שנמכרו ב־90 הימים האחרונים או שנקלטו במלאי. כמות = מה שנקלט (קבלה או ספירה) פחות מה שנמכר בקופה מאז.
+        "לא נקלט" = המוצר עוד לא עבר בקבלה או בספירה, ולכן הכמות לא ידועה. צפי לחודשיים = ${sh.ly ? "מה שנמכר באותם 60 יום בשנה שעברה, ואם אין – " : ""}מכירות 28 הימים האחרונים × 60/28.
+        לחיצה על כותרת = מיון.</span></div>`;
+    $("#spQ").oninput = e => { S.q = e.target.value; draw(); };
+    const sS = $("#spS"), sG = $("#spG");
+    if (sS) sS.onchange = e => { S.f.sup = e.target.value; draw(); };
+    if (sG) sG.onchange = e => { S.f.grp = e.target.value; draw(); };
+    $("#spN").onchange = e => { S.f.got = e.target.checked; draw(); };
     draw();
   }
 
-  /* ---------- לשונית "טריים": שלוש שכבות (0245/0246) – חומר גלם / בתהליך / מגשים ---------- */
+  /* תבלינים וירק / אריזות ומדבקות / ניקוי ומתכלים */  function plainTab(r, tab, el) {
+    const S = tabState(tab);
+    const mine = r.rows.filter(x => tabOf(x) === tab && (+x.total !== 0 || x.use60 != null || (x.flags || []).length));
+    const withExp = tab === "dry";
+    const cols = [
+      {k: "code", t: "קוד", v: x => x.code ? (isNaN(+x.code) ? x.code : +x.code) : null, c: x => `<span class="num">${esc(x.code || "")}</span>`},
+      {k: "name", t: "פריט", v: x => x.name, c: x => `${esc(x.name)} ${flagTags(x.flags)}`},
+      {k: "sup", t: "ספק", v: x => x.sup, c: x => esc(x.sup || "—")},
+      {k: "qty", t: "כמות", num: true, v: x => +x.total, c: x => qtyCell(x)},
+      ...(withExp ? [{k: "exp", t: "תוקף", num: true, v: x => x.exp_first, c: x => `<span class="${soonOf(r, x) ? "ih-soon" : ""}">${dm(x.exp_first)}</span>`}] : []),
+      {k: "use", t: withExp ? "צפי שימוש לחודשיים" : "צפי שימוש לחודשיים", num: true, v: x => x.use60 == null ? null : +x.use60, c: x => use60Cell(x)}];
+    const grpOf = x => x.item_type === "product" ? "מוצרים למכירה" : (x.rgrp || x.group || "אחר");
+    const draw = () => {
+      const q = S.q.trim();
+      let rows = mine.filter(x => match(q, x.name, x.code, x.sup) && (!S.f.sup || x.sup === S.f.sup) && (!S.f.grp || grpOf(x) === S.f.grp));
+      let body;
+      if (S.sort) body = sortRows(rows, S, cols).map(x => tr(x)).join("");
+      else {
+        const by = {}; rows.forEach(x => (by[grpOf(x)] = by[grpOf(x)] || []).push(x));
+        body = Object.keys(by).sort((a, b) => a.localeCompare(b, "he")).map(g => `<tr class="hv-gh"><td colspan="${cols.length}">${esc(g)} <span class="mut num">${by[g].length}</span></td></tr>`
+          + by[g].sort((a, b) => a.name.localeCompare(b.name, "he")).map(x => tr(x)).join("")).join("");
+      }
+      $("#pvT").innerHTML = thead(cols, S) + `<tbody>${body || `<tr><td colspan="${cols.length}" class="mut">${q ? "לא נמצא" : "אין מלאי בלשונית הזו"}</td></tr>`}</tbody>`;
+      bindSort($("#pvT"), S, draw);
+      $$("#pvT [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
+    };
+    const tr = x => `<tr class="ih-it" data-h="${itemHref(x)}">${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.c(x)}</td>`).join("")}</tr>`;
+    el.innerHTML = `<div class="hv-bar"><input type="search" id="pvQ" placeholder="חיפוש – שם, קוד או ספק" aria-label="חיפוש" autocomplete="off" value="${esc(S.q)}">
+        ${sel("pvS", "ספק", uniq(mine.map(x => x.sup)), S.f.sup)}${sel("pvG", "קבוצה", uniq(mine.map(grpOf)), S.f.grp)}</div>
+      <div class="op-wrap"><table class="inv-t ih-t hv-t" id="pvT"></table></div>
+      <div class="foot"><span>כמות = מחסן + חנות. צפי לחודשיים = ${r.ly ? "מה שנמכר בקופה באותם 60 יום בשנה שעברה, ואם אין – " : ""}מה שיצא מהמלאי ליום מאז שהפריט נרשם במלאי (עד 28 יום) × 60.
+        לחיצה על כותרת = מיון. לחיצה על פריט = כל התנועות שלו.</span></div>`;
+    $("#pvQ").oninput = e => { S.q = e.target.value; draw(); };
+    const sS = $("#pvS"), sG = $("#pvG");
+    if (sS) sS.onchange = e => { S.f.sup = e.target.value; draw(); };
+    if (sG) sG.onchange = e => { S.f.grp = e.target.value; draw(); };
+    draw();
+  }
+
+  /* קפואים: לכל קבלה שעוד במלאי – שורה */
+  const FROZEN_CATS = ["בקר", "עופות", "כבש", "דגים", "אווז", "ירקות קפואים", "אחר"];
+  const frozenCat = x => {
+    const g = x.rgrp || "", n = x.name || "";
+    if (g === "בקר" || /בקר|עגל|אנטריקוט|אסאדו|צלי|שייטל|פילה בקר/.test(n)) return "בקר";
+    if (g === "עוף" || g === "הודו" || /עוף|הודו|פרגי|כנפ|שניצל/.test(n)) return "עופות";
+    if (g === "כבש וטלה" || /כבש|טלה/.test(n)) return "כבש";
+    if (g === "דגים" || /דג|סלמון|אמנון|דניס|לברק/.test(n)) return "דגים";
+    if (g === "אווז" || /אווז/.test(n)) return "אווז";
+    if (g === "ירקות" || /ירק|שעועית|אפונה|תירס|במיה/.test(n)) return "ירקות קפואים";
+    return "אחר";
+  };
+  function frozenTab(r, el) {
+    const S = tabState("frozen");
+    const items = r.rows.filter(x => tabOf(x) === "frozen" && +x.total !== 0);
+    const lots = r.frozen_lots || [];
+    const rows = [];
+    items.forEach(x => {
+      const ls = lots.filter(l => l.item_id === String(x.item_id) && l.item_type === x.item_type);
+      const fcC = x.use60 == null ? null : x.kg_carton > 0 ? +x.use60 / +x.kg_carton : null;
+      const base = {x, cat: frozenCat(x), raw: x.item_type === "product" ? "" : `${x.code ? x.code + " " : ""}${x.name}`};
+      if (!ls.length) { rows.push(Object.assign({}, base, {code: x.code, name: x.name, src: x.item_type === "product" ? "—" : (x.sup || "—"),
+        cartons: null, kg: +x.total, exp: x.exp_first, fc: fcC, fcKg: x.use60, first: true})); return; }
+      ls.forEach((l, i) => rows.push(Object.assign({}, base, {
+        code: l.src === "self" ? x.code : (l.sup_code || x.code), name: l.doc_name || x.name,
+        src: l.src === "self" ? "ייצור עצמי" : l.src === "count" ? "נספר בספירה" : [l.sup, l.slaughter].filter(Boolean).join(" · "),
+        cartons: l.cartons, kg: +l.kg, exp: l.exp, fc: fcC, fcKg: x.use60, first: i === 0})));
+    });
+    const cols = [
+      {k: "code", t: "קוד", v: y => y.code ? (isNaN(+y.code) ? y.code : +y.code) : null, c: y => `<span class="num">${esc(y.code || "")}</span>`},
+      {k: "name", t: "שם אצל היבואן", v: y => y.name, c: y => esc(y.name)},
+      {k: "src", t: "יבואן / משחטה / ייצור עצמי", v: y => y.src, c: y => esc(y.src || "—")},
+      {k: "raw", t: "חומר גלם", v: y => y.raw, c: y => esc(y.raw || "—")},
+      {k: "ctn", t: "קרטונים", num: true, v: y => y.cartons, c: y => y.cartons != null ? qn(y.cartons) : "—"},
+      {k: "kg", t: "משקל", num: true, v: y => y.kg, c: y => `${y.kg < 0 ? `<span class="down">${qn(INVC.r3(y.kg))}</span>` : qn(INVC.r3(y.kg))} <span class="mut">${uN(y.x)}</span>`},
+      {k: "exp", t: "תפוגה", num: true, v: y => y.exp, c: y => `<span class="${y.exp && y.exp <= addDay(r.today, 1) ? "ih-soon" : ""}">${dmy(y.exp)}</span>`},
+      {k: "fc", t: "צפי לחודשיים (קרטונים)", num: true, v: y => y.fc, c: y => !y.first ? "" : y.fc != null ? qn(Math.round(y.fc * 10) / 10)
+        : +y.fcKg > 0 ? `${qn(y.fcKg)} <span class="mut">${uN(y.x)}</span>` : `<span class="mut">אין עדיין</span>`}];
+    const draw = () => {
+      const q = S.q.trim();
+      const shown = rows.filter(y => match(q, y.name, y.code, y.src, y.raw) && (!S.f.src || y.src === S.f.src) && (!S.f.raw || y.raw === S.f.raw));
+      let body = "";
+      FROZEN_CATS.forEach(cat => {
+        const xs = shown.filter(y => y.cat === cat);
+        if (!xs.length) return;
+        const kg = xs.filter(y => y.x.unit !== "unit").reduce((a, y) => a + y.kg, 0), ct = xs.reduce((a, y) => a + (+y.cartons || 0), 0);
+        body += `<tr class="hv-gh"><td colspan="4">${esc(cat)}</td><td class="num">${ct ? qn(Math.round(ct)) : ""}</td><td class="num">${qn(Math.round(kg))}</td><td colspan="2"></td></tr>`
+          + (S.sort ? sortRows(xs, S, cols) : xs.sort((a, b) => a.x.name.localeCompare(b.x.name, "he") || String(a.exp || "").localeCompare(String(b.exp || ""))))
+            .map(y => `<tr class="ih-it" data-h="${itemHref(y.x)}">${cols.map(c => `<td class="${c.num ? "num" : ""}">${c.c(y)}</td>`).join("")}</tr>`).join("");
+      });
+      $("#fzT").innerHTML = thead(cols, S) + `<tbody>${body || `<tr><td colspan="${cols.length}" class="mut">${q ? "לא נמצא" : "אין מלאי קפוא"}</td></tr>`}</tbody>`;
+      bindSort($("#fzT"), S, draw);
+      $$("#fzT [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
+    };
+    el.innerHTML = `<div class="hv-bar"><input type="search" id="fzQ2" placeholder="חיפוש – שם, קוד, יבואן או חומר גלם" aria-label="חיפוש" autocomplete="off" value="${esc(S.q)}">
+        ${sel("fzS", "יבואן", uniq(rows.map(y => y.src)), S.f.src)}${sel("fzR", "חומר גלם", uniq(rows.map(y => y.raw)), S.f.raw)}</div>
+      <div class="op-wrap"><table class="inv-t ih-t hv-t hv-wide" id="fzT"></table></div>
+      <div class="foot"><span>כל שורה = קבלה שעוד במלאי (מה שיצא יורד מהישן). קרטונים = לפי הק"ג לקרטון באותה קבלה.
+        צפי לחודשיים = ${r.ly ? "מכירה בקופה באותם 60 יום בשנה שעברה, ואם אין – " : ""}מה שיצא מהמלאי ליום מאז שהפריט נרשם במלאי (עד 28 יום) × 60, חלקי ממוצע הק"ג לקרטון. "אין עדיין" = עוד לא נרשמה יציאה.</span></div>`;
+    $("#fzQ2").oninput = e => { S.q = e.target.value; draw(); };
+    const a = $("#fzS"), b = $("#fzR");
+    if (a) a.onchange = e => { S.f.src = e.target.value; draw(); };
+    if (b) b.onchange = e => { S.f.raw = e.target.value; draw(); };
+    draw();
+  }
+
+  /* ---------- טריים: חומר גלם + המוצרים שיוצאים ממנו ---------- */
   const K1 = v => qn(Math.round((+v || 0) * 10) / 10);
   const hmL = iso => iso ? new Date(iso).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : "";
+  const BIRDS = [["עוף", "עוף"], ["הודו", "הודו"], ["בקר", "בקר"], ["כבש וטלה", "כבש וטלה"], ["אחר", "אחר"]];
+  const birdOfGroup = g => /הודו/.test(g || "") ? "הודו" : /עוף/.test(g || "") ? "עוף" : /בקר|עגל/.test(g || "") ? "בקר" : /כבש|טלה/.test(g || "") ? "כבש וטלה" : null;
   async function freshTab(r, el) {
     el.innerHTML = `<div class="empty">טוען…</div>`;
     let L, wl;
     try { [L, wl] = await Promise.all([rpc("inv_layers", {p_store: STORE.id}), rpc("inv_wip_list", {p_store: STORE.id}).catch(() => [])]); }
     catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     if (ST.hv.tab !== "fresh" || !el.isConnected) return;
-    ST.ly = ST.ly || {q: ""};
-    const P = L.products || [], RAW = L.raw || [], RUNS = L.runs || [], POOLS = L.pools || [];
-    const estLoss = RUNS.reduce((s, g) => s + (+g.est_loss_kg || 0), 0);
-    const tot = k => P.reduce((s, x) => s + (+x[k] || 0), 0);
-    const rawN = RAW.reduce((s, x) => s + (+x.n || 0), 0), rawKg = RAW.reduce((s, x) => s + (+x.kg || 0), 0);
-    const pname = Object.fromEntries(P.map(x => [String(x.plu), x.name]));
-    const inL = new Set(P.map(x => String(x.plu)));
-    const more = r.rows.filter(x => tabOf(x) === "fresh" && x.item_type === "product" && !inL.has(String(x.item_id)) && +x.total !== 0)
-      .sort((a, b) => +b.total - +a.total);
-    const palRaw = r.rows.filter(x => x.item_type !== "product" && tabOf(x) === "fresh" && +x.total !== 0);
+    const S = tabState("fresh");
+    const days = r.fc_days || [], d0 = r.today, d1 = (days.find(d => d.day > d0 && d.open) || {}).day;
+    const d1Name = !d1 ? "" : d1 === addDay(d0, 1) ? "מחר" : HE_DAY[dayOf(d1)];
+    const fc = (plu, d) => d && r.fc[String(plu)] ? r.fc[String(plu)][d] : null;
+
+    // חומרי הגלם: מהמלאי (טריים) + משפחות פלסטונים שלא שויכו לחומר גלם
+    const raws = {};
+    const rawOf = (id, o) => (raws[id] = raws[id] || Object.assign({id, n: 0, kg: 0, ek: null, prods: [], sups: new Set()}, o));
+    r.rows.filter(x => tabOf(x) === "fresh" && x.item_type !== "product").forEach(x =>
+      rawOf(String(x.item_id), {code: x.code, name: x.name, bird: birdOfGroup(x.rgrp) || birdOfGroup(x.name) || "אחר", x}));
+    (L.raw || []).forEach(p => {
+      const m = r.fam_raw[p.fam];
+      const R = m ? rawOf(String(m.id), {code: m.code, name: m.name, bird: birdOfGroup(m.grp) || "אחר"}) : rawOf("fam:" + p.fam, {code: "", name: p.fam, bird: birdOfGroup(p.fam) || "עוף"});
+      R.n += +p.n || 0; R.kg += +p.kg || 0; if (p.sup) R.sups.add(p.sup);
+      if (p.ek && (!R.ek || p.ek < R.ek)) R.ek = p.ek;
+    });
+    // המוצרים: מהשכבות + מוצרים טריים במלאי + מוצרים שיוצאים מחומר גלם שלנו
+    const prods = {};
+    const prodOf = (plu, o) => (prods[plu] = prods[plu] || Object.assign({plu, name: "", wip: 0, tray: 0, pend: 0}, o));
+    (L.products || []).forEach(p => prodOf(String(p.plu), {name: p.name, wip: +p.wip_kg || 0, tray: +p.tray_kg || 0, pend: +p.tray_pending_n || 0}));
+    r.rows.filter(x => tabOf(x) === "fresh" && x.item_type === "product").forEach(x => { const P = prodOf(String(x.item_id), {name: x.name}); if (!P.tray && !P.wip) P.tray = +x.total || 0; P.x = x; });
+    Object.keys(r.plu_raw || {}).forEach(plu => { if (!prods[plu]) prodOf(plu, {name: ""}); });
+    const names = {}; r.rows.forEach(x => { if (x.item_type === "product") names[String(x.item_id)] = x.name; });
+    Object.values(prods).forEach(P => {
+      if (!P.name) P.name = names[P.plu] || "מוצר " + P.plu;
+      const rid = r.plu_raw[P.plu];
+      if (rid && raws[rid]) raws[rid].prods.push(P);
+      else if (rid) { const g = r.plu_group[P.plu]; rawOf(rid, {code: "", name: "חומר גלם", bird: birdOfGroup(g) || "אחר"}).prods.push(P); }
+      else { const b = birdOfGroup(r.plu_group[P.plu]) || "אחר"; rawOf("none:" + b, {code: "", name: "מוצרים בלי חומר גלם מקושר", bird: b, none: true}).prods.push(P); }
+    });
+    const pTot = P => P.wip + P.tray;
+    const live = P => pTot(P) !== 0 || (fc(P.plu, d0) || 0) > 0 || (fc(P.plu, d1) || 0) > 0;
+
     const draw = () => {
-      const q = ST.ly.q.trim();
-      const rows = P.filter(x => !q || String(x.name).includes(q) || String(x.plu).startsWith(q))
-        .sort((a, b) => (+b.raw_kg + +b.wip_kg + +b.tray_kg) - (+a.raw_kg + +a.wip_kg + +a.tray_kg));
-      $("#lyT").innerHTML = rows.map(x => `<tr class="ih-it" data-h="#inventory:item:product:${x.plu}"><td>${esc(x.name)} <span class="mut num">${x.plu}</span></td>
-          <td class="num">${+x.raw_kg ? `~${K1(x.raw_kg)}` : "—"}</td>
-          <td class="num">${+x.wip_kg ? `~${K1(x.wip_kg)}` : "—"}</td>
-          <td class="num">${+x.tray_kg ? K1(x.tray_kg) : "—"}${+x.tray_pending_n ? `<span class="mut ly-s"> (${x.tray_pending_n} מגשים ממתינים)</span>` : ""}</td></tr>`).join("")
-        || `<tr><td colspan="4" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי בשכבות"}</td></tr>`;
-      if (rows.length > 1) {
-        const s = k => rows.reduce((a, x) => a + (+x[k] || 0), 0);
-        $("#lyT").innerHTML += `<tr class="ly-tot"><td><b>סה"כ</b></td><td class="num"><b>~${K1(s("raw_kg"))}</b></td>
-          <td class="num"><b>~${K1(s("wip_kg"))}</b></td><td class="num"><b>${K1(s("tray_kg"))}</b></td></tr>`;
-      }
-      $$("#lyT [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
+      const q = S.q.trim(), onlyStock = !!S.f.stock;
+      let body = "";
+      BIRDS.forEach(([b, title]) => {
+        const rs = Object.values(raws).filter(R => R.bird === b).sort((a, c) => (a.none - c.none) || a.name.localeCompare(c.name, "he"));
+        let part = "", sKg = 0, sN = 0, sW = 0, sT = 0;
+        rs.forEach(R => {
+          let ps = R.prods.filter(P => live(P) && (!onlyStock || pTot(P) > 0)).sort((a, c) => a.name.localeCompare(c.name, "he"));
+          const rawHit = match(q, R.name, R.code);
+          if (q && !rawHit) ps = ps.filter(P => match(q, P.name, P.plu));
+          if (q && !rawHit && !ps.length) return;
+          if (!R.n && !R.kg && !ps.length) return;
+          if (onlyStock && !R.kg && !ps.length) return;
+          const w = ps.reduce((a, P) => a + P.wip, 0), t = ps.reduce((a, P) => a + P.tray, 0);
+          sKg += R.kg; sN += R.n; sW += w; sT += t;
+          part += `<tr class="hv-raw" ${R.x ? `data-h="${itemHref(R.x)}"` : ""}><td class="num">${esc(R.code || "")}</td><td>${esc(R.name)}${R.sups.size ? `<span class="mut ly-s"> · ${esc([...R.sups].join(" + "))}</span>` : ""}</td>
+              <td class="num">${R.kg ? `${K1(R.kg)} <span class="mut">(${R.n})</span>` : "—"}${R.ek ? `<br><span class="ly-s ${R.ek <= addDay(r.today, 1) ? "ih-soon" : "mut"}">תוקף ${dm(R.ek)}</span>` : ""}</td>
+              <td class="num">${w ? "~" + K1(w) : "—"}</td><td class="num">${t ? K1(t) : "—"}</td><td class="num"><b>${R.kg + w + t ? K1(R.kg + w + t) : "—"}</b></td><td></td><td></td></tr>`
+            + ps.map(P => `<tr class="ih-it hv-prod" data-h="#inventory:item:product:${P.plu}"><td class="num">${P.plu}</td><td>${esc(P.name)}</td><td></td>
+              <td class="num">${P.wip ? "~" + K1(P.wip) : "—"}</td>
+              <td class="num">${P.tray ? `${P.tray < 0 ? `<span class="down">${K1(P.tray)}</span>` : K1(P.tray)}` : "—"}${P.pend ? `<span class="mut ly-s"> (${P.pend} ממתינים)</span>` : ""}</td>
+              <td class="num">${pTot(P) ? K1(pTot(P)) : "—"}</td><td class="num">${fc(P.plu, d0) != null ? K1(fc(P.plu, d0)) : "—"}</td><td class="num">${fc(P.plu, d1) != null ? K1(fc(P.plu, d1)) : "—"}</td></tr>`).join("");
+        });
+        if (part) body += `<tr class="hv-gh"><td colspan="2">${title}</td><td class="num">${sKg ? `${K1(sKg)} <span class="mut">(${sN})</span>` : ""}</td><td class="num">${sW ? "~" + K1(sW) : ""}</td><td class="num">${sT ? K1(sT) : ""}</td><td class="num">${K1(sKg + sW + sT)}</td><td colspan="2"></td></tr>` + part;
+      });
+      $("#frT").innerHTML = `<thead><tr><th class="num">קוד</th><th>פריט</th><th class="num">פלסטונים ק"ג (מס')</th><th class="num">בתהליך</th><th class="num">במגשים</th><th class="num">סה"כ</th>
+          <th class="num">צפי מכר היום</th><th class="num">צפי מכר ${esc(d1Name || "מחר")}</th></tr></thead><tbody>${body || `<tr><td colspan="8" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי"}</td></tr>`}</tbody>`;
+      $$("#frT [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
     };
-    el.innerHTML = `
-      <div class="kpis ih-kp">
-        <div class="kpi"><span class="k">חומר גלם</span><b>${K1(rawKg)}</b><span class="s"><span class="num">${rawN}</span> פלסטונים</span></div>
-        <div class="kpi"><span class="k">בתהליך (הערכה)</span><b>~${K1(tot("wip_kg"))}</b><span class="s"><span class="num">${RUNS.length}</span> פתוחים</span></div>
-        <div class="kpi"><span class="k">מגשים</span><b>${K1(tot("tray_kg"))}</b><span class="s">ק"ג</span></div>
-        ${estLoss ? `<div class="kpi"><span class="k">פחת משוער בתהליך</span><b>~${K1(estLoss)}</b><span class="s">נקבע בסגירת השבוע</span></div>` : ""}</div>
-      ${POOLS.length ? `<h3>מוצרי ביניים (הערכה)</h3>
-        <div class="op-wrap"><table class="inv-t"><thead><tr><th>מוצר ביניים</th><th class="num">צפוי</th><th class="num">יצא</th><th class="num">נשאר</th><th class="num">קבוצות</th></tr></thead><tbody>
-        ${POOLS.map(p => `<tr><td>${esc(p.name)}${p.plu ? ` <span class="mut num">${p.plu}</span>` : ""}</td><td class="num">~${K1(p.expected_kg)}</td>
-          <td class="num">${K1(p.out_kg)}</td><td class="num"><b>~${K1(p.left_kg)}</b></td><td class="num">${p.groups}</td></tr>`).join("")}</tbody></table></div>
-        <p class="mut ly-s">כל המוצרים שיוצאים ממוצר ביניים (שניצל טרי/קפוא/מתובל/תפזורת, טחון, מוקפץ, שיפודים…) יורדים מאותה הערכה – לא משנה מאיזה פלסטון.</p>` : ""}
-      <input type="search" id="lyQ" placeholder="חיפוש מוצר לפי שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(ST.ly.q)}">
-      <div class="op-wrap"><table class="inv-t ly-t"><thead><tr><th>מוצר</th><th class="num">חומר גלם</th><th class="num">בתהליך</th><th class="num">מגשים</th></tr></thead><tbody id="lyT"></tbody></table></div>
-      <h3>בתהליך עכשיו</h3>
-      <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
+    const RUNS = L.runs || [];
+    const pname2 = plu => (prods[String(plu)] || {}).name || plu;
+    el.innerHTML = `<div class="hv-bar"><input type="search" id="frQ" placeholder="חיפוש – מוצר או חומר גלם, שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(S.q)}">
+        <label class="hv-f hv-chk"><input type="checkbox" id="frS" ${S.f.stock ? "checked" : ""}> רק מה שיש במלאי</label></div>
+      <div class="op-wrap"><table class="inv-t ih-t hv-t hv-wide" id="frT"></table></div>
+      <div class="foot"><span>פלסטונים = מהקבלה ועוד לא נסרקו (בסוגריים – כמה פלסטונים). בתהליך = נסרקו ועוד לא נארזו, הערכה לפי הניצולת (~).
+        במגשים = במחסן ובחנות + מגשים מהמכונה שממתינים. צפי מכר = ממוצע 4 הימים האחרונים מאותו יום בשבוע בקופה, בק"ג או ביחידות כמו בקופה.</span></div>
+      <details class="hv-det"><summary>בתהליך עכשיו – פירוט (<span class="num">${RUNS.length}</span>)</summary>
+        <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
           <div><b>${esc(g.name || "")}</b> <span class="mut">${esc(g.opt || "")}</span>
             <div class="mut ly-s">${esc(g.sup || "")}${g.worker ? " · " + esc(g.worker) : ""} · <span class="num">${hmL(g.at)}</span> · <span class="num">${g.n}</span> פלסטונים · נכנס <span class="num">${K1(g.in_kg)}</span> ק"ג</div>
-            ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname[e.plu] || e.plu)}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}
-            ${+g.frozen_kg ? `<div class="ly-s">הוקפא בתפזורת: <span class="num">${K1(g.frozen_kg)}</span> ק"ג</div>` : ""}
-            ${+g.est_loss_kg ? `<div class="ly-s mut">פחת משוער: ~<span class="num">${K1(g.est_loss_kg)}</span> ק"ג</div>` : ""}</div>
+            ${g.bulk ? `<div class="ly-s">תפזורת לחנות – נסגר בסוף היום</div>` : `<div class="ly-s">${(g.expected || []).map(e => `${esc(pname2(e.plu))}: <span class="num">${K1(e.out)}</span> מתוך ~<span class="num">${K1(e.kg)}</span>`).join(" · ")}</div>`}
+            ${+g.frozen_kg ? `<div class="ly-s">הוקפא בתפזורת: <span class="num">${K1(g.frozen_kg)}</span> ק"ג</div>` : ""}</div>
           <button class="btn" data-frz="${g.grp}" type="button">הוקפא בתפזורת</button></div>`).join("") || `<p class="mut">אין פלסטונים פתוחים בתהליך.</p>`}</div>
-      <div id="hvW"></div>
-      <h3>חומר גלם – פלסטונים שלא נסרקו</h3>
-      <div class="op-wrap"><table class="inv-t"><thead><tr><th>פלסטון</th><th>ספק</th><th class="num">פלסטונים</th><th class="num">ק"ג</th><th class="num">תוקף</th></tr></thead><tbody>
-        ${RAW.map(x => `<tr><td>${esc(x.fam || "")}</td><td>${esc(x.sup || "")}</td><td class="num">${x.n}</td><td class="num">${K1(x.kg)}</td><td class="num">${dm(x.ek)}</td></tr>`).join("") || `<tr><td colspan="5" class="mut">אין פלסטונים שממתינים לסריקה.</td></tr>`}</tbody></table></div>
-      ${more.length ? `<h3>מוצרים טריים נוספים – מגשים במלאי</h3>
-        <div class="op-wrap"><table class="inv-t ih-t"><thead><tr><th>מוצר</th><th class="num">כמות</th><th class="num">ימים</th><th class="num">תוקף</th></tr></thead><tbody>
-        ${more.map(x => `<tr class="ih-it" data-h="${itemHref(x)}"><td>${esc(x.name)} ${flagTags(x.flags)}</td><td class="num" dir="ltr">${qtyCell(x)}</td>
-          <td class="num">${x.days_left != null ? qn(x.days_left) : "—"}</td><td class="num ${soonOf(r, x) ? "ih-soon" : ""}">${dm(x.exp_first)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-      ${palRaw.length ? `<details class="hv-det"><summary>חומר הגלם של הפלסטונים ביומן המלאי (<span class="num">${palRaw.length}</span>)</summary>
-        <div class="list">${palRaw.map(x => `<a class="row" href="${itemHref(x)}"><span>${esc(x.name)} ${flagTags(x.flags)}</span><b class="num" dir="ltr">${qtyCell(x)}</b></a>`).join("")}</div></details>` : ""}
-      <div class="inv-nav">${isBoss() ? `<a class="btn" href="#inventory:yields">ניצולת לפי תהליך, ספק ועובד</a>` : ""}</div>
-      <div class="foot"><span>חומר גלם = פלסטונים מהקבלה שעוד לא נסרקו (אחרי ספירה – לפי מה שנספר), ובשורת המוצר – כמה צפוי לצאת מהם לפי מה שיצא בעבר.
-        בתהליך = פלסטונים שנסרקו ועוד לא נארזו, לפי הניצולת (מהאפליקציה הישנה, ואחר כך מה שנלמד לכל משחטה). מגשים = מה שבמלאי (מחסן + חנות) ומגשים מהמכונה שממתינים.
-        הפחת האמיתי נקבע בסגירת השבוע.</span></div>`;
-    $("#lyQ").oninput = e => { ST.ly.q = e.target.value; draw(); };
+        <div id="hvW"></div>
+        <div class="inv-nav">${isBoss() ? `<a class="btn" href="#inventory:yields">ניצולת לפי תהליך, ספק ועובד</a>` : ""}</div></details>`;
+    $("#frQ").oninput = e => { S.q = e.target.value; draw(); };
+    $("#frS").onchange = e => { S.f.stock = e.target.checked; draw(); };
     el.querySelectorAll("#lyR [data-frz]").forEach(b => b.onclick = () => frozenSheet(+b.dataset.frz));
-    el.querySelectorAll(".ih-t [data-h]").forEach(t => t.onclick = () => { location.hash = t.dataset.h; });
     draw();
     wipSection($("#hvW"), wl || []);
   }
@@ -1002,8 +1158,9 @@ if (typeof registerModule === "function") (() => {
       if (sub === "yields" && isBoss()) return yieldsView();
       // "מה יש לי" – המסך האחד. נתיבים ישנים מפנים אליו (קישורים, התראות, קוביות)
       if (["wip", "layers"].includes(sub)) { location.replace("#inventory:fresh"); return; }
-      if (sub === "now") { location.replace(a === "exp" ? "#inventory:prod:exp" : "#inventory"); return; }
+      if (sub === "now") { location.replace(a === "exp" ? "#inventory:frozen" : "#inventory"); return; }
+      if (sub === "prod") { location.replace("#inventory:frozen"); return; }
       if (["list", "alerts"].includes(sub)) { location.replace("#inventory"); return; }
-      return have(sub, a);
+      return have(sub);
     }});
 })();
