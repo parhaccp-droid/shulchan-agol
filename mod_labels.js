@@ -461,7 +461,7 @@
     const none = !it0, hidden = e.print === 0, txt = it0 && isText(it0) && !hidden, al = it ? (+it.align === 4 ? 3 : +it.align) : 0;
     const alOk = txt && (S.dev !== "esl" || it0.align != null);
     const anyEd = Object.keys(S.edits).length > 0;
-    const tabs = [["home", "בית"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]].filter(([k]) => S.dev === "packer" || (S.dev === "scale" ? true : k !== "calib" && k !== "label"));
+    const tabs = [["home", "בית"], ["image", "תמונה"], ["label", "מדבקה"], ["arrange", "סידור"], ["view", "תצוגה"], ["calib", "כיול"]].filter(([k]) => S.dev === "packer" || (S.dev === "scale" ? true : k !== "calib" && k !== "label"));
     if (!tabs.some(([k]) => k === S.tab)) S.tab = "home";
     const fontOk = txt && S.fonts.length && it0.font != null && it0.font !== "";
     const fontSel = `<label class="lb-fontsel" title="${esc(T(fontOk ? "הגופן של הפריט – רק גופנים שהמכונה מכירה" : S.fonts.length ? "בחרו פריט טקסט" : "בחירת גופן תיפתח אחרי עדכון התוכנה במחשב בחנות"))}">
@@ -474,6 +474,8 @@
         + grp("גופן", `<div class="lb-fontbox">${fontSel}<div class="lb-fontrow">${btn("fs+", "grow", "הגדל", {off: !txt, tip: "הגדל גופן"})}<div class="lb-size" title="${esc(T("גודל גופן"))}">${txt ? num(it.size) : "—"}</div>${btn("fs-", "shrink", "הקטן", {off: !txt, tip: "הקטן גופן"})}${btn("bold", "bold", "מודגש", {off: !txt, on: txt && !!it.bold})}</div></div>`)
         + grp("יישור", btn("al3", "ar", "ימין", {off: !alOk, on: alOk && al === 3, tip: "יישור לימין"}) + btn("al2", "ac", "מרכז", {off: !alOk, on: alOk && al === 2, tip: "מרכוז"}) + btn("al1", "al", "שמאל", {off: !alOk, on: alOk && al === 1, tip: "יישור לשמאל"}))
         + grp("פריט", (hidden ? btn("show", "eye", "הצג", {tip: "החזר למדבקה"}) : btn("hide", "eyeoff", "הסתר", {off: none, tip: "הסתר מהמדבקה (Delete)"})) + btn("undo1", "revert", "כמו שהיה", {off: none || !S.edits[it0.code], tip: "החזר את הפריט כמו שהיה"}) + btn("next", "next", "הפריט הבא", {tip: "בחר את הפריט הבא"}));
+    } else if (S.tab === "image") {
+      body = imgRibbon();
     } else if (S.tab === "label") {
       const [W, H] = LBL(), [w0, h0] = LBL0(), st = S.stock || {};
       const ifld = (k, label, val, o = {}) => `<label class="lb-fld"><span>${esc(T(label))}</span><input type="number" inputmode="numeric" step="${o.step || 1}" min="${o.min}" max="${o.max}" data-f="${k}" value="${esc(String(val))}"${o.off ? " disabled" : ""}><i>${esc(T("מ\"מ"))}</i></label>`;
@@ -562,6 +564,7 @@
     if (a === "cal-print" || a === "cal-bg") return calibrate(a === "cal-print" ? "calibrate" : "background");
     if (a === "size0") { if (!S.edits._label) return; snap(); delete S.edits._label; return afterChange(); }
     if (a.startsWith("sh-")) return setShape(a.slice(3));
+    if (a.startsWith("img-")) return imgAct(a);
     if (a === "undo") return undo();
     if (a === "redo") return redo();
     if (a === "resetall") { if (!Object.keys(S.edits).length) return; snap(); S.edits = {}; return afterChange(); }
@@ -1175,6 +1178,215 @@
     el.querySelectorAll("[data-z]").forEach(b => b.onclick = () => act("z" + b.dataset.z));
   }
 
+  /* ---------- הוספת תמונה (10/12, אפי): תמונה → כמה המרות לבחירה, הלבן שקוף.
+     מדבקות (מכונות אריזה ומשקלים) – רק שחור. תגים – לפי הצבעים של סוג התג (שחור/לבן, + אדום, + צהוב),
+     צבע לתמונה, רקע (פס צבע כמו בעיצוב התגים בשרת) וניגודיות אוטומטית: על רקע כהה הדיו הופך ללבן.
+     העיבוד כולו בדפדפן, ברזולוציה של המכשיר (מדבקה 8 נק'/מ"מ, תג 4 נק'/מ"מ) – רואים בדיוק את הנקודות שיודפסו. ---------- */
+  const TAG_COLORS = {56: ["black", "red"], 77: ["black"], 109: ["black", "red", "yellow"], 36: ["black"], 29: ["black", "red"],
+                      111: ["black", "red", "yellow"], 72: ["black", "red"], 73: ["black", "red"]};
+  const INK = {black: "#111111", white: "#ffffff", red: "#c8102e", yellow: "#f2c200"};
+  const INK_HE = {black: "שחור", white: "לבן", red: "אדום", yellow: "צהוב", none: "שקוף"};
+  const MODES = {bw: ["black"], bwr: ["black", "red"], bwry: ["black", "red", "yellow"]};
+  const MODE_HE = {bw: "שחור-לבן", bwr: "שחור-לבן-אדום", bwry: "שחור-לבן-אדום-צהוב"};
+  const DPM = () => (S.dev === "esl" ? 1 / EU : 8);           // נקודות למ"מ במכשיר
+  const tagMode = () => { const c = TAG_COLORS[+S.machine] || ["black"]; return c.includes("yellow") ? "bwry" : c.includes("red") ? "bwr" : "bw"; };
+  const colorsOf = mode => (S.dev === "esl" ? MODES[mode || tagMode()] : ["black"]);
+  const IMGV = [
+    {k: "otsu", he: "קווים חדים", tip: "סף אוטומטי – ללוגו ולציור"},
+    {k: "dark", he: "קווים עבים", tip: "יותר שחור – לפרטים דקים"},
+    {k: "light", he: "קווים דקים", tip: "פחות שחור – לתמונה כהה"},
+    {k: "fs", he: "צילום – נקודות", tip: "פיזור נקודות (Floyd–Steinberg) – לצילום"},
+    {k: "atk", he: "צילום – עדין", tip: "פיזור עדין (Atkinson) – בהיר ונקי יותר"},
+    {k: "bayer", he: "רשת נקודות", tip: "כמו בעיתון – אחיד ויציב בהדפסה"},
+    {k: "edge", he: "קו מתאר", tip: "רק קווי המתאר – חסכוני וברור"},
+    {k: "tones", he: "בגוונים של התג", tip: "כהה → שחור, בינוני → אדום, בהיר → צהוב", color: true}];
+  let IMGSEQ = 0;
+  const selImg = () => (S.imgs || []).find(m => m.id === S.selImg);
+
+  function imgGray(m, tw, th) {                                // התמונה (אחרי חיתוך) → גווני אפור בגודל tw×th, עם ניגודיות
+    const c = document.createElement("canvas"); c.width = tw; c.height = th;
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, tw, th);
+    x.imageSmoothingQuality = "high";
+    const cr = m.crop; x.drawImage(m.src, cr.x, cr.y, cr.w, cr.h, 0, 0, tw, th);
+    const d = x.getImageData(0, 0, tw, th).data, g = new Float32Array(tw * th), hist = new Uint32Array(256);
+    for (let i = 0; i < g.length; i++) { const v = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; g[i] = v; hist[v | 0]++; }
+    let lo = 0, hi = 255, acc = 0; const n = g.length;                  // מתיחה אוטומטית (1%–99%)
+    for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc > n * 0.01) { lo = i; break; } }
+    acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.01) { hi = i; break; } }
+    const sp = Math.max(30, hi - lo), cf = 1 + (+m.contrast || 0) / 100, br = (+m.bright || 0) * 1.28;
+    for (let i = 0; i < n; i++) {
+      let v = (g[i] - lo) * 255 / sp; v = (v - 128) * cf + 128 + br;
+      if (m.invert) v = 255 - v;
+      g[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+    return g;
+  }
+  function otsu(g) {
+    const h = new Float64Array(256); for (const v of g) h[v | 0]++;
+    let sum = 0; for (let i = 0; i < 256; i++) sum += i * h[i];
+    let wB = 0, sB = 0, best = 0, t = 128; const n = g.length;
+    for (let i = 0; i < 256; i++) {
+      wB += h[i]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+      sB += i * h[i]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > best) { best = v; t = i; }
+    }
+    return t;
+  }
+  /* מסכה: 0 = שקוף (לבן), 1 = דיו ראשי, 2 = צבע שני (אדום), 3 = צבע שלישי (צהוב) */
+  function imgMask(g, w, h, kind, ncol) {
+    const o = new Uint8Array(w * h), t = otsu(g);
+    if (kind === "otsu" || kind === "dark" || kind === "light") {
+      const tt = t + (kind === "dark" ? 35 : kind === "light" ? -35 : 0);
+      for (let i = 0; i < o.length; i++) o[i] = g[i] < tt ? 1 : 0;
+    } else if (kind === "fs" || kind === "atk") {
+      const e = Float32Array.from(g);
+      const spread = kind === "fs" ? [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]]
+                                   : [[1, 0, 1 / 8], [2, 0, 1 / 8], [-1, 1, 1 / 8], [0, 1, 1 / 8], [1, 1, 1 / 8], [0, 2, 1 / 8]];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x, v = e[i], nv = v < 128 ? 0 : 255, er = v - nv; o[i] = nv ? 0 : 1;
+        for (const [dx, dy, f] of spread) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < w && yy < h) e[yy * w + xx] += er * f; }
+      }
+    } else if (kind === "bayer") {
+      const B = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+                 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; o[i] = g[i] < (B[(y & 7) * 8 + (x & 7)] + 0.5) * 4 ? 1 : 0; }
+    } else if (kind === "edge") {
+      const mg = new Float32Array(w * h); let mx = 1;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const p = (dx, dy) => g[(y + dy) * w + x + dx];
+        const gx = -p(-1, -1) - 2 * p(-1, 0) - p(-1, 1) + p(1, -1) + 2 * p(1, 0) + p(1, 1);
+        const gy = -p(-1, -1) - 2 * p(0, -1) - p(1, -1) + p(-1, 1) + 2 * p(0, 1) + p(1, 1);
+        const v = Math.hypot(gx, gy); mg[y * w + x] = v; if (v > mx) mx = v;
+      }
+      for (let i = 0; i < o.length; i++) o[i] = mg[i] > mx * 0.22 ? 1 : 0;
+    } else if (kind === "tones") {                               // לפי עוצמת הכהות – כמה צבעים שיש בתג
+      const t1 = t * 0.55, t2 = t, t3 = t + (255 - t) * 0.45;
+      for (let i = 0; i < o.length; i++) { const v = g[i]; o[i] = v < t1 ? 1 : v < t2 ? (ncol > 1 ? 2 : 1) : (ncol > 2 && v < t3) ? 3 : 0; }
+    }
+    return o;
+  }
+  /* צבעים בפועל: ניגודיות אוטומטית – דיו שחור על רקע שחור/אדום → לבן; צהוב על צהוב → שחור */
+  function imgInks(m) {
+    let ink = S.dev === "esl" ? (m.ink || "black") : "black";
+    const bg = S.dev === "esl" ? (m.bg || "none") : "none";
+    if (m.auto !== false && bg !== "none") {
+      if (bg === ink) ink = bg === "black" || bg === "red" ? "white" : "black";
+      else if (ink === "black" && (bg === "black" || bg === "red")) ink = "white";
+    }
+    // בגוונים: צבע שזהה לרקע נעלם – מחליפים אותו בצבע שבולט עליו
+    const t2 = bg === "red" ? (ink === "black" ? "white" : "black") : "red";
+    const t3 = bg === "yellow" ? (ink === "black" ? "red" : "black") : "yellow";
+    return {ink, bg, t2, t3};
+  }
+  function imgRender(m, tw, th, kind) {                         // → dataURL (שקוף איפה שלבן)
+    const g = imgGray(m, tw, th), cols = colorsOf(m.mode), mk = imgMask(g, tw, th, kind || m.kind, cols.length);
+    const c = document.createElement("canvas"); c.width = tw; c.height = th;
+    const x = c.getContext("2d"), id = x.createImageData(tw, th), {ink, t2, t3} = imgInks(m);
+    const rgb = s => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+    const pal = [null, rgb(INK[ink]), rgb(INK[t2]), rgb(INK[t3])];
+    let ink1 = 0;
+    for (let i = 0; i < mk.length; i++) { const p = pal[mk[i]]; if (!p) continue; id.data.set(p, i * 4); id.data[i * 4 + 3] = 255; if (mk[i] === 1) ink1++; }
+    x.putImageData(id, 0, 0);
+    return {url: c.toDataURL("image/png"), cover: ink1 / mk.length};
+  }
+  function imgTrim(src) {                                       // חיתוך שוליים לבנים/שקופים
+    const s = Math.min(1, 400 / Math.max(src.width, src.height)), w = Math.max(1, Math.round(src.width * s)), h = Math.max(1, Math.round(src.height * s));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(src, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) {
+      const i = (y * w + xx) * 4; if (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] < 232) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return {x: 0, y: 0, w: src.width, h: src.height};
+    const pad = 2; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+    return {x: x0 / s, y: y0 / s, w: (x1 - x0 + 1) / s, h: (y1 - y0 + 1) / s};
+  }
+  function imgPaint(m) {                                        // מצייר את התמונה בגודל שלה על המדבקה, ברזולוציית המכשיר
+    const tw = Math.max(4, Math.round(m.w * DPM())), th = Math.max(4, Math.round(m.h * DPM()));
+    const r = imgRender(m, tw, th); m.url = r.url; m.px = [tw, th];
+  }
+  function pickImage() {
+    const f = document.createElement("input"); f.type = "file"; f.accept = "image/*";
+    f.onchange = () => {
+      const file = f.files && f.files[0]; if (!file) return;
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => {
+        const crop = imgTrim(im), [W, H] = LBL(), ar = crop.h / crop.w;
+        let w = W * 0.4, h = w * ar; if (h > H * 0.6) { h = H * 0.6; w = h / ar; }
+        const m = {id: "img" + (++IMGSEQ), src: im, name: file.name, crop, kind: "otsu", contrast: 0, bright: 0, invert: false,
+                   mode: tagMode(), ink: "black", bg: "none", auto: true, w: r1(w), h: r1(h), l: r1((W - w) / 2), t: r1((H - h) / 2), isNew: true};
+        imgDlg(m);
+      };
+      im.onerror = () => toast(T("לא הצלחתי לפתוח את התמונה – נסו קובץ JPG או PNG"));
+      im.src = url;
+    };
+    f.click();
+  }
+  function imgDlg(m) {
+    const esl = S.dev === "esl", cols = () => colorsOf(m.mode);
+    const VW_ = 150, vh = Math.max(40, Math.min(150, Math.round(VW_ * m.h / m.w)));
+    const chips = (name, list, cur) => list.map(c => `<button type="button" class="lb-chip${c === cur ? " on" : ""}" data-${name}="${c}" aria-pressed="${c === cur}"><i style="background:${c === "none" ? "transparent" : INK[c]}"></i>${esc(T(INK_HE[c]))}</button>`).join("");
+    const body = () => {
+      const tw = Math.max(4, Math.round(m.w * DPM())), th = Math.max(4, Math.round(m.h * DPM()));
+      const vs = IMGV.filter(v => !v.color || (esl && cols().length > 1));
+      const bgList = esl ? ["none", "white", ...cols()] : [];
+      const inkList = esl ? ["black", "white", ...cols().filter(c => c !== "black")] : [];
+      const {ink} = imgInks(m);
+      return `<h3>${esc(T("הוספת תמונה"))}</h3>
+        <p class="mut">${esc(T(esl ? `תג ${S.machine ? "מסוג " + S.machine + " – " : ""}צבעים: ${cols().map(c => INK_HE[c]).join(", ")} על לבן. הלבן בתמונה שקוף.` : "מדבקה – מודפסת רק בשחור. הלבן בתמונה שקוף – רואים דרכו את המדבקה."))}
+          ${esc(T("כל גרסה מוצגת בנקודות האמיתיות של המכשיר"))} (${num(tw + "×" + th)} ${esc(T("נקודות"))}).</p>
+        ${esl ? `<div class="lb-imgrow"><b>${esc(T("להציג כמו תג"))}</b>${Object.keys(MODES).map(k => `<button type="button" class="lb-chip${m.mode === k ? " on" : ""}" data-mode="${k}">${esc(T(MODE_HE[k]))}${k === tagMode() ? ` <span class="mut">(${esc(T("התג הזה"))})</span>` : ""}</button>`).join("")}</div>` : ""}
+        <div class="lb-imgvars">${vs.map(v => { const r = imgRender(m, tw, th, v.k); return `<button type="button" class="lb-imgvar${m.kind === v.k ? " on" : ""}" data-kind="${v.k}" title="${esc(T(v.tip))}">
+            <span class="lb-imgbg" style="width:${VW_}px;height:${vh}px;${m.bg !== "none" && esl ? `background:${INK[m.bg]}` : ""}"><img src="${r.url}" alt="" style="width:${VW_}px;height:${vh}px"></span>
+            <b>${esc(T(v.he))}</b><span class="mut">${esc(T(v.tip))}</span>${r.cover > 0.6 ? `<span class="lb-imgwarn">${esc(T("כמעט הכול שחור"))}</span>` : ""}</button>`; }).join("")}</div>
+        <div class="lb-imgctl">
+          <label>${esc(T("ניגודיות"))}<input type="range" min="-60" max="100" step="5" data-r="contrast" value="${m.contrast}"></label>
+          <label>${esc(T("בהירות"))}<input type="range" min="-60" max="60" step="5" data-r="bright" value="${m.bright}"></label>
+          <label class="lb-imgck"><input type="checkbox" data-c="invert"${m.invert ? " checked" : ""}>${esc(T("הפוך (לבן על שחור)"))}</label>
+        </div>
+        ${esl ? `<div class="lb-imgrow"><b>${esc(T("צבע התמונה"))}</b>${chips("ink", inkList, m.ink)}</div>
+          <div class="lb-imgrow"><b>${esc(T("רקע"))}</b>${chips("bg", bgList, m.bg)}</div>
+          <div class="lb-imgrow"><label class="lb-imgck"><input type="checkbox" data-c="auto"${m.auto !== false ? " checked" : ""}>${esc(T("ניגודיות אוטומטית – על רקע כהה התמונה נצבעת לבן"))}</label>
+            ${ink !== m.ink ? `<span class="lb-imgnote">${esc(T("התמונה תוצג ב"))}${esc(T(INK_HE[ink]))}</span>` : ""}</div>` : ""}
+        <div class="lb-dbtns"><button type="button" class="btn amber" data-ok>${esc(T(m.isNew ? "הוסף למדבקה" : "עדכן"))}</button>
+          <button type="button" class="btn" data-close>${esc(T("ביטול"))}</button></div>`;
+    };
+    const wire = d => {
+      d.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { m.kind = b.dataset.kind; again(); });
+      d.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { m.mode = b.dataset.mode; if (!["none", "white", ...cols()].includes(m.bg)) m.bg = "none"; if (!["black", "white", ...cols()].includes(m.ink)) m.ink = "black"; if (m.kind === "tones" && cols().length < 2) m.kind = "otsu"; again(); });
+      d.querySelectorAll("[data-ink]").forEach(b => b.onclick = () => { m.ink = b.dataset.ink; again(); });
+      d.querySelectorAll("[data-bg]").forEach(b => b.onclick = () => { m.bg = b.dataset.bg; again(); });
+      d.querySelectorAll("[data-r]").forEach(r => r.onchange = () => { m[r.dataset.r] = +r.value; again(); });
+      d.querySelectorAll("[data-c]").forEach(c => c.onchange = () => { m[c.dataset.c] = c.checked; again(); });
+      d.querySelector("[data-ok]").onclick = () => {
+        imgPaint(m);
+        if (m.isNew) { delete m.isNew; S.imgs = (S.imgs || []).concat(m); }
+        S.selImg = m.id; S.sel = null; d.close(); S.tab = "image"; refresh();
+      };
+    };
+    const again = () => { const d = $("#lbDlg"), y = d ? d.scrollTop : 0; dlg(body(), wire); const d2 = $("#lbDlg"); if (d2) d2.scrollTop = y; };
+    dlg(body(), wire);
+  }
+  function imgAct(a) {
+    const m = selImg();
+    if (a === "img-add") return pickImage();
+    if (!m) return;
+    if (a === "img-edit") return imgDlg(m);
+    if (a === "img-del") { S.imgs = S.imgs.filter(x => x !== m); S.selImg = null; return refresh(); }
+    if (a.startsWith("img-ink-")) { m.ink = a.slice(8); imgPaint(m); return refresh(); }
+    if (a.startsWith("img-bg-")) { m.bg = a.slice(7); imgPaint(m); return refresh(); }
+  }
+  function imgRibbon() {
+    const m = selImg(), esl = S.dev === "esl", cols = colorsOf(m && m.mode);
+    const chip = (a, c, on) => `<button type="button" class="lb-chip${on ? " on" : ""}" data-a="${a}"${m ? "" : " disabled"}><i style="background:${c === "none" ? "transparent" : INK[c]}"></i>${esc(T(INK_HE[c]))}</button>`;
+    return grp("תמונה", btn("img-add", "image", "הוסף תמונה", {big: true, tip: "תמונה מהטלפון או מהמחשב – לוגו, כשרות, איור"})
+        + btn("img-edit", "cmp", "סגנון ההמרה", {off: !m, tip: "בחירה מחדש בין גרסאות השחור-לבן"}) + btn("img-del", "eyeoff", "מחק", {off: !m}))
+      + (esl ? grp("צבע התמונה", `<div class="lb-chips">${["black", "white", ...cols.filter(c => c !== "black")].map(c => chip("img-ink-" + c, c, m && m.ink === c)).join("")}</div>`)
+             + grp("רקע", `<div class="lb-chips">${["none", "white", ...cols].map(c => chip("img-bg-" + c, c, m && (m.bg || "none") === c)).join("")}</div>`)
+        : grp("הדפסה", `<p class="lb-caltip">${esc(T("מדבקה מודפסת רק בשחור. הלבן בתמונה שקוף."))}</p>`))
+      + grp("מה זה עושה", `<p class="lb-caltip">${m ? `${num(m.px[0] + "×" + m.px[1])} ${esc(T("נקודות. גוררים להזזה, הפינה – לגודל."))}` : esc(T("מוסיפים תמונה ובוחרים איך היא תיראה בשחור-לבן."))}</p>`);
+  }
+
   /* ---------- הבמה: "נייר" בגודל המדבקה על שולחן אפור, עם סרגלי מ"מ (0 מימין, כמו באופיס בעברית) ---------- */
   let K = 4, PW = 0, PH = 0, ROT = 0;
   const RS = 22;                                                // עובי הסרגל
@@ -1231,11 +1443,16 @@
       boxes += `<div class="lb-box${sel ? " sel" : ""}${hidden ? " off" : ""}${blk.has(String(it0.code)) ? " blk" : wrn.has(String(it0.code)) ? " wrn" : ""}" data-code="${it0.code}" style="${px(b)}">
         ${sel && !fixedSize(it0) && !hidden ? HANDLES.map(h => `<i class="lb-h" data-h="${h}"></i>`).join("") : ""}</div>`;
     }
+    let adds = "";
+    if (!S.orig) for (const m of S.imgs || []) {
+      const sel = m.id === S.selImg, bg = S.dev === "esl" && m.bg && m.bg !== "none" ? `background:${INK[m.bg]};` : "";
+      adds += `<div class="lb-addimg${sel ? " sel" : ""}" data-img="${m.id}" style="${px(m)};${bg}"><img src="${m.url}" alt="" draggable="false">${sel ? `<i class="lb-h" data-h="se"></i><i class="lb-h" data-h="nw"></i>` : ""}</div>`;
+    }
     const grid = S.grid ? `<div class="lb-gridl" style="background-size:${5 * K}px ${5 * K}px"></div>` : "";
     const stage = `<div class="lb-stage" id="lbStage" style="width:${SW}px;height:${SH}px">
       <div class="lb-paper${S.stock.shape && S.stock.shape !== "rect" ? " shaped" : ""}" id="lbPaper" style="width:${PW}px;height:${PH}px;transform:${tf}">
         <div class="lb-clip" style="border-radius:${shapeCss()}"><img src="${png(base)}" alt="${esc(T("המדבקה"))}" draggable="false"
-          style="left:0;top:${oy * K}px;width:${W0 * K}px;height:${H0 * K}px">${grid}${holes}${ghosts}</div>${boxes}</div></div>`;
+          style="left:0;top:${oy * K}px;width:${W0 * K}px;height:${H0 * K}px">${grid}${holes}${ghosts}</div>${boxes}${adds}</div></div>`;
     const keepX = box.scrollLeft, keepY = box.scrollTop;
     box.classList.toggle("zoom", S.zoom > 1);
     box.innerHTML = S.rulers ? `<div class="lb-sheet" style="grid-template-columns:${SW}px ${RS}px;grid-template-rows:${RS}px ${SH}px">
@@ -1254,6 +1471,32 @@
       if (ev.button > 0) return;
       const h = ev.target.closest(".lb-h"), bx = ev.target.closest(".lb-box");
       const [mx, my] = toPaper(ev);
+      const ai = ev.target.closest(".lb-addimg");                // תמונה שהוספנו: נגיעה = בחירה, גרירה = הזזה, פינה = גודל (באותו יחס)
+      if (ai) {
+        ev.preventDefault();
+        const m = (S.imgs || []).find(x => x.id === ai.dataset.img); if (!m) return;
+        if (S.selImg !== m.id || S.sel != null) { S.selImg = m.id; S.sel = null; if (S.tab !== "image") S.tab = "image"; drawStage(); drawRibbon(); }
+        const el = document.querySelector(`.lb-addimg[data-img="${m.id}"]`) || ai, b0 = {l: m.l, t: m.t, w: m.w, h: m.h}, hd = h ? h.dataset.h : null, [W, H] = LBL();
+        try { $("#lbPaper").setPointerCapture(ev.pointerId); } catch (_) {}
+        const mv = e2 => {
+          if (e2.pointerId !== ev.pointerId) return;
+          const [x2, y2] = toPaper(e2), dx = x2 - mx, dy = y2 - my;
+          if (hd) {
+            const ar = b0.h / b0.w; let w = Math.max(3, b0.w + (hd === "se" ? dx : -dx)); w = Math.min(w, W, H / ar);
+            m.w = r1(w); m.h = r1(w * ar); if (hd === "nw") { m.l = r1(b0.l + b0.w - m.w); m.t = r1(b0.t + b0.h - m.h); }
+          } else { m.l = r1(Math.max(0, Math.min(W - m.w, b0.l + dx))); m.t = r1(Math.max(0, Math.min(H - m.h, b0.t + dy))); }
+          Object.assign(el.style, {left: m.l * K + "px", top: m.t * K + "px", width: m.w * K + "px", height: m.h * K + "px"});
+        };
+        const up = e2 => {
+          if (e2.pointerId !== ev.pointerId) return;
+          document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", up);
+          if (hd) imgPaint(m);                                       // גודל חדש → נקודות חדשות
+          drawStage(); drawRibbon();
+        };
+        document.addEventListener("pointermove", mv); document.addEventListener("pointerup", up);
+        return;
+      }
+      if (S.selImg) { S.selImg = null; if (!bx) { drawStage(); drawRibbon(); } }
       if (h && bx) return startDrag(ev, bx.dataset.code, "resize", h.dataset.h, mx, my);
       if (bx && String(bx.dataset.code) === String(S.sel)) return startDrag(ev, bx.dataset.code, "move", null, mx, my);
       // פריט אחר / רקע: נגיעה = בחירה; לחיצה ארוכה = בחירה + גרירה (בעכבר – גרירה מיד)
@@ -1324,6 +1567,7 @@
     if (c && (k === "s" || k === "S")) { ev.preventDefault(); return saveDesign(false); }
     if (c && (k === "z" || k === "Z")) { ev.preventDefault(); return ev.shiftKey ? redo() : undo(); }
     if (c && (k === "y" || k === "Y")) { ev.preventDefault(); return redo(); }
+    if (S.selImg && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); return imgAct("img-del"); }
     if (S.sel == null) return;
     const dir = {ArrowUp: "u", ArrowDown: "d", ArrowLeft: "l", ArrowRight: "r"}[k];
     if (dir) { ev.preventDefault(); return nudge(dir, ev.shiftKey ? 2 : 0.5); }
@@ -1334,7 +1578,7 @@
   function bindTop() {
     const m = $("#lbM"), f = $("#lbF"), i = $("#lbI");
     const leave = () => !(dirty() && Object.keys(S.edits).length) || confirm(T("יש שינויים שלא נשמרו. להמשיך בלי לשמור?"));
-    const fresh = () => { S.design = null; S.savedKey = "{}"; S.prof = null; };
+    const fresh = () => { S.design = null; S.savedKey = "{}"; S.prof = null; S.imgs = []; S.selImg = null; };
     document.querySelectorAll(".lb-tabs [data-dev]").forEach(b => b.onclick = async () => {
       if (b.dataset.dev === S.dev || !leave()) return;
       S.dev = b.dataset.dev; S.machine = S.fmt = S.item = null; fresh(); reset(); S.tab = "home"; S.busy = true; draw();
