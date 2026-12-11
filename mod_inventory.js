@@ -906,7 +906,7 @@ if (typeof registerModule === "function") (() => {
   const birdOfGroup = g => /הודו/.test(g || "") ? "הודו" : /עוף/.test(g || "") ? "עוף" : /בקר|עגל/.test(g || "") ? "בקר" : /כבש|טלה/.test(g || "") ? "כבש וטלה" : null;
   const SUP_STOP = /^(עוף|הודו|והודו|עופות|שיווק|תעשיות|בעמ|בע|מ|חברת|ושות)$/;
   const supKey = s => { const w = String(s || "").replace(/["'״׳()\d.,+-]/g, " ").split(/\s+/).filter(x => x.length > 1 && !SUP_STOP.test(x)); return w[0] || String(s || "").trim() || "?"; };
-  const cellKgN = (kg, n, u) => kg > 0.05 ? `<span class="n">${K1(kg)}</span><small>${qn(Math.round(n || 0))} ${u}</small>` : `<span class="dash">—</span>`;
+  const cellKgN = (kg, n, u) => kg > 0.05 ? `<span class="n">${K1(kg)}</span><small>${qn(Math.max(1, Math.round(n || 0)))} ${u}</small>` : `<span class="dash">—</span>`;
   const cellW = v => v > 0.05 ? `<span class="n est">~${K1(v)}</span>` : `<span class="dash">—</span>`;
   const minS = (a, b) => !a ? b : !b ? a : a < b ? a : b;
 
@@ -917,7 +917,7 @@ if (typeof registerModule === "function") (() => {
       [...(p.members || []), ...(p.plu ? [p.plu] : [])].forEach(x => { if (!est.has(String(x))) dem.add(String(x)); poolOf[x] = poolOf[x] || p; }); });
     const famRaw = r.fam_raw || {}, pluRaw = r.plu_raw || {};
     // חומרי גלם מאותה משפחה (חזה עוף חצוי / חזה עוף חצוי פרימיום) = שורה אחת, של החומר הגלם של המשפחה
-    const canon = {}; Object.values(meta).forEach(m => { if (m.raw && m.fam && famRaw[m.fam] && famRaw[m.fam].id) canon[m.raw] = String(famRaw[m.fam].id); });
+    const canon = {}; Object.values(meta).forEach(m => { const fm = famRaw[m.raw_fam || m.fam]; if (m.raw && fm && fm.id) canon[m.raw] = String(fm.id); });
     const C = id => id == null ? id : canon[id] || String(id);
     const runRaw = m => m ? C(String(m.raw || (famRaw[m.fam] || {}).id || "fam:" + (m.fam || "?"))) : null;
     const raws = {};
@@ -948,7 +948,10 @@ if (typeof registerModule === "function") (() => {
       if (pool) raws[rid].pools.add(pool.key);
     });
     // מוצר אחד שרק נארז מהחומר הגלם – באותה שורה
-    Object.values(raws).forEach(R => { const pl = R.prods.filter(x => x.kind === "plain"); if (pl.length === 1 && !R.none) R.merged = pl[0]; });
+    // המוצר שרק נארז: השם שלו = שם החומר הגלם (בלי "טרי"); מוצר יחיד – גם הוא
+    const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)טרי(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    Object.values(raws).forEach(R => { if (R.none) return; const pl = R.prods.filter(x => x.kind === "plain");
+      R.merged = pl.find(x => nrm(x.name) === nrm(R.name)) || (pl.length === 1 ? pl[0] : null); });
 
     // המקורות של שורה
     const subsOf = (R, prod) => {
@@ -1057,7 +1060,7 @@ if (typeof registerModule === "function") (() => {
         <button type="button" class="btn hv-ref" id="frR">רענון <span class="mut">(${ago ? `לפני ${ago} דק'` : "עכשיו"})</span></button></div>
       <div class="op-wrap"><table class="inv-t hv-fr" id="frT"></table></div>
       <div class="foot"><span>פלסטונים = מהקבלה ועוד לא נסרקו. בתהליך = נסרקו ועוד לא נארזו, הערכה לפי הניצולת (~).
-        מגשים = מה שנארז ב־${F.tray_days} הימים האחרונים פחות מה שנמכר בקופה באותם ימים (הנמכר יורד מהישן).
+        מגשים = מה שנארז ב־${F.tray_days} הימים האחרונים פחות מה שנמכר בקופה באותם ימים (הנמכר יורד מהישן; מה שיצא לוויטרינה בתפזורת לא יורד מהמגשים).
         צפי = ממוצע 4 הימים האחרונים מאותו יום בשבוע בקופה. לחיצה על שורה = ממה מורכב המלאי.</span></div>
       <details class="hv-det"><summary>בתהליך עכשיו – פירוט (<span class="num">${RUNS.length}</span>)</summary>
         <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
