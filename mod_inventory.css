@@ -136,3 +136,31 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 .seg.hv-tabs{grid-auto-flow:row;grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}
 .seg.hv-tabs button{border-bottom:1px solid var(--ink)}
 #hvB,#hvB .op-wrap{min-width:0;max-width:100%}
+
+/* טריים (0366): עמודות קבועות ומיושרות, שורה לכל חומר גלם ושורה לכל מקור */
+.hv-fr{width:100%;table-layout:fixed;border-collapse:collapse;background:var(--card)}
+.hv-fr col.c-code{width:54px}.hv-fr col.c-num{width:19%}.hv-fr col.c-fc{width:12%}
+.hv-fr th{text-align:center;font-size:12px;line-height:1.2;padding:6px 2px;border-bottom:2px solid var(--ink)}
+.hv-fr th.hv-l{text-align:start}
+.hv-fr th small{font-weight:400}
+.hv-fr td{padding:7px 2px;vertical-align:middle;overflow:hidden;border-bottom:1px solid var(--rule)}
+.hv-fr td.num{text-align:center}
+.hv-fr td.num .n{display:block;font:500 14px/1.25 var(--f-n);direction:ltr;unicode-bidi:isolate}
+.hv-fr td.num small{display:block;font-size:11px;color:var(--ink-2)}
+.hv-fr td.code{font:12px var(--f-n);text-align:start;overflow-wrap:anywhere}
+.hv-fr .dash{color:var(--rule)}
+.hv-fr .est{color:var(--ink-2)}
+.hv-fr .hv-nm{font-weight:600;overflow-wrap:anywhere}
+.hv-fr .hv-ar{color:var(--ink-2);font-size:11px;margin-inline-start:4px}
+.hv-fr .hv-also{display:block;font-size:11px;color:var(--ink-2)}
+.hv-fr tr.hv-grp td{background:var(--rule-2);font-weight:700;cursor:pointer;border-bottom:1px solid var(--ink)}
+.hv-fr tr.hv-grp .hv-hint{font-weight:400;font-size:12px}
+.hv-fr tr.hv-row{cursor:pointer}
+.hv-fr tr.hv-row.open td{background:#e8a3171f;border-bottom:0}
+.hv-fr tr.hv-sub td{background:var(--paper,var(--card));font-size:13px;border-bottom:1px dashed var(--rule)}
+.hv-fr tr.hv-sub td:first-child{padding-inline-start:10px}
+.hv-fr .hv-k{display:inline-block;font-size:11px;color:#fff;background:#3b6ea5;border-radius:2px;padding:0 5px;margin-inline-end:4px}
+.hv-fr .hv-k.own{background:var(--ok)}.hv-fr .hv-k.unk{background:var(--ink-2)}
+.hv-fr .hv-src{color:var(--ink-2);font-size:12px;line-height:1.4}
+.hv-fr tr.hv-mini td{font-size:12px;color:var(--ink-2);font-weight:600;padding:4px 6px;border-bottom:0;background:transparent}
+.hv-ref{min-height:40px;font-size:14px;background:var(--card);color:var(--ink);border:1.5px solid var(--ink)}
