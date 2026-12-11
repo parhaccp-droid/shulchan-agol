@@ -940,20 +940,24 @@ if (typeof registerModule === "function") (() => {
     const poolRaw = {};
     pools.forEach(p => { for (const x of [...(p.estimate || []), ...(p.members || [])]) if (pluRaw[x]) { poolRaw[p.key] = C(String(pluRaw[x])); break; } });
     const fcOf = p => { const d = (r.fc || {})[p]; return d && d[today] != null ? +d[today] : null; };
+    const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)(טרי|בפלסטון|פלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    const rawByName = {};
+    Object.values(famRaw).forEach(m => { if (m && m.id) rawByName[nrm(m.name)] = rawByName[nrm(m.name)] || C(String(m.id)); });
+    Object.values(raws).forEach(R => { if (R.name && !R.none) rawByName[nrm(R.name)] = rawByName[nrm(R.name)] || R.id; });
     const P = {};
     plus.forEach(p => {
       const pool = poolOf[p], kind = est.has(p) ? "est" : dem.has(p) ? "dem" : "plain";
-      let rid = pool ? (poolRaw[pool.key] || C(pluRaw[p])) : C(pluRaw[p]);
+      // מוצר בשם של חומר גלם (101 שוקיים עוף טרי = 157) – בשורה שלו, גם כשרוב הכמות הגיעה מפירוק שלנו (כרעיים)
+      let rid = pool ? (poolRaw[pool.key] || C(pluRaw[p])) : (rawByName[nrm(names[p])] || C(pluRaw[p]));
       if (!rid) { const wr = (wipBy[p] || [])[0]; rid = wr ? runRaw(meta[wr.run]) : null; }
       if (!rid) { const b = birdOfGroup((r.plu_group || {})[p]) || "אחר"; rid = "none:" + b; rawOf(rid, {name: "מוצרים בלי חומר גלם מקושר", bird: b, none: true}); }
-      if (!raws[rid]) rawOf(rid, {name: "חומר גלם", bird: birdOfGroup((r.plu_group || {})[p]) || "אחר"});
+      if (!raws[rid]) { const fm = Object.values(famRaw).find(m => m && C(String(m.id)) === rid); rawOf(rid, fm ? {code: fm.code, name: fm.name, bird: birdOfGroup(fm.grp) || "אחר"} : {name: "חומר גלם", bird: birdOfGroup((r.plu_group || {})[p]) || "אחר"}); }
       P[p] = {plu: p, name: names[p] || "מוצר " + p, kind, pool, rid, fc: fcOf(p)};
       raws[rid].prods.push(P[p]);
       if (pool) raws[rid].pools.add(pool.key);
     });
     // מוצר אחד שרק נארז מהחומר הגלם – באותה שורה
     // המוצר שרק נארז: השם שלו = שם החומר הגלם (בלי "טרי"); מוצר יחיד – גם הוא
-    const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)(טרי|בפלסטון|פלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     Object.values(raws).forEach(R => { if (R.none) return; const pl = R.prods.filter(x => x.kind === "plain");
       R.merged = pl.find(x => nrm(x.name) === nrm(R.name)) || (pl.length === 1 ? pl[0] : null); });
 
