@@ -930,7 +930,7 @@ if (typeof registerModule === "function") (() => {
     Object.values(meta).forEach(m => { const id = runRaw(m); if (!raws[id]) rawOf(id, {code: m.raw_code || "", name: m.raw_name || m.fam || "", bird: birdOfGroup(m.raw_name) || birdOfGroup(m.fam) || "אחר"}); });
     // המוצרים: מה שבתהליך, מה שבמגשים, ומה שיש לו צפי מכר היום
     const wipBy = {}; (F.wip || []).forEach(w => Object.entries(w.rem).forEach(([p, kg]) => (wipBy[p] = wipBy[p] || []).push({run: w.run, kg: +kg})));
-    const plus = new Set([...Object.keys(wipBy), ...Object.keys(F.trays || {})]);
+    const plus = new Set([...Object.keys(wipBy), ...Object.keys(F.trays || {}), ...Object.keys(F.seas || {})]);
     Object.entries(r.fc || {}).forEach(([p, d]) => { if ((d[today] || 0) > 0 && (pluRaw[p] || est.has(p) || dem.has(p))) plus.add(p); });
     const names = Object.assign({}, F.names || {}); r.rows.forEach(x => { if (x.item_type === "product") names[String(x.item_id)] = x.name; });
     const poolRaw = {};
@@ -965,6 +965,9 @@ if (typeof registerModule === "function") (() => {
         const s = sub("s:" + supKey(m.sup) + (rowRaw ? "" : ":" + rr), {from: m});
         if (!s.who) s.who = m.sup || "?"; return s; };
       (wipBy[p.plu] || []).forEach(w => { const m = meta[w.run]; if (!m) return; const s = keyOf(m); s.wip += w.kg; s.ek = minS(s.ek, m.exp); s.sl = minS(s.sl, m.sl); });
+      // בתיבול (מסך הייצור – "תיבול"): עד שנארז
+      ((F.seas || {})[p.plu] || []).forEach(t => { const s = sub("t:" + supKey(t.sup) + ":" + t.task, {who: t.sup || "?", seas: t});
+        s.wip += +t.kg || 0; });
       ((F.trays || {})[p.plu] || {by: []}).by.forEach(b => { const m = b.run && meta[b.run];
         const s = m ? keyOf(m) : sub("?", {who: "לא ידוע מאיזו קבלה"});
         s.tr += +b.kg || 0; s.tn += +b.n || 0; s.ek = minS(s.ek, b.exp || (m && m.exp)); if (m) s.sl = minS(s.sl, m.sl); });
@@ -982,6 +985,7 @@ if (typeof registerModule === "function") (() => {
       const m = s.from;
       const nm = s.names.size ? [...s.names].map(x => `"${esc(x)}"`).join(" · ") : m && !s.own && row.key.startsWith("p:") ? `מ־${esc(m.raw_code || "")} ${esc(m.raw_name || m.fam || "")}` : "";
       const det = [];
+      if (s.seas) det.push(`לתיבול ${dmL(s.seas.at)} ${hmL(s.seas.at)}`, esc(s.seas.by || ""), s.seas.name ? `מ"${esc(s.seas.name)}"` : "", s.seas.status === "open" ? "בתיבול" : "תובל, ממתין לאריזה");
       if (s.own && m) det.push(`פורק ${dmL(m.at)}`, `מ־${esc((m.raw_code ? m.raw_code + " " : "") + (m.raw_name || m.fam || ""))}`, esc(m.sup || ""));
       else if (s.got) det.push(`נקלט ${dm(s.got)}`);
       if (s.sl) det.push(`שחיטה ${dm(s.sl)}`);
