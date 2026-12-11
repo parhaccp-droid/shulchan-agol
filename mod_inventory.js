@@ -910,6 +910,10 @@ if (typeof registerModule === "function") (() => {
   const cellW = v => v > 0.05 ? `<span class="n est">~${K1(v)}</span>` : `<span class="dash">—</span>`;
   const minS = (a, b) => !a ? b : !b ? a : a < b ? a : b;
 
+  // שם השורה: "בפלסטון"/"תפזורת" מיותר – יש עמודת פלסטונים
+
+  const rowName = x => String(x || "").replace(/(^|\s)(בפלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+
   function freshModel(r, F) {
     const today = r.today, pools = F.pools || [], meta = F.rmeta || {};
     const est = new Set(), dem = new Set(), poolOf = {};
@@ -949,7 +953,7 @@ if (typeof registerModule === "function") (() => {
     });
     // מוצר אחד שרק נארז מהחומר הגלם – באותה שורה
     // המוצר שרק נארז: השם שלו = שם החומר הגלם (בלי "טרי"); מוצר יחיד – גם הוא
-    const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)טרי(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)(טרי|בפלסטון|פלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     Object.values(raws).forEach(R => { if (R.none) return; const pl = R.prods.filter(x => x.kind === "plain");
       R.merged = pl.find(x => nrm(x.name) === nrm(R.name)) || (pl.length === 1 ? pl[0] : null); });
 
@@ -1013,7 +1017,7 @@ if (typeof registerModule === "function") (() => {
           const fcR = R.merged ? R.merged.fc : null;
           const item = (key, code, name, subs, t, fc, extra) => ({key, code, name, subs, t, fc, extra});
           const list = [];
-          if (!R.none) list.push(item("r:" + R.id, R.code || (R.merged ? R.merged.plu : ""), R.name, rsub, rt, fcR, R.merged ? `<span class="hv-also">${esc(R.merged.plu)} ${esc(R.merged.name)}</span>` : ""));
+          if (!R.none) list.push(item("r:" + R.id, R.code || (R.merged ? R.merged.plu : ""), rowName(R.name), rsub, rt, fcR, R.merged ? `<span class="hv-also">${esc(R.merged.plu)} ${esc(R.merged.name)}</span>` : ""));
           const plain = R.prods.filter(x => x.kind === "plain" && x !== R.merged).sort((a, c) => a.name.localeCompare(c.name, "he"));
           plain.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc)); });
           const ests = R.prods.filter(x => x.kind === "est").sort((a, c) => a.name.localeCompare(c.name, "he"));
@@ -1027,7 +1031,7 @@ if (typeof registerModule === "function") (() => {
           shown = shown.filter((x, i) => !x.mini || (shown[i + 1] && !shown[i + 1].mini));
           const real = shown.filter(x => !x.mini);
           if (!real.length) return;
-          if (!R.none && !real.some(x => x.key === "r:" + R.id)) shown.unshift(item("r:" + R.id, R.code || "", R.name, [], {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0}, null, ""));
+          if (!R.none && !real.some(x => x.key === "r:" + R.id)) shown.unshift(item("r:" + R.id, R.code || "", rowName(R.name), [], {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0}, null, ""));
           real.forEach(x => { G.pl += x.t.pl; G.pn += x.t.pn; G.wip += x.t.wip; G.tr += x.t.tr; G.tn += x.t.tn; G.fc += x.fc || 0; });
           out.push(...shown);
         });
