@@ -1060,7 +1060,7 @@ if (typeof registerModule === "function") (() => {
         <button type="button" class="btn hv-ref" id="frR">רענון <span class="mut">(${ago ? `לפני ${ago} דק'` : "עכשיו"})</span></button></div>
       <div class="op-wrap"><table class="inv-t hv-fr" id="frT"></table></div>
       <div class="foot"><span>פלסטונים = מהקבלה ועוד לא נסרקו. בתהליך = נסרקו ועוד לא נארזו, הערכה לפי הניצולת (~).
-        מגשים = מה שנארז ב־${F.tray_days} הימים האחרונים פחות מה שנמכר בקופה באותם ימים (הנמכר יורד מהישן; מה שיצא לוויטרינה בתפזורת לא יורד מהמגשים).
+        מגשים = מה שנארז ב־${F.tray_days} הימים האחרונים פחות מה שנמכר בקופה באותם ימים (הנמכר יורד מהישן).
         צפי = ממוצע 4 הימים האחרונים מאותו יום בשבוע בקופה. לחיצה על שורה = ממה מורכב המלאי.</span></div>
       <details class="hv-det"><summary>בתהליך עכשיו – פירוט (<span class="num">${RUNS.length}</span>)</summary>
         <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
