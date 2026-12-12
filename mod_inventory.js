@@ -108,6 +108,9 @@ if (typeof registerModule === "function") (() => {
     const before = INVC.r3(x.on_hand - shown.filter(m => m.place === "stock" || m.place === "shop").reduce((s, m) => s + +m.qty, 0));
     const rows = INVC.running(shown, before).reverse();
     const s = set || {};
+    // קפוא (אפי 11/12): כרטיס מידע – בלי "העברה לקפוא"; המנות שבמלאי: תפוגה, קרטונים, ק"ג
+    const frz = x.storage === "frozen" || /קפוא/.test(x.name || "");
+    const lots = frz ? ((ST.hvData && ST.hvData.r && ST.hvData.r.frozen_lots) || []).filter(l => l.item_id === String(id) && l.item_type === type) : [];
     v.innerHTML = head(x.name, true) + `
       <div class="kpis">
         <div class="kpi ${x.flags.length ? "warn" : ""}"><span class="k">במלאי</span><b class="${x.on_hand < 0 ? "down" : ""}">${Q(x.on_hand, x.unit)}</b><span class="s">${flagTags(x.flags) || "&nbsp;"}</span></div>
@@ -117,8 +120,11 @@ if (typeof registerModule === "function") (() => {
       </div>
       ${x.on_hand < 0 ? `<p class="mob-note">המלאי שלילי: יצא יותר ממה שנרשם שנכנס. כנראה חסרה קבלה או סריקה. אפשר לבדוק ביומן למטה, או לספור ולתקן.</p>` : ""}
       ${isBoss() ? `<div class="inv-nav"><button class="btn" id="aRecv" type="button">קבלה ידנית</button><button class="btn" id="aAdj" type="button">תיקון / נזרק</button>
-        ${x.category !== "packaging" ? `<button class="btn" id="aFz" type="button">העברה לקפוא</button>` : ""}<button class="btn" id="aSet" type="button">הגדרות</button></div>`
-        : x.category !== "packaging" ? `<div class="inv-nav"><button class="btn" id="aFz" type="button">העברה לקפוא</button></div>` : ""}
+        ${x.category !== "packaging" && !frz ? `<button class="btn" id="aFz" type="button">העברה לקפוא</button>` : ""}<button class="btn" id="aSet" type="button">הגדרות</button></div>`
+        : x.category !== "packaging" && !frz ? `<div class="inv-nav"><button class="btn" id="aFz" type="button">העברה לקפוא</button></div>` : ""}
+      ${lots.length ? `<h3>מה יש במלאי</h3><div class="op-wrap"><table class="inv-t"><thead><tr><th>מקור</th><th class="num">קרטונים</th><th class="num">ק"ג</th><th class="num">תפוגה</th></tr></thead><tbody>
+        ${lots.map(l => `<tr><td>${esc(l.src === "self" ? "ייצור עצמי" : l.src === "count" ? "נספר בספירה" : [l.sup, l.doc_name, l.slaughter].filter(Boolean).join(" · ") || "—")}</td>
+          <td class="num">${l.cartons != null ? qn(l.cartons) : "—"}</td><td class="num">${qn(INVC.r3(+l.kg))}</td><td class="num">${l.exp ? esc(dmy(l.exp)) : "—"}</td></tr>`).join("")}</tbody></table></div>` : ""}
       <h3>היומן – השורות שבנו את המספר</h3>
       ${rows.length ? `<div class="inv-log">${rows.map(m => `<div class="inv-mv ${m.place === "wip" ? "inv-wipmv" : ""}">
           <span class="inv-k">${KIND[m.kind] || m.kind}${m.place === "wip" ? " (בתהליך)" : m.place === "shop" ? " (חנות)" : ""}</span>
@@ -906,7 +912,7 @@ if (typeof registerModule === "function") (() => {
   const birdOfGroup = g => /הודו/.test(g || "") ? "הודו" : /עוף/.test(g || "") ? "עוף" : /בקר|עגל/.test(g || "") ? "בקר" : /כבש|טלה/.test(g || "") ? "כבש וטלה" : null;
   const SUP_STOP = /^(עוף|הודו|והודו|עופות|שיווק|תעשיות|בעמ|בע|מ|חברת|ושות)$/;
   const supKey = s => { const w = String(s || "").replace(/["'״׳()\d.,+-]/g, " ").split(/\s+/).filter(x => x.length > 1 && !SUP_STOP.test(x)); return w[0] || String(s || "").trim() || "?"; };
-  const cellKgN = (kg, n, u) => kg > 0.05 ? `<span class="n">${K1(kg)}</span><small>${qn(Math.max(1, Math.round(n || 0)))} ${u}</small>` : `<span class="dash">—</span>`;
+  const cellKgN = (kg, n, u) => kg > 0.05 ? `<span class="n">${K1(kg)}</span><small class="c" title="${u}">${qn(Math.max(1, Math.round(n || 0)))}</small>` : `<span class="dash">—</span>`;
   const cellW = v => v > 0.05 ? `<span class="n est">~${K1(v)}</span>` : `<span class="dash">—</span>`;
   const minS = (a, b) => !a ? b : !b ? a : a < b ? a : b;
 
@@ -940,6 +946,9 @@ if (typeof registerModule === "function") (() => {
     const poolRaw = {};
     pools.forEach(p => { for (const x of [...(p.estimate || []), ...(p.members || [])]) if (pluRaw[x]) { poolRaw[p.key] = C(String(pluRaw[x])); break; } });
     const fcOf = p => { const d = (r.fc || {})[p]; return d && d[today] != null ? +d[today] : null; };
+    // צפי ליומיים הבאים: שני ימי העבודה שאחרי היום (שבת/סגור לא בצפי – אחרי שישי = ראשון ושני)
+    const fc2Of = p => { const d = (r.fc || {})[p]; if (!d) return null; const ks = Object.keys(d).filter(k => k > today).sort().slice(0, 2);
+      return ks.length ? ks.reduce((a, k) => a + (+d[k] || 0), 0) : null; };
     const nrm = x => String(x || "").replace(/["'״׳.]/g, " ").replace(/(^|\s)(טרי|בפלסטון|פלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     const rawByName = {};
     Object.values(famRaw).forEach(m => { if (m && m.id) rawByName[nrm(m.name)] = rawByName[nrm(m.name)] || C(String(m.id)); });
@@ -952,7 +961,7 @@ if (typeof registerModule === "function") (() => {
       if (!rid) { const wr = (wipBy[p] || [])[0]; rid = wr ? runRaw(meta[wr.run]) : null; }
       if (!rid) { const b = birdOfGroup((r.plu_group || {})[p]) || "אחר"; rid = "none:" + b; rawOf(rid, {name: "מוצרים בלי חומר גלם מקושר", bird: b, none: true}); }
       if (!raws[rid]) { const fm = Object.values(famRaw).find(m => m && C(String(m.id)) === rid); rawOf(rid, fm ? {code: fm.code, name: fm.name, bird: birdOfGroup(fm.grp) || "אחר"} : {name: "חומר גלם", bird: birdOfGroup((r.plu_group || {})[p]) || "אחר"}); }
-      P[p] = {plu: p, name: names[p] || "מוצר " + p, kind, pool, rid, fc: fcOf(p)};
+      P[p] = {plu: p, name: names[p] || "מוצר " + p, kind, pool, rid, fc: fcOf(p), fc2: fc2Of(p)};
       raws[rid].prods.push(P[p]);
       if (pool) raws[rid].pools.add(pool.key);
     });
@@ -975,7 +984,7 @@ if (typeof registerModule === "function") (() => {
         if (rowRaw && rr !== rowRaw) return sub("o:" + rr + ":" + dmL(m.at), {who: "פירוק שלנו", own: true, from: m});
         const s = sub("s:" + supKey(m.sup) + (rowRaw ? "" : ":" + rr), {from: m});
         if (!s.who) s.who = m.sup || "?"; return s; };
-      (wipBy[p.plu] || []).forEach(w => { const m = meta[w.run]; if (!m) return; const s = keyOf(m); s.wip += w.kg; s.ek = minS(s.ek, m.exp); s.sl = minS(s.sl, m.sl); });
+      (wipBy[p.plu] || []).forEach(w => { const m = meta[w.run]; if (!m) return; const s = keyOf(m); s.wip += w.kg; (s.runs = s.runs || []).push({m, kg: w.kg}); s.ek = minS(s.ek, m.exp); s.sl = minS(s.sl, m.sl); });
       // בתיבול (מסך הייצור – "תיבול"): עד שנארז
       ((F.seas || {})[p.plu] || []).forEach(t => { const s = sub("t:" + supKey(t.sup) + ":" + t.task, {who: t.sup || "?", seas: t});
         s.wip += +t.kg || 0; });
@@ -1003,62 +1012,65 @@ if (typeof registerModule === "function") (() => {
       if (s.ek) det.push(`<span class="${s.ek <= M.today ? "ih-soon" : ""}">תוקף ${dm(s.ek)}</span>`);
       return `<tr class="hv-sub"><td colspan="2"><span class="hv-k ${s.own ? "own" : s.k === "?" ? "unk" : ""}">${esc(s.own ? "פירוק שלנו" : supShort(s.who))}</span>${nm}
           <div class="hv-src">${det.filter(Boolean).join(" · ")}</div></td>
-        <td class="num">${cellKgN(s.pl, s.pn, "פלס'")}</td><td class="num">${cellW(s.wip)}</td><td class="num">${cellKgN(s.tr, s.tn, "מגש")}</td><td></td></tr>`;
+        <td class="num">${cellKgN(s.pl, s.pn, "פלס'")}</td><td class="num">${cellW(s.wip)}</td><td class="num">${cellKgN(s.tr, s.tn, "מגש")}</td><td></td><td></td></tr>`;
     };
     const supShort = w => String(w || "").replace(/\s*\(\d+\)\s*/g, " ").replace(/\s*בע["״]?מ\s*$/, "").trim();
     const rowTot = subs => subs.reduce((a, s) => ({pl: a.pl + s.pl, pn: a.pn + s.pn, wip: a.wip + s.wip, tr: a.tr + s.tr, tn: a.tn + s.tn}), {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0});
     const has = t => t.pl > 0.05 || t.wip > 0.05 || t.tr > 0.05;
 
+    const ROWS = {};
     const draw = () => {
       const q = S.q.trim(), only = !!S.f.stock;
       let body = "";
       BIRDS.forEach(([b, title]) => {
         const rs = Object.values(M.raws).filter(R => R.bird === b).sort((a, c) => (!!a.none - !!c.none) || a.name.localeCompare(c.name, "he"));
-        const out = []; let G = {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0, fc: 0};
+        const out = []; let G = {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0, fc: 0, fc2: 0};
         rs.forEach(R => {
           const rawHit = match(q, R.name, R.code, R.merged && R.merged.name, R.merged && R.merged.plu);
           const rsub = M.subsOf(R), rt = rowTot(rsub);
-          const fcR = R.merged ? R.merged.fc : null;
-          const item = (key, code, name, subs, t, fc, extra) => ({key, code, name, subs, t, fc, extra});
+          const fcR = R.merged ? R.merged.fc : null, fc2R = R.merged ? R.merged.fc2 : null;
+          const item = (key, code, name, subs, t, fc, extra, fc2, R_, p_) => ({key, code, name, subs, t, fc, extra, fc2, R: R_, p: p_});
           const list = [];
-          if (!R.none) list.push(item("r:" + R.id, R.code || (R.merged ? R.merged.plu : ""), rowName(R.name), rsub, rt, fcR, R.merged ? `<span class="hv-also">${esc(R.merged.plu)} ${esc(R.merged.name)}</span>` : ""));
+          if (!R.none) list.push(item("r:" + R.id, R.code || (R.merged ? R.merged.plu : ""), rowName(R.name), rsub, rt, fcR, R.merged ? `<span class="hv-also">${esc(R.merged.plu)} ${esc(R.merged.name)}</span>` : "", fc2R, R, R.merged));
           const plain = R.prods.filter(x => x.kind === "plain" && x !== R.merged).sort((a, c) => a.name.localeCompare(c.name, "he"));
-          plain.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc)); });
+          plain.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc, "", p.fc2, R, p)); });
           const ests = R.prods.filter(x => x.kind === "est").sort((a, c) => a.name.localeCompare(c.name, "he"));
           const dems = R.prods.filter(x => x.kind === "dem").sort((a, c) => a.name.localeCompare(c.name, "he"));
           if (ests.length) { list.push({mini: `מ${esc(R.name)} – הערכה כשמעבירים לתהליך`});
-            ests.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc)); }); }
+            ests.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc, "", p.fc2, R, p)); }); }
           if (dems.length) { list.push({mini: "לפי דרישה – יורד מההערכה, מופיע רק מה שנארז"});
-            dems.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc)); }); }
+            dems.forEach(p => { const s = M.subsOf(R, p); list.push(item("p:" + p.plu, p.plu, p.name, s, rowTot(s), p.fc, "", p.fc2, R, p)); }); }
           let shown = list.filter(x => x.mini || ((!q || rawHit || match(q, x.name, x.code)) && (!only || has(x.t)) && (has(x.t) || (x.fc || 0) > 0)));
           // כותרת "הערכה"/"לפי דרישה" בלי שורות אחריה – לא מציגים
           shown = shown.filter((x, i) => !x.mini || (shown[i + 1] && !shown[i + 1].mini));
           const real = shown.filter(x => !x.mini);
           if (!real.length) return;
-          if (!R.none && !real.some(x => x.key === "r:" + R.id)) shown.unshift(item("r:" + R.id, R.code || "", rowName(R.name), [], {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0}, null, ""));
-          real.forEach(x => { G.pl += x.t.pl; G.pn += x.t.pn; G.wip += x.t.wip; G.tr += x.t.tr; G.tn += x.t.tn; G.fc += x.fc || 0; });
+          if (!R.none && !real.some(x => x.key === "r:" + R.id)) shown.unshift(item("r:" + R.id, R.code || "", rowName(R.name), [], {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0}, null, "", null, R, null));
+          real.forEach(x => { G.pl += x.t.pl; G.pn += x.t.pn; G.wip += x.t.wip; G.tr += x.t.tr; G.tn += x.t.tn; G.fc += x.fc || 0; G.fc2 += x.fc2 || 0; });
           out.push(...shown);
         });
         if (!out.length) return;
         const closed = !!S.closed[b] && !q;
         body += closed
           ? `<tr class="hv-gh hv-grp" data-b="${b}"><td colspan="2"><span class="hv-ar">◂</span> ${esc(title)}</td><td class="num">${cellKgN(G.pl, G.pn, "פלס'")}</td>
-              <td class="num">${cellW(G.wip)}</td><td class="num">${cellKgN(G.tr, G.tn, "מגש")}</td><td class="num">${G.fc ? `<span class="n">${K1(G.fc)}</span>` : ""}</td></tr>`
-          : `<tr class="hv-gh hv-grp" data-b="${b}"><td colspan="6"><span class="hv-ar">▾</span> ${esc(title)} <span class="mut hv-hint">· לחיצה למזעור</span></td></tr>`;
+              <td class="num">${cellW(G.wip)}</td><td class="num">${cellKgN(G.tr, G.tn, "מגש")}</td><td class="num">${G.fc ? `<span class="n">${K1(G.fc)}</span>` : ""}</td><td class="num">${G.fc2 ? `<span class="n">${K1(G.fc2)}</span>` : ""}</td></tr>`
+          : `<tr class="hv-gh hv-grp" data-b="${b}"><td colspan="7"><span class="hv-ar">▾</span> ${esc(title)} <span class="mut hv-hint">· לחיצה למזעור</span></td></tr>`;
         if (closed) return;
         out.forEach(x => {
-          if (x.mini) { body += `<tr class="hv-mini"><td colspan="6">${x.mini}</td></tr>`; return; }
+          if (!x.mini) ROWS[x.key] = x;
+          if (x.mini) { body += `<tr class="hv-mini"><td colspan="7">${x.mini}</td></tr>`; return; }
           const op = !!S.open[x.key] && x.subs.length;
           body += `<tr class="hv-row ${op ? "open" : ""} ${x.key.startsWith("r:") ? "hv-rawrow" : ""}" data-k="${esc(x.key)}"><td class="code">${esc(x.code || "")}</td>
             <td><span class="hv-nm">${esc(x.name)}</span>${x.subs.length ? `<span class="hv-ar">${op ? "▴" : "▾"}</span>` : ""}${x.extra || ""}</td>
             <td class="num">${cellKgN(x.t.pl, x.t.pn, "פלס'")}</td><td class="num">${cellW(x.t.wip)}</td><td class="num">${cellKgN(x.t.tr, x.t.tn, "מגש")}</td>
-            <td class="num">${x.fc != null && x.fc > 0 ? `<span class="n">${K1(x.fc)}</span>` : `<span class="dash">—</span>`}</td></tr>`;
+            <td class="num">${x.fc != null && x.fc > 0 ? `<span class="n">${K1(x.fc)}</span>` : `<span class="dash">—</span>`}</td>
+            <td class="num">${x.fc2 != null && x.fc2 > 0 ? `<span class="n">${K1(x.fc2)}</span>` : `<span class="dash">—</span>`}</td></tr>`;
           if (op) body += x.subs.sort((a, c) => (a.own - c.own) || (c.pl + c.wip + c.tr) - (a.pl + a.wip + a.tr)).map(s => subLine(s, x)).join("");
         });
       });
-      $("#frT").innerHTML = `<colgroup><col class="c-code"><col><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-fc"></colgroup>
-        <thead><tr><th>קוד</th><th class="hv-l">פריט</th><th>פלסטונים<br><small>ק"ג · מס'</small></th><th>בתהליך<br><small>~ק"ג</small></th><th>מגשים<br><small>ק"ג · מס'</small></th><th>צפי<br><small>היום</small></th></tr></thead>
-        <tbody>${body || `<tr><td colspan="6" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי"}</td></tr>`}</tbody>`;
+      $("#frT").innerHTML = `<colgroup><col class="c-code"><col><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-fc"><col class="c-fc"></colgroup>
+        <thead><tr><th>קוד</th><th class="hv-l">פריט</th><th>פלסטונים<span class="u">ק"ג</span><small>מס'</small></th><th>בתהליך<span class="u">~ק"ג</span><small>&nbsp;</small></th><th>מגשים<span class="u">ק"ג</span><small>מס'</small></th><th>צפי היום<span class="u">ק"ג</span><small>&nbsp;</small></th><th>צפי יומיים<span class="u">ק"ג</span><small>&nbsp;</small></th></tr></thead>
+        <tbody>${body || `<tr><td colspan="7" class="mut">${q ? "לא נמצא" : "אין כרגע מלאי טרי"}</td></tr>`}</tbody>`;
     };
     const RUNS = F.runs || [];
     const pname2 = plu => (M.P[String(plu)] || {}).name || plu;
@@ -1066,10 +1078,10 @@ if (typeof registerModule === "function") (() => {
     el.innerHTML = `<div class="hv-bar"><input type="search" id="frQ" placeholder="חיפוש – מוצר או חומר גלם, שם או קוד" aria-label="חיפוש" autocomplete="off" value="${esc(S.q)}">
         <label class="hv-f hv-chk"><input type="checkbox" id="frS" ${S.f.stock ? "checked" : ""}> רק מה שיש במלאי</label>
         <button type="button" class="btn hv-ref" id="frR">רענון <span class="mut">(${ago ? `לפני ${ago} דק'` : "עכשיו"})</span></button></div>
-      <div class="op-wrap"><table class="inv-t hv-fr" id="frT"></table></div>
+      <div class="op-wrap hv-frw"><table class="inv-t hv-fr" id="frT"></table></div>
       <div class="foot"><span>פלסטונים = מהקבלה ועוד לא נסרקו. בתהליך = נסרקו ועוד לא נארזו, הערכה לפי הניצולת (~).
         מגשים = מה שנארז ב־${F.tray_days} הימים האחרונים פחות מה שנמכר בקופה באותם ימים (הנמכר יורד מהישן).
-        צפי = ממוצע 4 הימים האחרונים מאותו יום בשבוע בקופה. לחיצה על שורה = ממה מורכב המלאי.</span></div>
+        צפי = ממוצע 4 הימים האחרונים מאותו יום בשבוע בקופה (צפי יומיים = שני ימי העבודה הבאים). לחיצה על שורה = כרטיס: ממה מורכב המלאי, והעברה לקפוא.</span></div>
       <details class="hv-det"><summary>בתהליך עכשיו – פירוט (<span class="num">${RUNS.length}</span>)</summary>
         <div class="list" id="lyR">${RUNS.map(g => `<div class="row ly-run">
           <div><b>${esc(g.name || "")}</b> <span class="mut">${esc(g.opt || "")}</span>
@@ -1085,11 +1097,77 @@ if (typeof registerModule === "function") (() => {
     $("#frT").onclick = e => {
       const tr = e.target.closest("tr"); if (!tr) return;
       if (tr.dataset.b) { S.closed[tr.dataset.b] = !S.closed[tr.dataset.b]; draw(); }
-      else if (tr.dataset.k) { S.open[tr.dataset.k] = !S.open[tr.dataset.k]; draw(); }
+      else if (tr.dataset.k && ROWS[tr.dataset.k]) freshCard(ROWS[tr.dataset.k], M, subLine);
     };
     el.querySelectorAll("#lyR [data-frz]").forEach(b => b.onclick = () => frozenSheet(+b.dataset.frz));
     draw();
     wipSection($("#hvW"), ST.hvData.wl || []);
+  }
+
+  /* כרטיס שורה בטריים (אפי 11/12): כל מה שיש בשורה + העברה לקפוא מהפלסטונים או ממה שבתהליך. רק ק"ג – התאריך = היום.
+     הפריט הקפוא נבחר לבד (אותו שם + "קפוא", אחרת פריט קפוא חדש בשם הזה); אפשר להחליף. עובד = לאישור הבעלים (inv_freeze_move). */
+  function freshCard(x, M, subLine) {
+    const t = x.t, R = x.R, raw = x.key.startsWith("r:");
+    const subs = x.subs.slice().sort((a, c) => (a.own - c.own) || (c.pl + c.wip + c.tr) - (a.pl + a.wip + a.tr));
+    const G = {};
+    subs.forEach(s => (s.runs || []).forEach(({m, kg}) => { if (!m.grp) return; const g = G[m.grp] = G[m.grp] || {grp: m.grp, kg: 0, m}; g.kg += kg; }));
+    Object.keys(G).forEach(k => { if (G[k].kg < 0.05) delete G[k]; });
+    const grps = Object.values(G).sort((a, c) => String(a.m.at).localeCompare(String(c.m.at)));
+    // רק ממה שבתהליך (0353 – יורד מהקבוצה). פלסטון סגור נספר מהקבלה פחות הסריקות – קודם סורקים אותו לעבודה, ואז מקפיאים.
+    const canPl = false;
+    const kpi = (k, v, s) => `<div class="kpi"><span class="k">${k}</span><b class="num">${v}</b><span class="s">${s || "&nbsp;"}</span></div>`;
+    const kgS = v => v > 0.05 ? K1(v) + ' ק"ג' : "—";
+    const base = String(x.name || "").replace(/(^|\s)(טרי|בפלסטון|בתפזורת|תפזורת)(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    openSheet(`<h3>${esc(x.name)} <span class="mut num">${esc(x.code || "")}</span></h3>
+      <div class="kpis">${kpi("פלסטונים", kgS(t.pl), t.pl > 0.05 ? qn(Math.round(t.pn)) + " פלסטונים" : "")}${kpi("בתהליך", t.wip > 0.05 ? "~" + kgS(t.wip) : "—", "הערכה לפי הניצולת")}
+        ${kpi("מגשים", kgS(t.tr), t.tr > 0.05 ? qn(Math.round(t.tn)) + " מגשים" : "")}${kpi("צפי היום", x.fc > 0 ? K1(x.fc) + ' ק"ג' : "—")}${kpi("צפי יומיים", x.fc2 > 0 ? K1(x.fc2) + ' ק"ג' : "—", "שני ימי העבודה הבאים")}</div>
+      ${subs.length ? `<h3>ממה מורכב</h3><div class="op-wrap"><table class="inv-t hv-fr"><colgroup><col class="c-code"><col><col class="c-num"><col class="c-num"><col class="c-num"><col class="c-fc"><col class="c-fc"></colgroup>
+        <thead><tr><th colspan="2" class="hv-l">מקור</th><th>פלסטונים<span class="u">ק"ג</span><small>מס'</small></th><th>בתהליך<span class="u">~ק"ג</span><small>&nbsp;</small></th><th>מגשים<span class="u">ק"ג</span><small>מס'</small></th><th colspan="2"></th></tr></thead>
+        <tbody>${subs.map(s => subLine(s, x)).join("")}</tbody></table></div>` : ""}
+      ${!grps.length && t.pl > 0.05 ? `<p class="mut">להקפיא פלסטון שלם: קודם לסרוק אותו לעבודה במסך הייצור, ואז הוא יופיע כאן תחת "בתהליך".</p>` : ""}
+      ${canPl || grps.length ? `<h3>העברה לקפוא</h3>
+        <div class="seg" id="fcS">${canPl ? `<button type="button" data-s="pl">מהפלסטונים (${K1(t.pl)} ק"ג)</button>` : ""}${grps.map(g => `<button type="button" data-g="${g.grp}">מבתהליך – ${esc(String(g.m.sup || "").replace(/\s*בע["״]?מ\s*$/, ""))} ${dmL(g.m.at)} (~${K1(g.kg)} ק"ג)</button>`).join("")}</div>
+        <label>כמה ק"ג הועבר לקפוא<input id="fcK" inputmode="decimal" class="inv-bignum" autocomplete="off"></label>
+        <div class="ly-s" id="fcTo">מחפש את הפריט הקפוא…</div>
+        <div id="fcCh" hidden><input type="search" id="fcQ" placeholder="פריט קפוא אחר – שם או קוד" autocomplete="off"><div class="list" id="fcL"></div></div>
+        <p class="err" id="fcX"></p><button class="btn primary mob-big" id="fcOk" type="button" disabled>${isBoss() ? "העברה לקפוא" : "שליחה לאישור"}</button>` : ""}`);
+    if (!canPl && !grps.length) return;
+    let src = null, to = null, newName = null;
+    const ok = () => { $("#fcOk").disabled = !(src && (to || newName) && INVC.num($("#fcK").value) > 0); };
+    const showTo = () => { $("#fcTo").innerHTML = `יעבור ל: <b>${esc(to ? to.name : newName)}</b>${to ? "" : " (פריט קפוא חדש)"} · <a href="#" class="link" id="fcC">להחליף</a>`;
+      $("#fcC").onclick = e => { e.preventDefault(); $("#fcCh").hidden = false; $("#fcQ").focus(); }; ok(); };
+    $$("#fcS button").forEach(b => b.onclick = () => { src = b.dataset.s ? {pl: true} : {grp: +b.dataset.g}; $$("#fcS button").forEach(y => y.classList.toggle("on", y === b)); ok(); });
+    const only = $$("#fcS button"); if (only.length === 1) only[0].click();
+    $("#fcK").oninput = ok;
+    (async () => {
+      let rows = []; try { rows = await rpc("inv_freeze_items", {p_store: STORE.id, p_q: base, p_side: "to"}) || []; } catch (e) { rows = []; }
+      to = rows.find(i => /קפוא/.test(i.name || "")) || null;
+      if (!to) newName = base + " קפוא";
+      showTo();
+    })();
+    let seq = 0;
+    $("#fcQ").oninput = async () => {
+      const q = $("#fcQ").value.trim(), my = ++seq; let rows = [];
+      if (q.length > 1) { try { rows = await rpc("inv_freeze_items", {p_store: STORE.id, p_q: q, p_side: "to"}) || []; } catch (e) { rows = []; } }
+      if (my !== seq) return;
+      $("#fcL").innerHTML = rows.slice(0, 8).map((i, k) => `<button type="button" class="row" data-k="${k}"><span>${esc(i.name)}</span><b class="num">${esc(i.code || (i.type === "product" ? i.id : ""))}</b></button>`).join("");
+      $$("#fcL [data-k]").forEach(b => b.onclick = () => { to = rows[+b.dataset.k]; newName = null; $("#fcCh").hidden = true; $("#fcL").innerHTML = ""; showTo(); });
+    };
+    $("#fcOk").onclick = async () => {
+      const kg = INVC.num($("#fcK").value);
+      if (!(kg > 0)) return $("#fcX").textContent = "לכתוב כמה ק\"ג";
+      if (src.pl && kg > t.pl + 0.5) return $("#fcX").textContent = `בפלסטונים יש ${K1(t.pl)} ק"ג`;
+      $("#fcOk").disabled = true;
+      try {
+        const r = await rpc("inv_freeze_move", {p_store: STORE.id, p_from_type: src.pl ? "raw" : null, p_from_id: src.pl ? String(R.id) : null,
+          p_to_type: to ? to.type : null, p_to_id: to ? String(to.id) : null, p_kg: kg, p_expires: null, p_note: null,
+          p_new_name: to ? null : newName, p_new_code: null, p_lot: null, p_photo: null, p_ref: "ui:" + crypto.randomUUID(), p_via: "app",
+          p_wip_grp: src.grp || null});
+        closeSheet(); ST.ov = null;
+        toast(r.status === "proposed" ? "נשלח לאישור הבעלים" : r.warn ? "הועבר. " + r.warn : `הועבר: ${qn(r.kg)} ק"ג → ${r.to}`);
+        have("fresh", true);
+      } catch (e) { $("#fcX").textContent = e.message; ok(); }
+    };
   }
 
   /* 0353 – הוקפא בתפזורת מהפלסטון שבתהליך: פריט קפוא (חומר גלם כמו 9901, או מוצר בקופה) + תוקף.
