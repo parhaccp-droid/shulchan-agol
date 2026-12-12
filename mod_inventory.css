@@ -139,7 +139,7 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 
 /* טריים (0366): עמודות קבועות ומיושרות, שורה לכל חומר גלם ושורה לכל מקור */
 .hv-fr{width:100%;table-layout:fixed;border-collapse:collapse;background:var(--card)}
-.hv-fr col.c-code{width:54px}.hv-fr col.c-num{width:19%}.hv-fr col.c-fc{width:12%}
+.hv-fr col.c-code{width:44px}.hv-fr col.c-num{width:14.5%}.hv-fr col.c-fc{width:10.5%}
 .hv-fr th{text-align:center;font-size:12px;line-height:1.2;padding:6px 2px;border-bottom:2px solid var(--ink)}
 .hv-fr th.hv-l{text-align:start}
 .hv-fr th small{font-weight:400}
@@ -164,3 +164,9 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 .hv-fr .hv-src{color:var(--ink-2);font-size:12px;line-height:1.4}
 .hv-fr tr.hv-mini td{font-size:12px;color:var(--ink-2);font-weight:600;padding:4px 6px;border-bottom:0;background:transparent}
 .hv-ref{min-height:40px;font-size:14px;background:var(--card);color:var(--ink);border:1.5px solid var(--ink)}
+/* כותרות כמו התאים (ק"ג למעלה, מספר מתחת) וקבועות בגלילה */
+#hvB .op-wrap.hv-frw{overflow:visible}
+.hv-fr thead th{position:sticky;top:0;z-index:3;background:var(--card);vertical-align:bottom}
+.hv-fr th .u{display:block;font:500 12px/1.25 var(--f-n);color:var(--ink)}
+.hv-fr th small{display:block;font-size:11px;color:var(--ink-2)}
+.hv-fr td.num small.c{font:11px/1.25 var(--f-n);direction:ltr}
