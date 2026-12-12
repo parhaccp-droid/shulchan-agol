@@ -2007,7 +2007,9 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         ${dayNoPrice ? `<span class="mut rf-sm"><span class="num">${dayNoPrice}</span> מסמכים בלי מחירים – לא בסכום (יתעדכנו כשתיקלט החשבונית)</span>` : ""}</div>` : ""}
       <div class="mob-list">${recs}</div>
       ${chk ? `<h3>מה חסר${isToday ? " להיום" : ""}</h3><div class="mob-list">${miss.join("") || `<p class="ok-msg">אין – הכול סגור ✓</p>`}</div>` : ""}
-      ${adm ? `<details class="rt-recent"><summary>מה העובדים קישרו (30 יום)</summary><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div></details>` : ""}`;
+      ${adm ? `<details class="rt-recent"><summary>מה העובדים קישרו (30 יום)</summary><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div></details>` : ""}
+      ${money ? `<details class="rt-recent" id="mlbox"><summary>חשבוניות מהמייל</summary><div id="mlb"><div class="empty">טוען…</div></div></details>` : ""}`;
+    const mb = $("#mlbox"); if (mb) mb.addEventListener("toggle", () => { if (mb.open) mailBox($("#mlb")); });
     $("#rtp").onclick = () => { location.hash = "#receiving:today~" + shift(d, -1); };
     const nx = $("#rtn"); if (nx) nx.onclick = () => { const n = shift(d, 1); location.hash = n === todayIso ? "#receiving:today" : "#receiving:today~" + n; };
     const redo = async () => { await load(true); todayView(box, d === todayIso ? null : d); };
@@ -2059,6 +2061,108 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     });
   }
   /* מה העובדים קישרו ב-30 יום + "תיקון" (receiving_relink – הכמות עוברת) */
+  /* 0134j: חשבוניות מהמייל – לבעלים בלבד. ספקים ששולחים חשבונית במייל (כתובת → ספק), שעת בדיקה יומית, ומה הגיע.
+     הסקריפט בג'ימייל של העסק רץ פעם ביום בשעה הזו ושולח רק מיילים מהכתובות שהוגדרו. */
+  const MAIL_ST = {saved: "נקלטה", duplicate: "כבר נקלטה קודם", not_invoice: "לא חשבונית", no_supplier: "ספק לא מוכר", failed: "הקריאה נכשלה", parsing: "בקריאה…"};
+  const hh = h => String(h).padStart(2, "0") + ":00";
+  async function mailBox(el) {
+    let st;
+    try { st = await rpc("receiving_mail_status", {p_store: STORE.id}); } catch (e) { el.innerHTML = `<p class="mob-note">${esc(e.message || "")}</p>`; return; }
+    const msgs = st.messages || [], snd = st.senders || [], sug = st.suggest || [];
+    const supOpts = sel => `<option value="">ספק…</option>${(st.supplier_list || []).map(s => `<option value="${s.id}"${s.id === sel ? " selected" : ""}>${esc(s.name)}</option>`).join("")}`;
+    const row = m => { const bad = m.status === "failed" || m.status === "no_supplier" || (m.status === "saved" && !m.matched);
+      return `<div class="rt-line"><span class="pc-h"><b>${esc(m.supplier || m.sender || "")}</b><span class="num">${esc(when(m.mail_at || m.at))}</span></span>
+        <span class="mut rf-sm">${esc(m.subject || "")}${m.file ? " · " + esc(m.file) : ""}</span>
+        <span class="${bad ? "rt-warn" : "rf-sm"}">${esc(MAIL_ST[m.status] || m.status)}${m.doc_no ? ` · חשבונית <span class="num">${esc(m.doc_no)}</span>` : ""}${m.total != null ? ` · <span class="num">${shekel(m.total)}</span> לפני מע"מ` : ""}${m.status === "saved" && m.matched ? ` · קושרה ל-<span class="num">${m.matched}</span> ${m.matched === 1 ? "תעודה" : "תעודות"}` : ""}${m.note ? " · " + esc(m.note) : ""}</span></div>`; };
+    el.innerHTML = `<p class="mut rf-sm" style="margin:0">${st.connected ? `מחובר · בדיקה כל יום ב-<span class="num">${hh(st.hour)}</span>${st.last_seen ? ` · נבדק לאחרונה ${esc(when(st.last_seen))}` : " · עוד לא נבדק"}`
+        : "עוד לא מחובר. פעם ביום, בשעה שתבחרו, ייבדק המייל של העסק – רק מיילים מהספקים שמוגדרים כאן – והחשבוניות ייקלטו, ייקשרו לתעודות והמחירים יופיעו במסך הזה."}</p>
+      <h4 class="rf-sm" style="margin:10px 0 4px">ספקים ששולחים חשבונית במייל</h4>
+      <div class="mob-list">${snd.map(s => `<div class="rt-line"><span class="pc-h"><b>${esc(s.supplier)}</b><button class="btn ghost" type="button" data-del="${esc(s.sender)}">להסיר</button></span><span class="mut rf-sm num">${esc(s.sender)}</span></div>`).join("") || `<div class="empty">עוד לא הוגדר ספק</div>`}</div>
+      ${sug.length ? `<p class="mut rf-sm" style="margin:6px 0">מוסרים תעודה בלי מחירים: ${sug.map(s => `<a href="#" data-sug="${s.id}">${esc(s.name)}</a> (${s.open})`).join(" · ")}</p>` : ""}
+      <div class="rt-line" style="gap:6px"><select id="mls">${supOpts("")}</select>
+        <input id="mla" type="email" dir="ltr" placeholder="כתובת המייל שממנה הספק שולח" style="width:100%">
+        <button class="btn" type="button" id="mlad">להוסיף</button></div>
+      ${msgs.length ? `<h4 class="rf-sm" style="margin:10px 0 4px">מה הגיע</h4><div class="mob-list">${msgs.map(row).join("")}</div>` : ""}
+      <h4 class="rf-sm" style="margin:10px 0 4px">חיבור המייל</h4>
+      <div class="rt-line" style="gap:6px"><label class="rf-sm">שעת הבדיקה היומית <select id="mlhr">${Array.from({length: 24}, (_, h) => `<option value="${h}"${h === (st.hour ?? 7) ? " selected" : ""}>${hh(h)}</option>`).join("")}</select></label>
+        <button class="btn ${st.connected ? "ghost" : ""}" type="button" id="mlk">${st.connected ? "חיבור מחדש (מפתח חדש / שעה אחרת)" : "לחבר את המייל"}</button></div><div id="mlh"></div>`;
+    el.querySelectorAll("[data-sug]").forEach(a => a.onclick = ev => { ev.preventDefault(); $("#mls").value = a.dataset.sug; $("#mla").focus(); });
+    el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      try { await rpc("receiving_mail_sender", {p_store: STORE.id, p_sender: b.dataset.del, p_supplier: null}); mailBox(el); } catch (e) { fail(e); } });
+    $("#mlad").onclick = async () => {
+      const sup = $("#mls").value, a = $("#mla").value.trim();
+      if (!sup || !a) { toast("לבחור ספק ולכתוב כתובת"); return; }
+      try { await rpc("receiving_mail_sender", {p_store: STORE.id, p_sender: a, p_supplier: sup}); toast("נוסף"); mailBox(el); } catch (e) { fail(e); }
+    };
+    $("#mlk").onclick = async () => {
+      if (st.connected && !confirm("מפתח חדש מנתק את הסקריפט הקיים – צריך להדביק אותו מחדש בג'ימייל. להמשיך?")) return;
+      const hour = +$("#mlhr").value;
+      let k; try { k = await rpc("receiving_mail_key", {p_store: STORE.id, p_hour: hour}); } catch (e) { fail(e); return; }
+      const code = mailScript(k, hour);
+      $("#mlh").innerHTML = `<ol class="rf-sm" style="padding-inline-start:18px;margin:8px 0">
+          <li>להיכנס במחשב לג'ימייל של העסק (אליו הספקים שולחים חשבוניות).</li>
+          <li>לפתוח <b>script.google.com</b> ← "פרויקט חדש".</li>
+          <li>למחוק את מה שכתוב שם ולהדביק את הקוד (כפתור "העתקה" למטה).</li>
+          <li>לשמור, לבחור למעלה את הפונקציה <b>setup</b> וללחוץ "הפעלה".</li>
+          <li>גוגל יבקש לאשר גישה לג'ימייל: "בדיקת הרשאות" ← החשבון ← "מתקדם" ← "מעבר אל…" ← "אישור".</li>
+        </ol>
+        <p class="mut rf-sm" style="margin:0">הבדיקה הראשונה רצה מיד (30 הימים האחרונים), ואחר כך כל יום ב-${hh(hour)}. נבדקים רק מיילים מהכתובות שברשימה למעלה – אפשר להוסיף ולהסיר כאן בלי לגעת בסקריפט. המפתח מוצג רק עכשיו.</p>
+        <textarea readonly rows="6" style="width:100%;direction:ltr;font-family:var(--mono,monospace);font-size:11px">${esc(code)}</textarea>
+        <button class="btn" type="button" id="mlc">העתקה</button>`;
+      $("#mlc").onclick = async () => { try { await navigator.clipboard.writeText(code); toast("הועתק"); } catch (e) { const ta = $("#mlh textarea"); ta.select(); document.execCommand("copy"); toast("הועתק"); } };
+    };
+  }
+  function mailScript(k, hour) {
+    const url = (typeof CFG !== "undefined" && CFG.url ? CFG.url : "") + "/functions/v1/receipt-parse";
+    return `// שולחן עגול – חשבוניות מהמייל. רץ בחשבון הג'ימייל של העסק, פעם ביום. להפעלה: לבחור setup וללחוץ "הפעלה".
+const SA_URL = ${JSON.stringify(url)};
+const SA_KEY = ${JSON.stringify(k)};
+const SA_HOUR = ${hour};
+const SA_LABEL = "שולחן עגול";
+
+function setup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("dailyInvoices").timeBased().atHour(SA_HOUR).everyDays(1).inTimezone("Asia/Jerusalem").create();
+  dailyInvoices();
+}
+
+function saPost(body) {
+  var r = UrlFetchApp.fetch(SA_URL, { method: "post", contentType: "application/json", headers: { "x-mail-key": SA_KEY },
+    payload: JSON.stringify(body), muteHttpExceptions: true });
+  var c = r.getResponseCode();
+  if (c === 401 || c === 403) throw new Error("המפתח לא תקין – להעתיק את הסקריפט מחדש מהמסך");
+  if (c >= 300) { console.warn(c + " " + r.getContentText().slice(0, 300)); return null; }
+  return JSON.parse(r.getContentText());
+}
+
+// פעם ביום: רק מיילים מהספקים שהוגדרו במסך כשולחי חשבונית במייל
+function dailyInvoices() {
+  var cfg = saPost({ mode: "mail", step: "config" });
+  if (!cfg || !cfg.senders || !cfg.senders.length) return;
+  var label = GmailApp.getUserLabelByName(SA_LABEL) || GmailApp.createLabel(SA_LABEL);
+  // בלי לסנן לפי התווית: חשבונית חדשה יכולה להגיע בתוך שרשור ישן. קובץ שכבר נקרא – השרת מדלג עליו בלי לקרוא שוב.
+  var q = "from:(" + cfg.senders.join(" OR ") + ") has:attachment newer_than:" + cfg.days + "d";
+  var threads = GmailApp.search(q, 0, 50), t0 = Date.now();
+  for (var i = 0; i < threads.length; i++) {
+    if (Date.now() - t0 > 4.5 * 60 * 1000) break;   // השאר – מחר
+    var ok = true;
+    threads[i].getMessages().forEach(function (m) {
+      var from = String(m.getFrom()).toLowerCase();
+      if (!cfg.senders.some(function (s) { return from.indexOf(s) >= 0; })) return;
+      var atts = m.getAttachments({ includeInlineImages: false }).map(function (a) {
+        var t = /\\.pdf$/i.test(a.getName()) ? "application/pdf" : String(a.getContentType()).toLowerCase();
+        return { a: a, t: t };
+      }).filter(function (x) { return /^(application\\/pdf|image\\/(jpeg|png|webp))$/.test(x.t) && x.a.getSize() < 5 * 1024 * 1024; }).slice(0, 6);
+      if (!atts.length) return;
+      var r = saPost({ mode: "mail", step: "files", message_id: m.getId(), from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(),
+        attachments: atts.map(function (x, j) { return { i: j, name: x.a.getName(), mime: x.t, data: Utilities.base64Encode(x.a.getBytes()) }; }) });
+      if (!r) ok = false;
+    });
+    if (ok) threads[i].addLabel(label);
+  }
+}
+`;
+  }
   function recentLinks(redo) {
     rpc("receiving_recent_links", {p_store_id: STORE.id}).then(rec => {
       const el = $("#lkr"); if (!el) return;
