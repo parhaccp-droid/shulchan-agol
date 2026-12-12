@@ -1939,10 +1939,36 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const sups = [...new Set(rs.map(r => r.supplier))];
     const qty = l => [l.qty_kg != null ? qn(l.qty_kg) + " ק\"ג" : "", l.units != null ? qn(l.units) + " יח'" : ""].filter(Boolean).join(" · ");
     const shown = new Set();                      // פריט שמופיע בכמה שורות – כפתורי התיקון פעם אחת
+    // 0134i: מחירים וסיכום המסמך – רק לבעלים (השרת לא שולח אותם לאחרים)
+    const money = !!res.money;
+    const lineSum = l => l.line_total != null ? +l.line_total : l.price_per_kg != null && l.qty_kg != null ? l.price_per_kg * l.qty_kg * (1 - (l.discount_pct || 0) / 100)
+      : l.unit_price != null && l.units != null ? l.unit_price * l.units * (1 - (l.discount_pct || 0) / 100) : null;
+    const lineMoney = l => { if (!money) return "";
+      const p = l.price_per_kg != null ? `${shekel(l.price_per_kg)} לק"ג` : l.unit_price != null ? `${shekel(l.unit_price)} ליח'` : "", v = lineSum(l);
+      return p || v != null ? `<span class="rt-money">${[p && `<span class="num">${p}</span>`, l.discount_pct ? `הנחה <span class="num">${qn(l.discount_pct)}%</span>` : "",
+        v != null ? `סה"כ <b class="num">${shekel(v)}</b>` : ""].filter(Boolean).join(" · ")}</span>` : ""; };
+    const recSum = r => r.total != null ? +r.total : r.lines.some(l => lineSum(l) != null) ? r.lines.reduce((a, l) => a + (lineSum(l) || 0), 0) : null;
+    const recMoney = r => { if (!money) return "";
+      const sum = recSum(r), parts = [
+        r.discount_total ? `הנחה <span class="num">${shekel(r.discount_total)}</span>` : "",
+        r.deposit_total ? `מתוכו פיקדון <span class="num">${shekel(r.deposit_total)}</span>` : "",
+        sum != null ? `${r.total != null ? "" : "סכום השורות "}לפני מע"מ <b class="num">${shekel(sum)}</b>` : "",
+        r.vat != null ? `מע"מ <span class="num">${shekel(r.vat)}</span>` : "",
+        r.total_with_vat != null ? `לתשלום <b class="num">${shekel(r.total_with_vat)}</b>` : ""].filter(Boolean);
+      const inv = r.invoice ? `<span class="mut rf-sm">חשבונית <span class="num">${esc(r.invoice.doc_no || "")}</span>${r.invoice.total != null ? ` · <span class="num">${shekel(r.invoice.total)}</span> לפני מע"מ` : ""}</span>` : "";
+      const chks = (r.checks || []).length ? `<span class="rt-warn">לבדוק מול ${r.doc_type === "invoice" ? "החשבונית" : "התעודה"}: ${r.checks.map(esc).join(" · ")}</span>` : "";
+      return parts.length || inv || chks ? `<div class="rt-sum">${parts.length ? `<span>${parts.join(" · ")}</span>` : `<span class="mut rf-sm">בלי מחירים במסמך</span>`}${inv}${chks}</div>`
+        : `<div class="rt-sum"><span class="mut rf-sm">בלי מחירים במסמך</span></div>`; };
+    // סה"כ היום: תעודה שקושרה לחשבונית שגם היא ברשימה – לא נספרת פעמיים
+    const listed = new Set(rs.map(r => r.id));
+    const dayRecs = money ? rs.filter(r => !(r.invoice && listed.has(r.invoice.id))) : [];
+    const dayNet = dayRecs.reduce((a, r) => a + (recSum(r) || 0), 0), dayGross = dayRecs.every(r => r.total_with_vat != null || recSum(r) == null) ? dayRecs.reduce((a, r) => a + (+r.total_with_vat || 0), 0) : 0;
+    const dayNoPrice = dayRecs.filter(r => recSum(r) == null).length;
     const lineHtml = (l, item) => { const ret = (String(l.notes || "").match(/הוחזר[^·]*/) || [])[0];
       const u = item && unlById[item];
       const fix = u && !shown.has(u.id) ? (shown.add(u.id), fixHtml(u, true)) : u ? `<span class="rt-warn">לא במלאי – התיקון בשורה הקודמת של הפריט</span>` : "";
       return `<div class="rt-line${u ? " rt-fixme" : ""}"><span class="pc-h"><b>${esc(l.name)}</b><span class="num">${esc(qty(l))}</span></span>
+        ${lineMoney(l)}
         <span class="mut rf-sm">${[l.expires_on && "תוקף " + dmyS(l.expires_on), l.produced_on && "ייצור " + dmyS(l.produced_on), l.lot && "מנה " + esc(l.lot),
           l.cartons ? `<span class="num">${l.cartons}</span> קרטונים` : ""].filter(Boolean).join(" · ")}</span>
         ${ret ? `<span class="rt-ret">${esc(ret.trim())}</span>` : ""}
@@ -1954,7 +1980,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         <span class="mut">${r.who ? "קיבל: " + esc(r.who) + " · " : ""}${r.doc_type === "invoice" ? "חשבונית" : "תעודה"} ${r.doc_no ? `<span class="num">${esc(r.doc_no)}</span>` : "– בלי מסמך"}${r.form_no ? ` · טופס <span class="num">${r.form_no}</span>` : ""}</span>`;
       const its = lineItems[r.id] || [];
       return `<div class="rt-rec">${D.me.can ? `<a class="rt-head" href="#receiving:doc~${r.id}">${head}</a>` : `<div class="rt-head">${head}</div>`}
-        ${r.lines.length ? r.lines.map((l, k) => lineHtml(l, its[k])).join("") : `<span class="mut rf-sm">בלי שורות (קרטונים בלבד או תעודה שלא נקראה)</span>`}</div>`; };
+        ${r.lines.length ? r.lines.map((l, k) => lineHtml(l, its[k])).join("") : `<span class="mut rf-sm">בלי שורות (קרטונים בלבד או תעודה שלא נקראה)</span>`}
+        ${recMoney(r)}</div>`; };
     const recs = rs.map(recHtml).join("");
     // פריטים שלא נכנסו למלאי מקבלות של ימים אחרים – בראש המסך (רק ביום של היום)
     const older = isToday ? unl.filter(i => !shown.has(i.id)) : [];
@@ -1976,6 +2003,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           ${fixHtml(i)}</div>`).join("")}</div>` : ""}
       <h3>${isToday ? "התקבל היום" : "התקבל"}</h3>
       <p class="mut" style="margin:0">${rs.length ? `<span class="num">${rs.length}</span> קבלות מ-<span class="num">${sups.length}</span> ספקים: ${sups.map(esc).join(", ")}` : "לא התקבלה סחורה ביום הזה"}</p>
+      ${money && dayRecs.length ? `<div class="rt-sum rt-day-sum"><span>סה"כ ${isToday ? "היום" : "ביום הזה"} לפני מע"מ <b class="num">${shekel(dayNet)}</b>${dayGross ? ` · לתשלום <b class="num">${shekel(dayGross)}</b>` : ""}</span>
+        ${dayNoPrice ? `<span class="mut rf-sm"><span class="num">${dayNoPrice}</span> מסמכים בלי מחירים – לא בסכום (יתעדכנו כשתיקלט החשבונית)</span>` : ""}</div>` : ""}
       <div class="mob-list">${recs}</div>
       ${chk ? `<h3>מה חסר${isToday ? " להיום" : ""}</h3><div class="mob-list">${miss.join("") || `<p class="ok-msg">אין – הכול סגור ✓</p>`}</div>` : ""}
       ${adm ? `<details class="rt-recent"><summary>מה העובדים קישרו (30 יום)</summary><div class="mob-list" id="lkr"><div class="empty">טוען…</div></div></details>` : ""}`;
