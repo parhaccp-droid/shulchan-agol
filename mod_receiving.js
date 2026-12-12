@@ -1989,7 +1989,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const miss = chk ? [
       ...(chk.cartons_no_doc || []).map(x => a(x.receipt_id, "קרטונים בלי תעודה – " + esc(x.supplier), `<span class="num">${x.cartons}</span> קרטונים · ${kg(x.kg)} – לקלוט את התעודה כשתגיע`)),
       ...(chk.drafts || []).map(x => a(x.receipt_id, "טיוטה – " + esc(x.supplier), `${x.doc_type === "invoice" ? "חשבונית" : "תעודה"} <span class="num">${esc(x.doc_no || "")}</span> צולמה ולא נקלטה · ${when(x.at)}`)),
-      ...(chk.no_invoice || []).map(x => a(x.receipt_id, "חסרה חשבונית – " + esc(x.supplier), `תעודה <span class="num">${esc(x.doc_no)}</span> · לפני <span class="num">${x.days}</span> ימים`)),
+      ...(chk.no_invoice || []).map(x => a(x.receipt_id, "לא נמצאה חשבונית – " + esc(x.supplier), `תעודה <span class="num">${esc(x.doc_no)}</span> בלי מחירים · לפני <span class="num">${x.days}</span> ימים`)),
       chk.pending_labels ? `<a class="mcard" href="#receiving:labels"><b>מדבקות שממתינות לזיהוי: <span class="num">${chk.pending_labels}</span></b></a>` : "",
       chk.not_in_stock && !unl.length ? `<div class="mcard"><b>שורות מקושרות שעוד לא נכנסו למלאי: <span class="num">${chk.not_in_stock}</span></b><button class="btn ghost" id="sync" type="button">לנסות שוב</button></div>` : ""
     ].filter(Boolean) : [];
