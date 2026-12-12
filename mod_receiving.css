@@ -49,6 +49,10 @@
 a.rt-head .pc-h b{text-decoration:underline;text-decoration-color:var(--amber);text-decoration-thickness:2px}
 .rt-line{display:grid;gap:1px;padding:4px 0;border-bottom:1px dashed var(--rule-2)}
 .rt-line:last-child{border-bottom:0}
+/* 0134i: מחירים וסיכום – לבעלים בלבד */
+.rt-money{font-size:13px;color:var(--ink-2)}
+.rt-sum{display:grid;gap:4px;padding-top:6px;border-top:1px solid var(--rule);font-size:14px}
+.rt-day-sum{border:1px solid var(--rule);border-radius:var(--r);padding:8px 10px;background:var(--card)}
 .rt-ret{font-weight:700;color:var(--bad)}
 .rt-warn{font-size:13px;color:var(--ink);border-inline-start:4px solid var(--amber);padding-inline-start:6px}
 /* "מה נכנס היום": שורה שמחכה לתיקון – כפתורי הבחירה בתוך השורה */
