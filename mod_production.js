@@ -995,7 +995,7 @@ if (typeof registerModule === "function") (function () {
     if (out) h += moPanel();
     h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
     h += `<div class="sc-tools"><button class="btn ghost" id="sc-code">⌨️ ${t("typeCode")}</button><button class="btn ghost" id="sc-man">✍️ ${t("noLabel")}</button></div>`;
-    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""} <a class="link" href="#production:made">שקילת תוצר ›</a></div>`;
+    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""} <a class="link" href="#production:made">שקילת תוצר ›</a>${ME && ME.boss ? ` <a class="link" href="#production:yl=${esc(SC.kind || "")}">נתחים ומוצרים סופיים ›</a>` : ""}</div>`;
     if (SC.done && !SC.items.length) h += `<p class="sc-done">✓ ${out ? `נשמרו ${SC.done} קרטונים ל${dayLabel(SC.out.date)}` : t("savedN", SC.done)}</p>`;
     h += `<p class="sc-sum num">${t("cartons", SC.items.length)} · ${tot.toFixed(2)} ${t("kg")}</p>`;
     gs.forEach((g, gi) => {
@@ -1722,6 +1722,7 @@ if (typeof registerModule === "function") (function () {
     h += `<h3 class="pf-h">פירוקים שהסתיימו</h3>` + (r.done.length ? r.done.map(q => `<button class="mcard" data-v="${q.id}"><b>${esc(q.part)}</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · ${new Date(q.ended_at).toLocaleDateString("he-IL")} · ${esc(q.worker || "")}</span>
         <span class="num">${q.summary ? q.summary.yield_pct + "% נתחים" : ""}</span></button>`).join("") : `<div class="empty">עוד אין פירוקים שהסתיימו</div>`);
     if (r.boss) h += `<button class="btn ghost mob-big" id="qb-avg">ממוצעי ניצולת ועלות</button>`;
+    if (r.boss) h += `<a class="btn ghost mob-big" href="#production:yl=${esc(kind || "")}">נתחים ומוצרים סופיים</a>`;
     $("#v").innerHTML = h + `</div>`;
     const qbStart = async l => { const v = prompt(`כמה ק"ג נפרקים עכשיו? (${l.name}${l.lot ? " · שחיטה " + l.lot : ""} · ${l.sup})`, l.left); if (v == null) return;
       const kg = +String(v).replace(",", "."); if (!(kg > 0)) return toast("משקל לא תקין");
@@ -1782,6 +1783,83 @@ if (typeof registerModule === "function") (function () {
       <tr class="qb-o"><td>לטחינה</td><td class="num">${f(q.grind_kg)}</td><td></td><td class="num">₪${f(s.grind_cost_kg)}</td><td colspan="2"></td></tr><tr class="qb-o"><td>פחת אחר</td><td class="num">${f(q.waste_kg)}</td><td colspan="4"></td></tr></table></div>
       <p class="mut">עלות לק"ג: עלות הרבע מתחלקת בין הנתחים לפי מחיר המכירה שלהם (שומן ועצמות בלי ערך). רווח = מחיר בלי מע"מ מול העלות.</p></div>`;
   }
+  /* =============================== 0149m: נתחים ומוצרים סופיים (yl) ===============================
+     אפי 13/12: "מסך שבו אני יכול לבנות קישור בין חומר גלם לבין מוצר סופי – לבד". על breakdown_yields.
+     כניסה מפירוק רבעים ומפירוק עופות. #production:yl=<סוג>[,<חומר גלם>] */
+  const YL_RX = {quarters: /רבע|קדמי|אחורי|עגל|טלה|כבש|בקר|מסטר/, poultry: /עוף|פרגי|כרעי|ירכי|הודו|כנפ|פטם|שוק/};
+  const YL_WASTE = {fat: "שומן", bone: "עצמות", other: "פחת"};
+  let YL = null;
+  async function ylScreen(arg) {
+    const [kind, raw] = String(arg || "").split(",");
+    const back = kind ? (KIND(kind) ? kindHref(KIND(kind)) : "#production") : "#production";
+    const title = "נתחים ומוצרים סופיים", hd = `#production:yl=${kind || ""}`;
+    $("#v").innerHTML = head(title, raw ? hd : back) + `<div class="empty">טוען…</div></div>`;
+    if (!raw) {
+      let r; try { r = await rpc("yl_raws", {p_store: STORE.id}); } catch (e) { $("#v").innerHTML = head(title, back) + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+      const rx = YL_RX[kind] || (KIND(kind) && KIND(kind).quarter_rx ? new RegExp(KIND(kind).quarter_rx) : null);
+      const draw = (q, all) => {
+        const nq = norm(q || "").split(" ").filter(Boolean);
+        const list = r.raws.filter(x => (all || !rx || x.n > 0 || rx.test(x.name)) && nq.every(w => norm(`${x.name} ${x.code || ""}`).includes(w)));
+        $("#yl-list").innerHTML = list.length ? list.map(x => `<a class="mcard" href="${hd},${x.id}"><b>${esc(x.name)}</b><span class="mut">${x.code ? "קוד " + esc(x.code) + " · " : ""}${x.n ? `<b>${x.n}</b> נתחים מקושרים` : "עוד אין קישורים"}</span></a>`).join("") : `<div class="empty">לא נמצא חומר גלם</div>`;
+      };
+      $("#v").innerHTML = head(title, back) + `<p class="mut">בוחרים חומר גלם שמפרקים (רבע, פלסטון…) ומקשרים לכל נתח שיוצא ממנו את המוצר הסופי בקופה.</p>
+        <input type="search" id="yl-q" autocomplete="off" placeholder="חיפוש חומר גלם">${rx ? `<label class="sc-chk"><input type="checkbox" id="yl-all"> כל חומרי הגלם</label>` : ""}<div id="yl-list"></div></div>`;
+      const go = () => draw($("#yl-q").value, $("#yl-all") && $("#yl-all").checked);
+      $("#yl-q").oninput = go; if ($("#yl-all")) $("#yl-all").onchange = go; go();
+      return;
+    }
+    let g; try { g = await rpc("yl_get", {p_store: STORE.id, p_raw: raw}); } catch (e) { $("#v").innerHTML = head(title, hd) + `<p class="tag-err">${esc(e.message)}</p></div>`; return; }
+    YL = {kind, raw, boss: !!g.boss, rawInfo: g.raw, rows: (g.rows || []).map(x => Object.assign({}, x, {codes: (x.codes || []).join(", ")})), dirty: false};
+    ylDraw();
+  }
+  function ylDraw() {
+    const S = YL, ro = !S.boss, hd = `#production:yl=${S.kind || ""}`;
+    const num = v => v == null || v === "" ? "" : v;
+    const sum = S.rows.reduce((a, x) => a + (+x.std_pct || 0), 0);
+    const card = (x, i) => {
+      const prod = x.waste_kind ? `<b>${YL_WASTE[x.waste_kind]}</b>` : x.plu ? `<b>${esc(x.product || "מוצר " + x.plu)}</b> <span class="mut num">(${x.plu}${x.pos_price != null ? " · ₪" + qn(x.pos_price) : ""})</span>` : `<span class="tag-err">לא נבחר מוצר</span>`;
+      if (ro) return `<div class="pcard"><b>${esc(x.name)}</b><span>← ${prod}</span><span class="num mut">${x.std_pct ? qn(x.std_pct) + "% צפוי" : ""}${+x.loss_pct ? " · איבוד " + qn(x.loss_pct) + "%" : ""}${x.price != null && x.price !== "" ? " · ₪" + qn(x.price) + " לחישוב" : ""}${x.codes ? " · קודים " + esc(x.codes) : ""}</span></div>`;
+      return `<div class="pcard yl-row" data-i="${i}">
+        <div class="sc-2"><label>נתח<input data-f="name" value="${esc(x.name || "")}"></label><label>אחוז צפוי מהמשקל<input data-f="std_pct" inputmode="decimal" class="num" value="${num(x.std_pct)}"></label></div>
+        <span>מוצר סופי: ${prod}</span>
+        <div class="pc-b"><button class="btn ghost" data-pick="${i}">בחירת מוצר בקופה</button><select data-f="waste_kind"><option value="">מוצר מהקופה</option>${Object.entries(YL_WASTE).map(([k, v]) => `<option value="${k}" ${x.waste_kind === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+        <div class="sc-2"><label>איבוד בתהליך % (יישון…)<input data-f="loss_pct" inputmode="decimal" class="num" value="${+x.loss_pct ? x.loss_pct : ""}"></label><label>מחיר לחישוב ₪ לק"ג (ריק = הקופה)<input data-f="price" inputmode="decimal" class="num" value="${num(x.price)}"></label></div>
+        <label>קודים במכונת האריזה שנספרים לנתח (מופרדים בפסיק)<input data-f="codes" inputmode="numeric" class="num" value="${esc(x.codes || "")}" placeholder="900225"></label>
+        <div class="pc-b"><button class="btn ghost" data-del="${i}">✕ מחיקת הנתח</button></div></div>`;
+    };
+    $("#v").innerHTML = head("נתחים ומוצרים סופיים", hd) + `<div class="pcard"><b>${esc(S.rawInfo.name)}</b><span class="mut">${S.rawInfo.code ? "קוד " + esc(S.rawInfo.code) + " · " : ""}${S.rows.length} נתחים · סה"כ צפוי <span class="num">${qn(Math.round(sum * 10) / 10)}%</span></span></div>
+      ${S.rows.length ? S.rows.map(card).join("") : `<div class="empty">עוד אין נתחים מקושרים</div>`}
+      ${ro ? `<p class="mut">רק הבעלים מקים ומשנה תהליך פירוק.</p>` : `<div class="pc-b"><button class="btn ghost mob-big" id="yl-add">➕ נתח</button><button class="btn amber mob-big" id="yl-save">שמירה</button></div>`}</div>`;
+    if (ro) return;
+    $$(".yl-row [data-f]").forEach(el => el.onchange = el.oninput = () => {
+      const x = S.rows[+el.closest(".yl-row").dataset.i], f = el.dataset.f; x[f] = el.value; S.dirty = true;
+      if (f === "waste_kind") { if (el.value) { x.plu = null; x.product = ""; x.pos_price = null; } ylDraw(); }
+    });
+    $$("[data-del]").forEach(b => b.onclick = () => { S.rows.splice(+b.dataset.del, 1); S.dirty = true; ylDraw(); });
+    $$("[data-pick]").forEach(b => b.onclick = () => ylPick(+b.dataset.pick));
+    $("#yl-add").onclick = () => { S.rows.push({name: "", plu: null, waste_kind: "", std_pct: "", loss_pct: "", price: "", codes: ""}); S.dirty = true; ylDraw(); };
+    $("#yl-save").onclick = async () => {
+      const rows = S.rows.map(x => ({name: (x.name || "").trim(), plu: x.waste_kind ? null : x.plu, waste_kind: x.waste_kind || null,
+        std_pct: String(x.std_pct || "").replace(",", "."), loss_pct: String(x.loss_pct || "").replace(",", "."), price: String(x.price == null ? "" : x.price).replace(",", "."),
+        codes: String(x.codes || "").split(/[^0-9]+/).filter(Boolean), note: x.note || null}));
+      const bad = rows.findIndex(x => !x.name || (!x.plu && !x.waste_kind));
+      if (bad >= 0) return toast(`נתח ${bad + 1}: ${rows[bad].name ? "לבחור מוצר בקופה או שומן/עצמות/פחת" : "חסר שם"}`);
+      try { await rpc("yl_save", {p_store: STORE.id, p_raw: S.raw, p_rows: rows}); toast("✓ נשמר"); ylScreen(`${S.kind || ""},${S.raw}`); } catch (e) { toast(e.message); }
+    };
+  }
+  function ylPick(i) {
+    const x = YL.rows[i];
+    openSheet(`<h3>מוצר סופי ל${esc(x.name || "נתח")}</h3><input type="search" id="yl-pq" autocomplete="off" placeholder="שם או קוד המוצר בקופה"><div id="yl-pr" class="sc-opts"></div><button class="btn ghost mob-big" onclick="closeSheet()">סגירה</button>`);
+    let tm = null, seq = 0;
+    const run = async () => { const q = $("#yl-pq").value.trim(), my = ++seq; if (!q) { $("#yl-pr").innerHTML = ""; return; }
+      let r; try { r = await rpc("yl_products", {p_store: STORE.id, p_q: q}); } catch (e) { return toast(e.message); }
+      if (my !== seq || !$("#yl-pr")) return;
+      $("#yl-pr").innerHTML = r.length ? r.map((p, k) => `<button data-k="${k}"><span><b>${esc(p.name)}</b> <span class="num mut">${p.plu}${p.price != null ? " · ₪" + qn(p.price) : ""}</span></span></button>`).join("") : `<p class="mut">לא נמצא מוצר</p>`;
+      $$("#yl-pr [data-k]").forEach(b => b.onclick = () => { const p = r[+b.dataset.k]; Object.assign(x, {plu: p.plu, product: p.name, pos_price: p.price, waste_kind: ""}); if (!x.name) x.name = p.name; YL.dirty = true; closeSheet(); ylDraw(); }); };
+    $("#yl-pq").oninput = () => { clearTimeout(tm); tm = setTimeout(run, 250); };
+    setTimeout(() => $("#yl-pq") && $("#yl-pq").focus(), 50);
+  }
+
   /* 13/12 (אפי): פירוק עם מוצר סופי ומחיר לכל נתח (summary.sale) – ניצולת + שווי + רווח */
   function qbSaleShow(q, kind) {
     const s = q.sum, S = s.sale || {}, W = +q.kg || 0, f = x => x == null ? "—" : qn(x);
@@ -2550,6 +2628,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "scan") return scanScreen(v);
       if (k === "mo") { const [kk, d] = (v || "").split(","); return moScreen(kk, d); }
       if (k === "qb") return qbScreen(v);
+      if (k === "yl") return ylScreen(v);
       if (k === "my") return myScreen(v === "all");
       if (k === "seas") return seasScreen();
       if (k === "wip") return wipSeasScreen();
