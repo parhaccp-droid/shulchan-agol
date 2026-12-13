@@ -574,7 +574,8 @@ function storeOpenNow(wh) {
 const devOff = (d, open) => d.state === "off" || (!open && d.state === "bad" && ["משקל דלפק", "מכונת אריזה"].includes(d.kind) && /^לא עונה/.test(d.detail || ""));
 async function home() {
   const v = $("#v");
-  v.innerHTML = `<div class="dev-bar" id="devBar" aria-busy="true"><span class="mut" style="font-size:13px">בודק את המכשירים…</span></div><div id="homeFriend"></div>`;
+  v.innerHTML = `<div id="pushAsk"></div><div class="dev-bar" id="devBar" aria-busy="true"><span class="mut" style="font-size:13px">בודק את המכשירים…</span></div><div id="homeFriend"></div>`;
+  pushAsk($("#pushAsk"), false);
   if (window.FRIEND) FRIEND.mount($("#homeFriend"), {embedded: true});   // אם החבר עוד לא נטען – mod_friend.js ימלא את #homeFriend
   else $("#homeFriend").innerHTML = `<div class="empty">טוען את החבר…</div>`;
   if (!canSee("home")) { $("#devBar").remove(); return; }                // קיבל רק "החבר" – בלי מצב המכשירים
@@ -830,9 +831,41 @@ function mods() {
   const live = Object.values(MODULES).filter(modOk);
   const taken = new Set(Object.values(MODULES).map(m => m.title));
   const all = ROLE === "owner" && !(window.TEAM && TEAM.kiosk && TEAM.kiosk());   // "מה בבנייה" – רק לבעלים
-  $("#v").innerHTML = `<h2>${all ? "הגדרות" : "המסכים שלי"}</h2><p class="mut">${all ? "המערכת: מה שפועל היום, ומה בבנייה." : "המסכים שפתוחים לך."}</p>
+  $("#v").innerHTML = `<h2>${all ? "הגדרות" : "המסכים שלי"}</h2><div id="pushAsk"></div><p class="mut">${all ? "המערכת: מה שפועל היום, ומה בבנייה." : "המסכים שפתוחים לך."}</p>
     <div class="mods">${live.map(m => `<a class="mod live" href="#${esc(m.key)}" style="text-decoration:none;color:inherit"><span class="pill">פועל</span><b>${esc(m.title)}</b><span class="mut">${esc(m.desc || "")}</span></a>`).join("")}
     ${all ? MODS.filter(([n]) => !taken.has(n)).map(([n, l, d]) => `<div class="mod ${l ? "live" : ""}"><span class="pill">${l ? "פועל" : "בבנייה"}</span><b>${esc(n)}</b><span class="mut">${esc(d)}</span></div>`).join("") : ""}</div>`;
+  pushAsk($("#pushAsk"), true);
+}
+
+/* התראות בטלפון – כפתור אחד (אפי 13/12): "שיהיה כפתור בהגדרות" ולא לחפש בצוות ← אני.
+   בהגדרות – תמיד (מצב + כפתור). בבית – רק כשההתראות לא מופעלות במכשיר הזה ("לא עכשיו" מסתיר ל-3 ימים).
+   הלחיצה עצמה מבקשת את ההרשאה (חובה באייפון), רושמת את המכשיר לעובד שנכנס, ושולחת התראת בדיקה. */
+async function pushAsk(box, settings) {
+  if (!box) return;
+  for (let i = 0; i < 25 && !(window.TEAM && TEAM.pushState); i++) await new Promise(r => setTimeout(r, 200));   // מודול הצוות עוד נטען
+  if (!box.isConnected || !(window.TEAM && TEAM.pushState) || (TEAM.kiosk && TEAM.kiosk())) return;
+  let st; try { st = await TEAM.pushState(); } catch (_) { return; }
+  if (!box.isConnected) return;
+  let later = 0; try { later = +localStorage.getItem("sa_push_later") || 0; } catch (_) {}
+  if (!settings && (st.state !== "off" || Date.now() < later)) { box.innerHTML = ""; return; }
+  const card = (cls, title, sub, btns) => `<div class="card ${cls}" style="display:flex;flex-direction:column;gap:8px;margin:0 0 12px">
+      <span class="k">${title}</span>${sub ? `<span class="mut" style="font-size:14px">${sub}</span>` : ""}${btns || ""}<span class="tag-err" id="paErr"></span></div>`;
+  box.innerHTML = st.state === "on" ? card("ok", "ההתראות פועלות בטלפון הזה ✓", "", `<a class="link" href="#team:me">שליחת התראת בדיקה / הפסקה</a>`)
+    : st.state === "blocked" ? card("bad", "ההתראות חסומות בטלפון הזה", "צריך לאפשר: לחיצה ארוכה על אייקון האפליקציה ← פרטי אפליקציה ← התראות ← לאפשר. ואז לחזור לכאן.")
+    : st.state === "unsupported" ? (settings ? card("wait", "אי אפשר לקבל התראות בטלפון הזה", esc(st.reason || "")) : "")
+    : card("wait", "ההתראות לא מופעלות בטלפון הזה", "כדי לקבל התראות מהשולחן העגול (קבלת סחורה, תקלות, הודעות) – לחיצה אחת:",
+        `<button class="btn amber mob-big" type="button" id="paOn">הפעלת התראות</button>${settings ? "" : `<button class="link" type="button" id="paLater">לא עכשיו</button>`}`);
+  const on = $("#paOn"), err = m => { const e = $("#paErr"); if (e) e.textContent = m; };
+  if (on) on.onclick = async () => {
+    on.disabled = true; on.textContent = "מפעיל…"; err("");
+    try {
+      await TEAM.enablePush();
+      try { await sb.functions.invoke("push", {body: {action: "test", tenant_id: STORE.tenant_id}}); } catch (_) {}
+      toast("ההתראות הופעלו – נשלחה התראת בדיקה");
+      pushAsk(box, settings);
+    } catch (e) { on.disabled = false; on.textContent = "הפעלת התראות"; err(e.message || "לא הצליח"); }
+  };
+  const lt = $("#paLater"); if (lt) lt.onclick = () => { try { localStorage.setItem("sa_push_later", String(Date.now() + 3 * 864e5)); } catch (_) {} box.innerHTML = ""; };
 }
 
 sb.auth.onAuthStateChange((ev, session) => {
