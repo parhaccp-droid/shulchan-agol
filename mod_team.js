@@ -1389,6 +1389,16 @@
     level: topic => (isOwner() && !K.emp ? "set" : ACC ? (ACC[topic] || "none") : null),
     canWrite: topic => (isOwner() && !K.emp) || !ACC || ACC[topic] === "set",
     access: () => ACC,
+    // אפי 13/12: כפתור "הפעלת התראות" בהגדרות ובבית (index.html) – בלחיצה אחת, בתוך האפליקציה המותקנת.
+    // on = המכשיר הזה מקבל; off = אפשר להפעיל; blocked = נחסם בדפדפן; unsupported = המכשיר לא תומך (reason בעברית)
+    pushState: async () => {
+      const sup = T.pushSupport(pushEnv());
+      if (!sup.ok) return { state: "unsupported", reason: T.PUSH_REASON[sup.reason] };
+      if ("Notification" in window && Notification.permission === "denied") return { state: "blocked" };
+      let s = null; try { s = await currentSub(); } catch (_) { s = null; }
+      return { state: s && Notification.permission === "granted" ? "on" : "off" };
+    },
+    enablePush: () => enablePush(),
   };
 
   // manifest – נדרש להוספה למסך הבית (ולפוש באייפון). עדיף שיהיה גם ב-index.html.
