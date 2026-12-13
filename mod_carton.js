@@ -51,25 +51,46 @@ if (typeof registerModule === "function") (() => {
       else if (c.stableRx && new RegExp(c.stableRx, "i").test(line)) st = true;
       this.set(g, st);
     },
+    bytes: 0, raw: [],
+    async close() {   // סוגר את היציאה הפתוחה (לפני בחירה מחדש / מהירות אחרת)
+      const p = this.port; this.port = null;
+      try { if (this.reader) await this.reader.cancel(); } catch (e) { /* */ }
+      try { if (p) await p.close(); } catch (e) { /* */ }
+      this.reader = null;
+    },
     async connect(pick) {
       this.err = "";
-      if (!("serial" in navigator)) { this.err = T("הדפדפן לא תומך בחיבור לראש שקילה – כרום במחשב בלבד"); return false; }
+      if (!("serial" in navigator)) { this.err = T("הדפדפן לא תומך בחיבור לראש שקילה – כרום או אדג' במחשב בלבד"); return false; }
       try {
         let port = (await navigator.serial.getPorts())[0];
         if (!port || pick) port = await navigator.serial.requestPort();
+        if (this.port) await this.close();   // אותה יציאה כבר פתוחה – סוגרים ופותחים מחדש עם ההגדרות
         const c = this.cfg();
-        await port.open({baudRate: +c.baud || 9600});
-        this.port = port; this.mock = false; this.loop(); this.pollLoop();
+        try { await port.open({baudRate: +c.baud || 9600}); }
+        catch (e) {
+          if (/already open/i.test(e.message || "")) { try { await port.close(); } catch (e2) { /* */ } await port.open({baudRate: +c.baud || 9600}); }
+          else throw e;
+        }
+        this.port = port; this.mock = false; this.bytes = 0; this.raw = []; this.loop(); this.pollLoop();
         return true;
-      } catch (e) { this.err = e.message || String(e); return false; }
+      } catch (e) {
+        const m = e.message || String(e);
+        this.err = /No port selected/i.test(m) ? T("לא נבחרה יציאה")
+          : /Failed to open/i.test(m) ? T("היציאה תפוסה – תוכנה אחרת במחשב משתמשת במשקל. לסגור אותה ולנסות שוב")
+          : m;
+        return false;
+      }
     },
     async loop() {
-      const dec = new TextDecoder(); let buf = "";
-      while (this.port && this.port.readable) {
-        this.reader = this.port.readable.getReader();
+      const dec = new TextDecoder(); let buf = ""; const port = this.port;
+      while (port && this.port === port && port.readable) {
+        this.reader = port.readable.getReader();
         try {
           for (;;) {
             const {value, done} = await this.reader.read(); if (done) break;
+            this.bytes += value.length;
+            this.raw.push(Array.from(value, b => b >= 32 && b < 127 ? String.fromCharCode(b) : b === 13 ? "␍" : b === 10 ? "␊\n" : "<" + b.toString(16).padStart(2, "0") + ">").join(""));
+            if (this.raw.length > 40) this.raw.splice(0, this.raw.length - 40);
             buf += dec.decode(value, {stream: true});
             const parts = buf.split(/[\r\n\x02\x03]+/); buf = parts.pop();
             parts.filter(Boolean).forEach(l => this.parse(l));
@@ -81,8 +102,9 @@ if (typeof registerModule === "function") (() => {
     async pollLoop() {
       const c = this.cfg(); if (!c.poll || !this.port || !this.port.writable) return;
       const cmd = new TextEncoder().encode(c.poll.replace(/\\r/g, "\r").replace(/\\n/g, "\n"));
-      while (this.port && this.port.writable) {
-        const w = this.port.writable.getWriter(); try { await w.write(cmd); } catch (e) { break; } finally { w.releaseLock(); }
+      const port = this.port;
+      while (port && this.port === port && port.writable) {
+        const w = port.writable.getWriter(); try { await w.write(cmd); } catch (e) { break; } finally { w.releaseLock(); }
         await new Promise(r => setTimeout(r, 250));
       }
     },
@@ -703,7 +725,9 @@ if (typeof registerModule === "function") (() => {
         <label>${esc(T("סימן לא יציב"))} <input id="crt-urx" class="num" dir="ltr" value="${esc(c.unstableRx)}"></label>
         <label>${esc(T("יחידה כשאין"))} <select id="crt-unit"><option ${c.unit === "kg" ? "selected" : ""}>kg</option><option ${c.unit === "g" ? "selected" : ""}>g</option></select></label>
         <label>${esc(T("פקודת בקשה"))} <input id="crt-poll" class="num" dir="ltr" value="${esc(c.poll)}" placeholder="W\\r\\n"></label>
-        <button class="btn" id="crt-scs">${esc(T("שמור"))}</button></div></details>
+        <button class="btn" id="crt-scs">${esc(T("שמור וחבר מחדש"))}</button></div>
+        <div class="mut">${esc(T("מה המשקל שולח"))}: <span class="num" id="crt-bytes">0</span> ${esc(T("בתים"))}</div>
+        <pre class="crt-raw" id="crt-raw" dir="ltr"></pre></details>
       <p class="mut">${esc(T("פרטי המוצרים (מגש, משקל מגש, ימי תוקף, כשרות) – מכרטיס המוצר. אין כאן הגדרות מוצר."))}</p>
       <p class="mut">${esc(T("עמדה"))}: <span data-noi18n>${esc(station())}</span> · ${esc(T("מספרים שמורים לעבודה בלי רשת"))}: <span class="num">${(() => { const b = LS.get("block", null); return b ? Math.max(0, b.to - b.next + 1) : 0; })()}</span></p>
       </div>`;
@@ -712,7 +736,13 @@ if (typeof registerModule === "function") (() => {
       if (!(await SC.connect(true))) say(SC.err || T("החיבור נכשל")); };
     $("#crt-mk").onchange = e => { const c2 = SC.cfg(); c2.mock = e.target.checked; LS.set("scale", c2); if (c2.mock) SC.startMock(); else SC.mock = false; setView(); };
     $("#crt-scs").onclick = () => { LS.set("scale", Object.assign(SC.cfg(), {baud: +$("#crt-baud").value || 9600, rx: $("#crt-rx").value, stableRx: $("#crt-srx").value,
-      unstableRx: $("#crt-urx").value, unit: $("#crt-unit").value, poll: $("#crt-poll").value})); say(T("נשמר – לחבר מחדש")); };
+      unstableRx: $("#crt-urx").value, unit: $("#crt-unit").value, poll: $("#crt-poll").value}));
+      if (SC.port) SC.connect(false).then(ok => say(ok ? T("נשמר וחובר מחדש") : (SC.err || T("החיבור נכשל")))); else say(T("נשמר")); };
+    const rawT = setInterval(() => {
+      const r = $("#crt-raw"); if (!r) return clearInterval(rawT);
+      $("#crt-bytes").textContent = SC.bytes;
+      r.textContent = SC.port ? (SC.raw.join("").slice(-600) || T("מחובר – לא הגיע כלום מהמשקל")) : T("לא מחובר");
+    }, 500);
   }
 
   /* =================================================================================
