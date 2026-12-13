@@ -93,8 +93,10 @@ const RCV = (function () {
   /* ---------- יבואן ישראלי: 729 + 10 ספרות (13) + 5 ספרות משקל (ק"ג × 100) ---------- */
   function parse729(raw) {
     const d = digits(raw);
-    if (!/^729\d{15}$/.test(d)) return null;
-    return {ean: d.slice(0, 13), kg: +d.slice(13) / 100};
+    if (/^729\d{15}$/.test(d)) return {ean: d.slice(0, 13), kg: +d.slice(13) / 100};
+    // 13/12: + תוקף ddmmyy (24 ספרות) – La Morocha ואחרים: 7290121871112 | 02104 | 120628 = 12/06/2028
+    if (/^729\d{21}$/.test(d)) { const exp = ddmmyy(d.slice(18)); if (exp) return {ean: d.slice(0, 13), kg: +d.slice(13, 18) / 100, expires: exp}; }
+    return null;
   }
 
   /* ---------- מבנה שנלמד (מיקומים בתוך ברקוד ספרתי) ----------
@@ -171,22 +173,30 @@ const RCV = (function () {
   function matchCarton(raw, items, libs, today) {
     const d = digits(raw), list = items || [];
     const byBarcode = code => list.filter(i => i.barcode && (i.barcode === code || i.barcode.replace(/^0+/, "") === code.replace(/^0+/, "")));
+    const byRule = () => {
+      for (const it of list) {
+        if (!it.label_rule || it.label_rule.kind === "gs1") continue;
+        const p = applyRule(raw, it.label_rule, today);
+        const want = String(it.label_rule.itemCode || it.code || "").replace(/\D/g, "");
+        if (p && want && want.endsWith(p.item)) return {how: "rule", item: it, parsed: {kg: p.kg, lot: p.lot, expires: p.expires, produced: p.produced, code: p.item}};
+      }
+      return null;
+    };
     const g = parseGs1(raw);
     if (g && g.gtin) {
       const hit = byBarcode(g.gtin);
+      // 13/12: ברקוד שרק נראה כמו GS1 (La Morocha: 0|קרטון|115830|משקל… מתחיל ב-01) – מבנה שנלמד לפריט גובר על GTIN שלא מוכר
+      const r = hit.length ? null : byRule();
+      if (r) return r;
       return {how: "gs1", item: hit.length === 1 ? hit[0] : null, candidates: hit, parsed: {kg: g.kg, lot: g.lot, expires: g.expires, produced: g.produced, code: g.gtin}};
     }
     const e = parse729(raw);
     if (e) {
       const hit = byBarcode(e.ean);
-      return {how: "ean729", item: hit.length === 1 ? hit[0] : null, candidates: hit, parsed: {kg: e.kg, code: e.ean}};
+      return {how: "ean729", item: hit.length === 1 ? hit[0] : null, candidates: hit, parsed: {kg: e.kg, expires: e.expires || null, code: e.ean}};
     }
-    for (const it of list) {
-      if (!it.label_rule || it.label_rule.kind === "gs1") continue;
-      const p = applyRule(raw, it.label_rule, today);
-      const want = String(it.label_rule.itemCode || it.code || "").replace(/\D/g, "");
-      if (p && want && want.endsWith(p.item)) return {how: "rule", item: it, parsed: {kg: p.kg, lot: p.lot, expires: p.expires, produced: p.produced, code: p.item}};
-    }
+    const r = byRule();
+    if (r) return r;
     const exact = byBarcode(d);
     if (d && exact.length === 1) return {how: "barcode", item: exact[0], parsed: {code: d}};
     for (const lb of libs || []) {                       // מבנה מוכר מהספרייה המשותפת: יודעים לקרוא, עוד לא יודעים איזה פריט
@@ -1050,7 +1060,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
             ${r ? `<span class="rf-retline"><b>${esc(retText(r))}</b>${r.suggested ? " (לפי הכתוב בתעודה)" : ""} <button class="link" type="button" data-ret="${i}">שינוי</button> <button class="link" type="button" data-unret="${i}">ביטול</button></span>` : ""}
             ${open === i ? `<div class="rf-retbox"><div class="rcv-row2"><button class="btn" type="button" data-full="${i}">הוחזר במלואו</button><button class="btn" type="button" data-part="${i}">הוחזר חלקית</button></div>
               <div id="frp" hidden><label>כמה הוחזר (${retUnit(l) === "kg" ? "ק\"ג" : "יחידות"})<span class="rf-num"><input id="frq" inputmode="decimal" class="num" dir="ltr" value="${r && !r.full ? esc(r.qty) : ""}"><button class="btn amber" type="button" data-okp="${i}">אישור</button></span></label></div></div>` : ""}
-            ${rawHtml(l, i)}${expHtml(l, i)}
+            ${slHtml(l, i)}${rawHtml(l, i)}${expHtml(l, i)}
             <div class="rf-lb">${!ok && !done && !needRaw(l) ? `<button class="btn amber" type="button" data-ph="${i}">צלם קרטון אחד</button>` : `<span></span>`}${!r && open !== i ? `<button class="btn ghost" type="button" data-ret="${i}">הוחזר</button>` : ""}</div></div>`; }).join("")}</div>
         <div id="fcam"></div>
         <button class="btn amber mob-big" type="button" id="flgo">חתימה ושליחה</button>`;
@@ -1076,13 +1086,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
           const el = $("#rfp" + open_[0]); if (el) el.scrollIntoView({behavior: "smooth", block: "center"});
           return toast(open_.length === 1 ? "שורה אחת עוד בלי בחירה – גם \"לא יודע\" בסדר" : `${open_.length} שורות עוד בלי בחירה – גם "לא יודע" בסדר`);
         }
+        // 0134q (אפי 13/12): רבע בלי מספר שחיטה לא עובר – זה הזיהוי היחיד שלו בפירוק
+        const noSl = lines.map((l, i) => slMissing(l) ? i : -1).filter(i => i >= 0);
+        if (noSl.length) {
+          const el = $("#rfs" + noSl[0]); if (el) el.scrollIntoView({behavior: "smooth", block: "center"});
+          return toast(noSl.length === 1 ? "חסר מספר שחיטה לרבע – לסרוק את הטיקט שעל הרבע" : `חסר מספר שחיטה ב־${noSl.length} שורות של רבעים – לסרוק את הטיקטים`);
+        }
         const miss = lines.filter(l => needExp(l) && !l.expires_on);
         if (miss.length && !confirm(`חסר תוקף ל: ${miss.map(l => l.name || l.code).join(", ")}.\nלשלוח בלי? (אפשר לצלם את התאריך על השק)`)) return;
         flowSubmit(box, qs);
       };
       wireRaw(draw);
       wireExp(draw);
+      wireSl(draw);
       loadNeed();
+      if (!QRX && !qrxBusy) { qrxBusy = true; loadQrx().then(() => { if ($("#flgo")) draw(); }); }
       // מוצרי הקופה – כדי להציע "נמכר בחנות: <המוצר>" לפי הברקוד שבשורה
       if (!PRODS && !prodsBusy && lines.some(needRaw)) { prodsBusy = true; prods().then(() => { prodsBusy = false; if ($("#flgo")) draw(); }, () => { prodsBusy = false; }); }
     };
@@ -1139,6 +1157,55 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         keep(); redraw();
       } catch (err) { if (out) out.innerHTML = `<p class="tag-err">${esc(err.message || "הצילום לא נשמר")} – לנסות שוב</p>`; }
     });
+  }
+  /* 0134q (אפי 13/12): רבע (עגל/בקר עם עצם) – חובה מספר שחיטה. הוא מודפס על הטיקט שעל הרבע (הברקוד = המספר)
+     ובתעודה בעמודה "שחיטות". מהתעודה → ✓; חסר → סורקים את הטיקט או מקלידים. "אין טיקט" – נרשם בשורה.
+     רבע = שם לפי סוג הייצור "פירוק רבעים" (quarter_rx) ומשקל של 40 ק"ג ומעלה ליחידה (לא קרטון נתחים) */
+  let QRX = null, qrxBusy = false, slOpen = null;
+  async function loadQrx() {
+    let rx = "רבע|קדמי|אחורי|חצי עגל|קיט אחורי|גב עגל|טלה|כבש", no = "ארטישוק|עוף|הודו|פטם";
+    try { const {data} = await sb.from("production_kinds").select("quarter_rx,quarter_no").eq("entry", "quarters").limit(1);
+      if (data && data[0]) { rx = data[0].quarter_rx || rx; no = data[0].quarter_no || no; } } catch (e) {}
+    try { QRX = {rx: new RegExp(rx), no: new RegExp(no)}; } catch (e) { QRX = {rx: /רבע|קדמי|אחורי/, no: /עוף|הודו/}; }
+  }
+  const slList = lot => String(lot || "").split(/[\s,;/]+/).map(x => x.replace(/\D/g, "")).filter(x => x.length >= 3);
+  const needSl = l => {
+    if (!QRX || deposit(l) || l.ret && l.ret.full) return false;
+    const nm = String(l.name || (itemOf(l.supplier_item_id) || {}).doc_name || "");
+    if (!QRX.rx.test(nm) || QRX.no.test(nm)) return false;
+    const kg = +l.qty_kg || 0, per = +l.units > 0 ? kg / +l.units : kg;
+    return per >= 40;
+  };
+  const slMissing = l => needSl(l) && !slList(l.lot).length && !l.no_tag;
+  function slHtml(l, i) {
+    if (!needSl(l)) return "";
+    const a = [...new Set(slList(l.lot))];
+    if (slOpen !== i && (a.length || l.no_tag)) return `<span class="rf-raw ok" id="rfs${i}">${a.length ? `שחיטה <b class="num">${a.map(esc).join(", ")}</b>${l.sl_user ? " · מהטיקט" : " · מהתעודה"}` : "אין טיקט על הרבע"} ✓
+      <button class="link" type="button" data-slx="${i}">שינוי</button></span>`;
+    return `<div class="rf-rawpick rf-sl" id="rfs${i}"><b>חובה: מספר שחיטה מהטיקט שעל הרבע</b>
+      <span class="mut rf-sm">סורקים את הברקוד שעל הטיקט (או מקלידים את המספר שמתחתיו). שני רבעים מאותה פרה – אותו מספר.</span>
+      <div class="rcv-row2"><button class="btn amber" type="button" data-slsc="${i}">סריקת הטיקט</button>
+        <span class="rf-num"><input id="fsl${i}" inputmode="numeric" class="num" dir="ltr" placeholder="מספר שחיטה" value="${esc(a.join(", "))}"><button class="btn" type="button" data-slok="${i}">אישור</button></span></div>
+      <div id="fslc${i}"></div>
+      <button class="link rf-sm" type="button" data-slno="${i}">אין טיקט על הרבע</button></div>`;
+  }
+  function wireSl(redraw) {
+    const lines = F.lines;
+    const save = (i, nums) => { const l = lines[i]; Object.assign(l, {lot: nums.join(", "), sl_user: true, no_tag: false}); slOpen = null; keep(); redraw(); };
+    $$("[data-slx]").forEach(b => b.onclick = () => { slOpen = +b.dataset.slx; redraw(); });
+    $$("[data-slok]").forEach(b => b.onclick = () => { const i = +b.dataset.slok, nums = [...new Set(slList($("#fsl" + i).value))];
+      if (!nums.length) return toast("מספר שחיטה לא תקין – לפחות 3 ספרות"); save(i, nums); });
+    $$("[data-slno]").forEach(b => b.onclick = () => { const i = +b.dataset.slno;
+      if (!confirm("לרשום שלא היה טיקט עם מספר שחיטה על הרבע?\nבלי המספר לא יהיה אפשר לזהות את הרבע בפירוק.")) return;
+      Object.assign(lines[i], {no_tag: true, sl_user: false}); slOpen = null; keep(); redraw(); });
+    $$("[data-slsc]").forEach(b => b.onclick = () => { const i = +b.dataset.slsc, host = $("#fslc" + i); if (!host) return;
+      b.hidden = true;
+      camBox(host, code => { const d = String(code || "").replace(/\D/g, ""); if (d.length < 3) return;
+        // אותו מספר פעמיים (שני רבעים מאותה פרה) – נשמר פעם אחת; מספר אחר – נוסף (שורה עם שתי פרות)
+        const nums = [...new Set([...slList(lines[i].lot), d])];
+        if (navigator.vibrate) navigator.vibrate(60);
+        if (typeof camStop === "function") camStop();
+        toast(`שחיטה ${d}`); save(i, nums); }, "הברקוד שעל הטיקט של הרבע"); });
   }
   /* 0134b (אפי 07/12): "נדרש מול התקבל" – תבנית עם definition.need_check (למשל 'vegetable').
      נדרש = תוכנית הייצור של השבוע (ראשון–שבת) פחות המלאי; התקבל = מהתעודה; חוסר = אדום (והתראה בשליחה), עודף מעל need_over_pct = כתום */
@@ -1349,13 +1416,19 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
         answers.notes = [answers.notes, "הוחזר לספק: " + returns.map(r => `${r.name} – ${retText(r)}`).join(" · ")].filter(Boolean).join("\n");
       }
       // 0134: תוקף ומנה (תבלינים) – לשורה בקבלה, וגם בטופס ובמייל
-      const lineInfo = F.lines.map((l, i) => l.exp_user ? {i, expires_on: l.expires_on || null, lot: l.lot || null, photo: l.exp_photo || null} : null).filter(Boolean);
+      const lineInfo = F.lines.map((l, i) => l.exp_user || l.sl_user || l.no_tag ? Object.assign({i, lot: l.lot || null},
+        l.exp_user ? {expires_on: l.expires_on || null, photo: l.exp_photo || null} : {},
+        l.sl_user ? {slaughter: true} : {}, l.no_tag ? {no_tag: true} : {}) : null).filter(Boolean);
       const expLines = F.lines.filter(needExp);
       if (expLines.length) {
         answers.expiry = expLines.map(l => ({name: l.name || l.code, expires_on: l.expires_on || null, lot: l.lot || null}));
         answers.notes = [answers.notes, "תוקף ומנה: " + expLines.map(l => `${l.name || l.code} – ${l.expires_on ? "תוקף " + dmyS(l.expires_on) : "חסר תוקף"}${l.lot ? ", מנה " + l.lot : ""}`).join(" · ")]
           .filter(Boolean).join("\n");
       }
+      // 0134q: מספרי השחיטה של הרבעים – גם בטופס ובמייל
+      const slLines = F.lines.filter(needSl);
+      if (slLines.length) answers.notes = [answers.notes, "מספרי שחיטה: " + slLines.map(l => `${l.name || l.code} – ${l.no_tag ? "אין טיקט" : [...new Set(slList(l.lot))].join(", ")}`).join(" · ")]
+        .filter(Boolean).join("\n");
       // 0134b: נדרש מול התקבל – נשמר בטופס כנתון (וגם כטקסט לפירוט, כמו באפליקציה הישנה)
       const need = needOn() ? needCalc() : null;
       if (need) {
