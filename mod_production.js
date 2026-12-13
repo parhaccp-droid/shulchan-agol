@@ -1,4 +1,4 @@
-/* שולחן עגול – מודול ייצור (key: production) – כמו באפליקציה של פר בקר (אפי 02/12: "להעתיק קומפלט").
+﻿/* שולחן עגול – מודול ייצור (key: production) – כמו באפליקציה של פר בקר (אפי 02/12: "להעתיק קומפלט").
    תפריט "ייצור" → טחונים (תחנת תבלינים, עמדות טחינה/עירבול/אריזה, כל השלבים במסך אחד) · תכנון ייצור · מסך מנה.
    השרת: 0135_production_like_app.sql (prod_*). כל כתיבה נכנסת לתור בטלפון ונשלחת ברקע – עובד גם בלי רשת.
    PC – חישובים טהורים (גם של 0030), נבדקים ב-node: cloud/tests/recipes_production_calc.test.js. */
@@ -1567,6 +1567,10 @@ if (typeof registerModule === "function") (function () {
   }
 
   /* =============================== פירוק רבעים (עגל וטלה) =============================== */
+  /* 0134q (אפי 13/12): מספר השחיטה מהטיקט שעל הרבע – כך העובד יודע איזה רבע הוא מפרק */
+  const qbLotList = lot => String(lot || "").split(/[\s,;/]+/).map(x => x.replace(/\D/g, "")).filter(Boolean);
+  const qbLot = (lot, warn) => { const a = [...new Set(qbLotList(lot))];
+    return a.length ? `<span class="qb-lot">שחיטה <b class="num">${a.map(esc).join(", ")}</b></span>` : warn ? `<span class="qb-lot none">בלי מספר שחיטה בקבלה</span>` : ""; };
   async function qbScreen(kind) {
     const m = await me();
     if (!m.quarters) { $("#v").innerHTML = head("פירוק רבעים") + `<p class="mut">אין לך הרשאה למסך הזה.</p></div>`; return; }
@@ -1576,20 +1580,32 @@ if (typeof registerModule === "function") (function () {
     let h = head(esc(title));
     if (r.open) {
       const o = r.open;
-      h += `<div class="pcard"><b>פירוק פתוח</b><span>${esc(o.part)} · <span class="num">${qn(o.kg)}</span> ק"ג</span><span class="mut">${esc(o.supplier || "")} · התחיל ${new Date(o.started_at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(o.worker || "")}</span>
+      h += `<div class="pcard"><b>פירוק פתוח</b><span>${esc(o.part)} · <span class="num">${qn(o.kg)}</span> ק"ג</span>${qbLot(o.lot)}<span class="mut">${esc(o.supplier || "")} · התחיל ${new Date(o.started_at).toLocaleString("he-IL", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})} · ${esc(o.worker || "")}</span>
         <span>כל מדבקה שמדפיסים עכשיו במכונת האריזה (ואקום או מגש) נספרת כנתח של הפירוק.</span><span class="num">${o.sum.labels} מדבקות · ${qn(o.sum.sum_kg)} ק"ג</span>
         <div class="pc-b"><button class="btn amber" id="qb-fin">סיום פירוק</button><button class="btn ghost" id="qb-cx">ביטול</button></div></div>`;
-    } else h += `<p class="mut">בוחרים את הרבע מהחשבונית ולוחצים "התחלת פירוק". אחר כך מדפיסים במכונת האריזה מדבקה לכל נתח (ואקום או מגש), ובסוף לוחצים "סיום פירוק" ומוסיפים שומן, עצמות ופחת.</p>`;
-    h += `<h3 class="pf-h">רבעים שהתקבלו (${r.lines.length})</h3>` + (r.lines.length ? r.lines.map((l, i) => `<div class="mcard"><b>${esc(l.name)}</b><span class="mut">${esc(l.sup)} · ${new Date(l.got).toLocaleDateString("he-IL")}${l.doc ? " · " + esc(l.doc) : ""}</span>
+    } else h += `<p class="mut">בוחרים את הרבע לפי מספר השחיטה שעל הטיקט (או סורקים את הטיקט) ולוחצים "התחלת פירוק". אחר כך מדפיסים במכונת האריזה מדבקה לכל נתח (ואקום או מגש), ובסוף לוחצים "סיום פירוק" ומוסיפים שומן, עצמות ופחת.</p>`;
+    if (!r.open && r.lines.length && typeof camBox === "function") h += `<button class="btn ghost mob-big" id="qb-scan">סריקת הטיקט שעל הרבע</button><div id="qb-cam"></div>`;
+    h += `<h3 class="pf-h">רבעים שהתקבלו (${r.lines.length})</h3>` + (r.lines.length ? r.lines.map((l, i) => `<div class="mcard" id="qbl${i}"><b>${esc(l.name)}</b>${qbLot(l.lot, true)}<span class="mut">${esc(l.sup)} · ${new Date(l.got).toLocaleDateString("he-IL")}${l.doc ? " · תעודה " + esc(l.doc) : ""}</span>
         <span class="num">${qn(l.kg)} ק"ג · נשאר לפרק ${qn(l.left)} ק"ג${l.price ? ` · ₪${qn(l.price)} לק"ג` : ""}</span>${r.open ? "" : `<button class="btn amber" data-st="${i}">התחלת פירוק</button>`}</div>`).join("")
       : `<div class="empty">אין רבעים מ-3 השבועות האחרונים</div>`);
-    h += `<h3 class="pf-h">פירוקים שהסתיימו</h3>` + (r.done.length ? r.done.map(q => `<button class="mcard" data-v="${q.id}"><b>${esc(q.part)}</b><span class="mut">${esc(q.supplier || "")} · ${new Date(q.ended_at).toLocaleDateString("he-IL")} · ${esc(q.worker || "")}</span>
+    h += `<h3 class="pf-h">פירוקים שהסתיימו</h3>` + (r.done.length ? r.done.map(q => `<button class="mcard" data-v="${q.id}"><b>${esc(q.part)}</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · ${new Date(q.ended_at).toLocaleDateString("he-IL")} · ${esc(q.worker || "")}</span>
         <span class="num">${q.summary ? q.summary.yield_pct + "% נתחים" : ""}</span></button>`).join("") : `<div class="empty">עוד אין פירוקים שהסתיימו</div>`);
     if (r.boss) h += `<button class="btn ghost mob-big" id="qb-avg">ממוצעי ניצולת ועלות</button>`;
     $("#v").innerHTML = h + `</div>`;
-    $$("[data-st]").forEach(b => b.onclick = async () => { const l = r.lines[+b.dataset.st], v = prompt(`כמה ק"ג נפרקים עכשיו? (${l.name})`, l.left); if (v == null) return;
+    const qbStart = async l => { const v = prompt(`כמה ק"ג נפרקים עכשיו? (${l.name}${l.lot ? " · שחיטה " + l.lot : ""} · ${l.sup})`, l.left); if (v == null) return;
       const kg = +String(v).replace(",", "."); if (!(kg > 0)) return toast("משקל לא תקין");
-      try { await rpc("qb_start", {p_store: STORE.id, p_kind: kind || null, p_line: l.line_id, p_kg: kg}); toast("✓ הפירוק התחיל – מדפיסים מדבקה לכל נתח"); qbScreen(kind); } catch (e) { toast(e.message); } });
+      try { await rpc("qb_start", {p_store: STORE.id, p_kind: kind || null, p_line: l.line_id, p_kg: kg}); toast("✓ הפירוק התחיל – מדפיסים מדבקה לכל נתח"); qbScreen(kind); } catch (e) { toast(e.message); } };
+    $$("[data-st]").forEach(b => b.onclick = () => qbStart(r.lines[+b.dataset.st]));
+    /* 0134q: סורקים את הטיקט שעל הרבע (הברקוד = מספר השחיטה) → הרבע הנכון מסומן ונפתח */
+    const sc = $("#qb-scan"); if (sc) sc.onclick = () => { sc.hidden = true;
+      camBox($("#qb-cam"), code => { const d = String(code || "").replace(/\D/g, ""); if (!d) return;
+        const i = r.lines.findIndex(l => qbLotList(l.lot).includes(d));
+        if (i < 0) return toast(`מספר השחיטה ${d} לא נמצא ברבעים שהתקבלו – לבדוק שהוא נקלט בקבלה`);
+        if (typeof camStop === "function") camStop(); $("#qb-cam").innerHTML = "";
+        $$(".mcard.qb-hit").forEach(x => x.classList.remove("qb-hit")); const el = $("#qbl" + i);
+        if (el) { el.classList.add("qb-hit"); el.scrollIntoView({behavior: "smooth", block: "center"}); }
+        if (navigator.vibrate) navigator.vibrate(60);
+        setTimeout(() => qbStart(r.lines[i]), 350); }, "הברקוד שעל הטיקט של הרבע"); };
     const cx = $("#qb-cx"); if (cx) cx.onclick = async () => { if (!confirm("לבטל את הפירוק הפתוח? (המדבקות לא נמחקות)")) return; try { await rpc("qb_cancel", {p_store: STORE.id, p_id: r.open.id}); toast("בוטל"); qbScreen(kind); } catch (e) { toast(e.message); } };
     const fin = $("#qb-fin"); if (fin) fin.onclick = () => qbFinish(r.open.id, kind);
     $$("[data-v]").forEach(b => b.onclick = () => qbShow(b.dataset.v, kind));
@@ -1607,7 +1623,7 @@ if (typeof registerModule === "function") (function () {
       $("#qf-calc").innerHTML = `נתחים: <b class="num">${qn(Math.round(kg * 1000) / 1000)}</b> ק"ג (${q.kg ? Math.round(kg / q.kg * 1000) / 10 : 0}%)<br>` +
         (Math.abs(diff) < 0.5 ? `<span class="ok-msg">✓ הסכום תואם למשקל הרבע</span>` : diff > 0 ? `<span class="tag-err">חסרים ${qn(diff)} ק"ג מול משקל הרבע</span>` : `<span class="tag-err">יותר ב-${qn(-diff)} ק"ג ממשקל הרבע</span>`);
     };
-    $("#v").innerHTML = head("סיום פירוק", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)} · <span class="num">${qn(q.kg)}</span> ק"ג</b><span class="mut">${esc(q.supplier || "")} · מאז ${new Date(q.started_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"})} · ${q.sum.labels} מדבקות במכונה</span></div>
+    $("#v").innerHTML = head("סיום פירוק", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)} · <span class="num">${qn(q.kg)}</span> ק"ג</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · מאז ${new Date(q.started_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"})} · ${q.sum.labels} מדבקות במכונה</span></div>
       <h3 class="pf-h">נתחים שנארזו (להוריד סימון ממה שלא מהרבע הזה)</h3>${(q.sum.parts || []).length ? (q.sum.parts || []).map(p => `<label class="sc-chk qb-p"><input type="checkbox" data-plu="${p.plu}" ${ex.has(+p.plu) ? "" : "checked"}> ${esc(p.name)} (${p.n}) · <span class="num">${qn(p.kg)}</span> ק"ג</label>`).join("") : `<p class="mut">עוד לא הודפסו מדבקות</p>`}
       <h3 class="pf-h">מה שלא נארז</h3><div class="sc-2"><label>שומן (ק"ג)<input id="qf-fat" inputmode="decimal" class="num"></label><label>עצמות (ק"ג)<input id="qf-bone" inputmode="decimal" class="num"></label></div>
       <div class="sc-2"><label>לטחינה (ק"ג)<input id="qf-grind" inputmode="decimal" class="num"></label><label>פחת אחר (ק"ג)<input id="qf-waste" inputmode="decimal" class="num"></label></div>
@@ -1625,7 +1641,7 @@ if (typeof registerModule === "function") (function () {
   async function qbShow(id, kind) {
     let q; try { q = await rpc("qb_get", {p_store: STORE.id, p_id: id}); } catch (e) { return toast(e.message); }
     const s = q.sum, f = x => x == null ? "—" : qn(x);
-    $("#v").innerHTML = head("פירוק רבע", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)}</b><span class="mut">${esc(q.supplier || "")} · ${new Date(q.started_at).toLocaleString("he-IL")}${q.ended_at ? " – " + new Date(q.ended_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : ""} · ${esc(q.worker || "")}</span>
+    $("#v").innerHTML = head("פירוק רבע", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)}</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · ${new Date(q.started_at).toLocaleString("he-IL")}${q.ended_at ? " – " + new Date(q.ended_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : ""} · ${esc(q.worker || "")}</span>
       <span class="num">${qn(q.kg)} ק"ג × ₪${f(q.cost_kg)} = ₪${f(s.cost)}</span><span>נתחים: <b class="num">${qn(s.sum_kg)}</b> ק"ג (${s.yield_pct}%)</span>
       ${Math.abs(s.missing) >= 0.5 ? `<span class="tag-err">${s.missing > 0 ? `לא מוסבר: ${qn(s.missing)} ק"ג` : `יותר ממשקל הרבע ב-${qn(-s.missing)} ק"ג`}</span>` : ""}</div>
       <div class="pm-wrap"><table class="pm-t"><tr><th>נתח</th><th>ק"ג</th><th>%</th><th>עלות לק"ג</th><th>מחיר</th><th>רווח</th></tr>
