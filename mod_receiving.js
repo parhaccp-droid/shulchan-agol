@@ -2109,16 +2109,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   }
   /* כפתורי התיקון לפריט שלא נכנס למלאי (0128/0134d/0134e) – אותם כפתורים בשורה בקבלה ובראש המסך */
   function fixHtml(i, inLine) {
-    const pm = !(i.ask && i.ask.kind === "new_sale") ? posMatch({code: i.code}) : null;
+    // 0134s (אפי 13/12): התאמה לקופה גם לפי הברקוד של פריט הספק (רוסולינג: קוד 4138176, ברקוד 7290114520843)
+    const sale = i.ask && i.ask.kind === "new_sale";
+    const pm = !sale ? posMatch({code: i.code, barcode: i.barcode}) : null;
+    const bcNo = !sale && !pm && PRODS && String(i.barcode || "").replace(/\D/g, "").length >= 8 ? String(i.barcode).replace(/\D/g, "") : "";
+    const tag = !!(pm || bcNo);       // נראה כמו מוצר למכירה – הצעות חומר הגלם משניות
     return `${inLine ? `<span class="rt-warn">לא במלאי – מה זה?${i.code ? ` <span class="num">${String(i.code).replace(/\D/g, "").length >= 8 ? "ברקוד" : "קוד"} ${esc(i.code)}</span>` : ""}</span>` : ""}
       ${pm ? `<button class="btn amber" type="button" data-posl="${pm.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">נמכר בחנות: ${esc(pm.name)} <span class="num">${esc(pm.bc || pm.plu)}</span></button>` : ""}
+      ${bcNo ? `<span class="rf-sm"><b>ברקוד <span class="num">${esc(bcNo)}</span> – עוד לא בקופה.</b> אחרי שמקימים אותו בקופה (ומתעדכן כאן) יופיע כפתור "נמכר בחנות"</span>` : ""}
       ${i.ask ? `<span class="rf-sm"><b>${esc(i.ask.by || "העובד")}:</b> ${i.ask.kind === "new_sale" ? `מוצר חדש למכירה – "${esc(i.ask.new_name || "")}"` : i.ask.kind === "new_raw" ? `חומר גלם חדש – "${esc(i.ask.new_name || "")}"` : "לא ידע"}</span>` : ""}
       ${i.ask && i.ask.kind === "new_sale" ? `<div class="rf-sug">${(i.pos || []).map(p => `<button class="btn amber" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">הוקם בקופה: ${esc(p.name)} <span class="num">${p.plu}</span></button>`).join("")
           || `<span class="mut rf-sm">עוד לא הוקם בקופה – כשיוקם יופיע כאן (ותגיע הודעה)</span>`}</div>` : ""}
       ${i.ask && i.ask.kind === "new_raw" ? `<button class="btn amber" type="button" data-newraw="${i.id}" data-nm="${esc(i.ask.new_name || i.doc_name)}">+ לפתוח חומר גלם "${esc(i.ask.new_name || i.doc_name)}"</button>` : ""}
-      <div class="rf-sug">${(i.suggest || []).slice(0, pm ? 2 : 3).map((s, k) => `<button class="btn ${k === 0 && !pm ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${pm ? "חומר גלם: " : ""}${esc(s.name)}</button>`).join("")}
+      <div class="rf-sug">${(i.suggest || []).slice(0, tag ? 2 : 3).map((s, k) => `<button class="btn ${k === 0 && !tag ? "amber" : "ghost"}" type="button" data-i="${i.id}" data-r="${s.id}">${tag ? "חומר גלם: " : ""}${esc(s.name)}</button>`).join("")}
         <button class="btn ghost" type="button" data-other="${i.id}">${(i.suggest || []).length ? "אחר…" : "לבחור / חדש"}</button>
-        <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}" data-cd="${esc(i.code || "")}">נמכר בחנות כמו שהוא</button>
+        <button class="btn ghost" type="button" data-salei="${i.id}" data-sup="${i.supplier_id}" data-nm="${esc(i.doc_name)}" data-cd="${esc(i.code || "")}" data-bc="${esc(i.barcode || "")}">נמכר בחנות כמו שהוא</button>
         <button class="btn ghost" type="button" data-depi="${i.id}" data-sup="${i.supplier_id}">פיקדון</button></div>`;
   }
   function wireFix(root, redo) {
@@ -2126,7 +2131,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     q("[data-salei]").forEach(b => b.onclick = () => saleSheet(b.dataset.nm, async (plu, per) => {
       const res = await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: b.dataset.sup, p_item: b.dataset.salei, p_code: null, p_name: null, p_plu: plu, p_per: per});
       toast(`למכירה בחנות: ${res.name} – נכנס למלאי`); redo();
-    }, {name: b.dataset.nm, code: b.dataset.cd}));
+    }, {name: b.dataset.nm, code: b.dataset.cd, barcode: b.dataset.bc}));
     q("[data-r]").forEach(b => b.onclick = async () => {
       b.disabled = true;
       const {error} = await sb.from("supplier_items").update({raw_material_id: b.dataset.r}).eq("id", b.dataset.i);
