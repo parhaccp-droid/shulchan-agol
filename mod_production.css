@@ -226,6 +226,11 @@
 .id-ph{display:flex;gap:6px;flex-wrap:wrap}
 .qb-p{border-bottom:1px solid var(--rule)}
 .qb-o td{color:var(--ink-2)}
+/* 0134q: מספר השחיטה מהטיקט שעל הרבע */
+.qb-lot{display:inline-block;align-self:flex-start;border:1.5px solid var(--ink);border-radius:2px;padding:2px 8px;font-size:1.05rem}
+.qb-lot b{font-size:1.25rem;letter-spacing:.5px}
+.qb-lot.none{border-color:var(--amber);color:var(--ink-2);font-size:.9rem}
+.mcard.qb-hit{outline:3px solid var(--amber);outline-offset:-3px}
 
 /* מה סרקתי היום – לא נסרקו (0149) */
 /* מה סרקתי – בורר יום (היום / אתמול / שלשום + חיצים) */
