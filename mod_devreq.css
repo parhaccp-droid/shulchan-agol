@@ -30,3 +30,10 @@
 .dr-f span{color:var(--ink-2)}
 .dr-f textarea,.dr-f input{font:inherit;border:1px solid var(--rule);border-radius:var(--r);padding:10px;background:var(--card);color:var(--ink);min-height:44px}
 .dr-f input[type=date]{font-family:var(--f-n)}
+/* 0371 – ממתינות לאישור הבעלים */
+.dr-wait{border:1px solid var(--amber);border-radius:var(--r);padding:10px 12px;margin:0 0 12px;display:grid;gap:6px}
+.dr-wait h3{margin:0;font-size:17px}
+.dr-why[hidden]{display:none}
+.dr-btns{display:flex;gap:8px;flex-wrap:wrap}
+.dr-btns .btn,.dr-why .btn{min-height:48px}
+.dr-f textarea[name=details]{min-height:160px}
