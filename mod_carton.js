@@ -71,6 +71,8 @@ if (typeof registerModule === "function") (() => {
           if (/already open/i.test(e.message || "")) { try { await port.close(); } catch (e2) { /* */ } await port.open({baudRate: +c.baud || 9600}); }
           else throw e;
         }
+        try { await port.setSignals({dataTerminalReady: true, requestToSend: true}); } catch (e) { /* לא כל מתאם תומך */ }
+        try { const i = port.getInfo(); this.info = i.usbVendorId ? "USB " + i.usbVendorId.toString(16).padStart(4, "0") + ":" + (i.usbProductId || 0).toString(16).padStart(4, "0") : T("לא USB (יציאה רגילה / בלוטות')"); } catch (e) { this.info = ""; }
         this.port = port; this.mock = false; this.bytes = 0; this.raw = []; this.loop(); this.pollLoop();
         return true;
       } catch (e) {
@@ -740,7 +742,7 @@ if (typeof registerModule === "function") (() => {
       if (SC.port) SC.connect(false).then(ok => say(ok ? T("נשמר וחובר מחדש") : (SC.err || T("החיבור נכשל")))); else say(T("נשמר")); };
     const rawT = setInterval(() => {
       const r = $("#crt-raw"); if (!r) return clearInterval(rawT);
-      $("#crt-bytes").textContent = SC.bytes;
+      $("#crt-bytes").textContent = SC.bytes + (SC.port && SC.info ? " · " + SC.info + " · " + (SC.cfg().baud) : "");
       r.textContent = SC.port ? (SC.raw.join("").slice(-600) || T("מחובר – לא הגיע כלום מהמשקל")) : T("לא מחובר");
     }, 500);
   }
