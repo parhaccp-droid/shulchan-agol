@@ -1651,6 +1651,7 @@ if (typeof registerModule === "function") (function () {
   async function qbShow(id, kind) {
     let q; try { q = await rpc("qb_get", {p_store: STORE.id, p_id: id}); } catch (e) { return toast(e.message); }
     const s = q.sum, f = x => x == null ? "—" : qn(x);
+    if (s && s.sale) return qbSaleShow(q, kind);
     $("#v").innerHTML = head("פירוק רבע", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)}</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · ${new Date(q.started_at).toLocaleString("he-IL")}${q.ended_at ? " – " + new Date(q.ended_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : ""} · ${esc(q.worker || "")}</span>
       <span class="num">${qn(q.kg)} ק"ג × ₪${f(q.cost_kg)} = ₪${f(s.cost)}</span><span>נתחים: <b class="num">${qn(s.sum_kg)}</b> ק"ג (${s.yield_pct}%)</span>
       ${Math.abs(s.missing) >= 0.5 ? `<span class="tag-err">${s.missing > 0 ? `לא מוסבר: ${qn(s.missing)} ק"ג` : `יותר ממשקל הרבע ב-${qn(-s.missing)} ק"ג`}</span>` : ""}</div>
@@ -1659,6 +1660,33 @@ if (typeof registerModule === "function") (function () {
       <tr class="qb-o"><td>שומן</td><td class="num">${f(q.fat_kg)}</td><td colspan="4"></td></tr><tr class="qb-o"><td>עצמות</td><td class="num">${f(q.bone_kg)}</td><td colspan="4"></td></tr>
       <tr class="qb-o"><td>לטחינה</td><td class="num">${f(q.grind_kg)}</td><td></td><td class="num">₪${f(s.grind_cost_kg)}</td><td colspan="2"></td></tr><tr class="qb-o"><td>פחת אחר</td><td class="num">${f(q.waste_kg)}</td><td colspan="4"></td></tr></table></div>
       <p class="mut">עלות לק"ג: עלות הרבע מתחלקת בין הנתחים לפי מחיר המכירה שלהם (שומן ועצמות בלי ערך). רווח = מחיר בלי מע"מ מול העלות.</p></div>`;
+  }
+  /* 13/12 (אפי): פירוק עם מוצר סופי ומחיר לכל נתח (summary.sale) – ניצולת + שווי + רווח */
+  function qbSaleShow(q, kind) {
+    const s = q.sum, S = s.sale || {}, W = +q.kg || 0, f = x => x == null ? "—" : qn(x);
+    const pc = kg => W ? (Math.round(+kg / W * 1000) / 10) + "%" : "";
+    const nis = x => x == null ? "—" : "₪" + Math.round(+x).toLocaleString("he-IL");
+    const parts = (s.parts || []).filter(p => !p.excl && +p.product_plu !== 156).sort((a, b) => +b.kg - +a.kg);
+    const capKg = (s.parts || []).filter(p => +p.product_plu === 156).reduce((a, p) => a + +p.kg, 0);
+    const G = S.ground || {}, FR = S.fat_rest || {}, B = S.bones || {};
+    const cutsKg = parts.reduce((a, p) => a + +p.kg, 0), groundMeat = capKg + (+q.grind_kg || 0);
+    const row = (name, kg, prod, skg, price, sale, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${name}</td><td class="num">${f(kg)}</td><td class="num">${pc(kg)}</td><td>${prod || ""}</td><td class="num">${skg == null ? "" : f(skg)}</td><td class="num">${price == null ? "" : "₪" + qn(price)}</td><td class="num">${nis(sale)}</td></tr>`;
+    let t = parts.map(p => row(esc(p.name), p.kg, esc(p.product || ""), p.sale_kg, p.price, p.sale)).join("");
+    t += `<tr class="qb-o"><td><b>נתחים</b></td><td class="num"><b>${f(Math.round(cutsKg * 1000) / 1000)}</b></td><td class="num"><b>${pc(cutsKg)}</b></td><td colspan="4"></td></tr>`;
+    if (G.kg) t += row(`בשר טחון (${f(groundMeat)} בשר + ${f(G.fat_kg)} שומן)`, groundMeat, "בשר טחון טרי", G.kg, G.price, G.sale, "qb-o");
+    t += row("שומן" + (FR.kg != null ? ` (מתוכו ${f(FR.kg)} נשאר)` : ""), q.fat_kg, FR.kg != null ? "שומן – מה שנשאר" : "", FR.kg, FR.price, FR.sale, "qb-o");
+    t += row("עצמות", q.bone_kg, B.sale != null ? "עצמות לחמין + עצם ברך" : "", null, null, B.sale, "qb-o");
+    if (Math.abs(+s.missing || 0) >= 0.05) t += row(+s.missing > 0 ? "חסר (פחת)" : "יותר ממשקל הרבע", Math.abs(+s.missing), "", null, null, null, "qb-o");
+    const prof = S.profit_ex_vat, cost = s.cost != null ? s.cost : W * (+q.cost_kg || 0);
+    $("#v").innerHTML = head("פירוק רבע", `#production:qb=${kind || ""}`) + `<div class="pcard"><b>${esc(q.part)}</b>${qbLot(q.lot)}<span class="mut">${esc(q.supplier || "")} · ${new Date(q.started_at).toLocaleString("he-IL")}${q.ended_at ? " – " + new Date(q.ended_at).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit"}) : ""} · ${esc(q.worker || "")}</span>
+      <span class="num">${qn(W)} ק"ג × ₪${f(q.cost_kg)} = ${nis(cost)} (לפני מע"מ)</span></div>
+      <div class="pm-wrap"><table class="pm-t"><tr><th>נתח</th><th>ק"ג</th><th>%</th><th>מוצר סופי</th><th>ק"ג למכירה</th><th>₪ לק"ג</th><th>שווי</th></tr>${t}</table></div>
+      <div class="pcard"><b>רווחיות (לפני מע"מ)</b>
+        <span>שווי מכירה: <b class="num">${nis(S.total_ex_vat)}</b> <span class="mut">(כולל מע"מ ${nis(S.total)})</span></span>
+        <span>עלות: <b class="num">${nis(cost)}</b></span>
+        <span>רווח גולמי: <b class="num">${nis(prof)}</b>${S.margin_pct != null ? ` · <b class="num">${S.margin_pct}%</b> מהמכירה` : ""}${W && prof != null ? ` · <span class="num">₪${qn(Math.round(prof / W * 100) / 100)}</span> לק"ג רבע` : ""}</span></div>
+      <p class="mut">המחירים – מחיר לצרכן כולל מע"מ${S.aging_loss ? ` · סטייק ביישון יבש: ${Math.round(S.aging_loss * 1000) / 10}% איבוד משקל` : ""} · לא כולל עבודה ואריזה.</p>
+      ${q.note ? `<p class="mut">${esc(q.note)}</p>` : ""}</div>`;
   }
 
   /* פס ימים (.pl-day) */
