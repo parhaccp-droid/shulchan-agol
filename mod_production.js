@@ -1005,10 +1005,11 @@ if (typeof registerModule === "function") (function () {
     openSheet(`<h3>${unk ? t("unk") : isNew ? t("noLabel") : t("editProd")}</h3>${unk ? `<p class="mut">${t("unkHelp")}</p>` : ""}
       <input type="search" id="sc-q" autocomplete="off" placeholder="${t("search")}"><div class="sc-res" id="sc-res"></div><p id="sc-sel" class="mut"></p><div id="sc-ctn"></div>
       <div class="sc-2"><label>${t("weight")}<input id="sc-kg" inputmode="decimal" class="num"></label><label>${t("slDate")}<input id="sc-sl" inputmode="decimal" placeholder="03.11.26" class="num"></label></div>
+      <label id="sc-exw" hidden>תוקף – מהמדבקה (חובה)<input id="sc-ex" inputmode="decimal" placeholder="10.06.27" class="num"></label>
       <button class="btn ghost mob-big" id="sc-ph">📷 ${t("shoot")}</button><div id="sc-phi"></div>
       ${others.length ? `<label class="sc-chk"><input type="checkbox" id="sc-all" checked> אותו מוצר גם ל-${others.length} הקרטונים האחרים שלא זוהו</label>` : ""}
       <button class="btn amber mob-big" id="sc-ok">${isNew ? t("addList") : t("save")}</button>`);
-    if (it) { $("#sc-kg").value = it.rec.kg === "" || it.rec.kg == null ? "" : it.rec.kg; $("#sc-sl").value = it.rec.slaughter ? PX.dmy(it.rec.slaughter) : ""; }
+    if (it) { $("#sc-kg").value = it.rec.kg === "" || it.rec.kg == null ? "" : it.rec.kg; $("#sc-sl").value = it.rec.slaughter ? PX.dmy(it.rec.slaughter) : ""; $("#sc-ex").value = it.rec.expiry ? PX.dmy(it.rec.expiry) : ""; }
     const dm = d => d ? PX.dmy(d) : "";
     const sel = () => {
       $("#sc-sel").innerHTML = st.prod ? `✓ <b>${esc(st.prod.line ? st.prod.name : tr(st.prod.name))}</b> · ${esc(st.prod.line ? lineSub(st.prod.line) : st.prod.ri ? PX.riSub(st.prod.ri) : tr(st.prod.sup || ""))}` : st.free ? `✓ <b>${esc(st.free)}</b> ${t("notList")}` : "";
@@ -1020,6 +1021,7 @@ if (typeof registerModule === "function") (function () {
         <button class="${st.ctn === null && st.ctnAsked ? "on" : ""}" data-ctn="-1"><span>קרטון אחר / לא ברשימה</span></button></div>` : "";
       $$("#sc-ctn [data-ctn]").forEach(b => b.onclick = () => { const i = +b.dataset.ctn; st.ctn = i >= 0 ? cs[i] : null; st.ctnAsked = true;
         if (st.ctn && st.ctn.kg != null && !$("#sc-kg").value) $("#sc-kg").value = st.ctn.kg; sel(); });
+      $("#sc-exw").hidden = !(st.prod && st.prod.needExp);   // 0134r: ייצור שלנו (שומן מפירוק רבעים) – התוקף מהמדבקה
       $("#sc-phi").innerHTML = st.photo ? `<img src="${st.photo}" class="sc-thumb" alt="">` : "";
       $("#sc-ph").textContent = "📷 " + (st.photo ? t("reshoot") : t("shoot")) + (st.ctn && !st.photo ? " (לא חובה – הקרטון מהקבלה)" : "");
     };
@@ -1033,9 +1035,13 @@ if (typeof registerModule === "function") (function () {
     combo($("#sc-q"), $("#sc-res"), q => {
       const nq = norm(q).split(" ").filter(Boolean);
       if (recent) {
-        const hit = recentLines().filter(x => { const s = norm(`${x.name} ${x.sup} ${x.code}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); });
-        const none = $("#sc-none"); if (none) none.hidden = !!hit.length || !nq.length;
-        return hit.slice(0, 12).map(x => ({label: x.name, sub: lineSub(x.line), data: x}));
+        const fit = s => nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w));
+        const hit = recentLines().filter(x => fit(norm(`${x.name} ${x.sup} ${x.code}`)));
+        // 13/12 (אפי): ייצור שלנו בלי קבלה (שומן בקר מפירוק הרבעים) – תמיד ברשימה; משקל ידני, צילום המדבקה, תוקף חובה
+        const own = C().products.filter(p => p.own && fit(norm(`${p.name} ${tr(p.name)} ${p.sup} ${p.code}`)));
+        const none = $("#sc-none"); if (none) none.hidden = !!(hit.length || own.length) || !nq.length;
+        return own.map(x => ({label: tr(x.name), sub: [tr(x.sup || ""), "ייצור שלנו"].filter(Boolean).join(" · "), data: x}))
+          .concat(hit.slice(0, 12).map(x => ({label: x.name, sub: lineSub(x.line), data: x})));
       }
       return list.filter(x => { const s = norm(`${x.name} ${tr(x.name)} ${x.sup} ${x.code} ${x.codes || ""} ${x.ri ? x.ri.raw || "" : ""}`); return nq.every(w => s.split(" ").some(z => z.startsWith(w)) || s.includes(w)); }).slice(0, 12)
         .map(x => ({label: tr(x.name), sub: x.ri ? PX.riSub(x.ri) : tr(x.sup || ""), data: x})).concat([{label: `➕ "${q}" – ${t("freeBtn")}`, data: {free: q}}]);
@@ -1049,6 +1055,9 @@ if (typeof registerModule === "function") (function () {
       if (!unk && !kg && SC.mode === "prod") return toast(t("eKg"));
       if (kg && !(+kg > 0)) return toast(t("eBadKg"));
       if (slRaw && !sl) return toast(t("eDate"));
+      const exRaw = $("#sc-ex").value.trim(), exD = exRaw.replace(/\D/g, ""), ex = exD ? PX.byFmt(exD.padStart(6, "0"), exD.length === 8 ? "ddmmyyyy" : "ddmmyy") : "";
+      if (exRaw && !ex) return toast(t("eDate"));
+      if (st.prod && st.prod.needExp && !ex) return toast("חסר תוקף – מקלידים את התאריך שעל המדבקה");
       if (!st.photo && !(it && it.photoPath) && !st.ctn) return toast(t("ePhoto"));
       const x = it || {id: uuid(), kind: "manual", key: "m" + uuid(), at: Date.now(), rec: {sup: "", code: "", name: "", kg: "", slaughter: "", expiry: "", lot: "", raw: ""}};
       if (st.ctn && x.kind === "manual") {
@@ -1068,6 +1077,7 @@ if (typeof registerModule === "function") (function () {
       x.rec.kg = kg ? +kg : (x.rec.kg || ""); if (sl) x.rec.slaughter = sl;
       apply(x);
       if (st.prod && sl && x.kind === "manual") { const days = st.prod.days || (SC.cfg.default_days || {})[st.prod.type]; if (days) x.rec.expiry = PX.addDays(sl, days); }
+      if (ex) x.rec.expiry = ex;
       if ($("#sc-all") && $("#sc-all").checked) { others.forEach(apply); toast(`✓ הצילום הוחל על ${others.length + 1} קרטונים${others.some(o => !(+o.rec.kg > 0)) && SC.mode === "prod" ? "" : ""}`); }
       if (isNew) SC.items.unshift(x);
       closeSheet(); scDraw(true);
