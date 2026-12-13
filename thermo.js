@@ -108,7 +108,7 @@ input.th-got{outline:3px solid var(--amber,#e8a317);outline-offset:1px}
 
   // ---------- חיבור ----------
   async function connect(all) {
-    if (!supported()) { S.status = "err"; S.err = "המדחום עובד רק בכרום באנדרואיד (או בכרום במחשב). באייפון אין Bluetooth בדפדפן."; emit(); return; }
+    if (!supported()) { S.status = "err"; S.err = whyUnsupported(); emit(); return; }
     S.status = "busy"; S.err = ""; emit();
     try {
       dev = await navigator.bluetooth.requestDevice(all ? {acceptAllDevices: true, optionalServices: [INK_SVC, HTS_SVC]}
@@ -117,10 +117,24 @@ input.th-got{outline:3px solid var(--amber,#e8a317);outline-offset:1px}
       await attach(dev);
     } catch (e) {
       dev = null;
-      if (e && e.name === "NotFoundError") { S.status = "idle"; S.err = ""; }
-      else { S.status = "err"; S.err = errHe(e); }
+      const m = (e && e.message) || "";
+      // רק "המשתמש סגר את הרשימה" שקט; כל השאר – הודעה עם הסיבה והטקסט המקורי של הדפדפן
+      if (e && e.name === "NotFoundError" && /cancel/i.test(m)) { S.status = "idle"; S.err = ""; emit(); return; }
+      let avail = null; try { avail = navigator.bluetooth.getAvailability ? await navigator.bluetooth.getAvailability() : null; } catch (_) {}
+      S.status = "err"; S.err = errHe(e, avail);
+      try { console.warn("thermo connect:", e && e.name, m, "availability:", avail); } catch (_) {}
       emit();
     }
+  }
+  // למה אין Bluetooth בדפדפן הזה
+  function whyUnsupported() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua)) return "באייפון אין Bluetooth בדפדפן – המדחום עובד רק מטלפון אנדרואיד עם כרום.";
+    if (!window.isSecureContext) return "הדף לא נפתח בכתובת מאובטחת (https) – לפתוח את שולחן עגול מהכתובת הרגילה.";
+    if (/\bwv\b|WhatsApp|FBAN|FBAV|Instagram|Line\//i.test(ua)) return "הדף נפתח בתוך אפליקציה אחרת (למשל וואטסאפ), ושם אין Bluetooth. לפתוח את שולחן עגול בכרום עצמו: ⋮ ← \"פתיחה בכרום\".";
+    if (/SamsungBrowser/i.test(ua)) return "זה הדפדפן של סמסונג – אין בו Bluetooth. לפתוח את שולחן עגול בכרום.";
+    if (/Firefox|FxiOS/i.test(ua)) return "בפיירפוקס אין Bluetooth בדפדפן – לפתוח את שולחן עגול בכרום.";
+    return "הדפדפן הזה לא תומך ב-Bluetooth. לפתוח את שולחן עגול בכרום (ולעדכן את כרום בחנות Play).";
   }
   // מדחום שכבר חובר פעם – חיבור בלי לבחור שוב (כרום 85+, "getDevices")
   async function reconnect() {
@@ -177,13 +191,16 @@ input.th-got{outline:3px solid var(--amber,#e8a317);outline-offset:1px}
   }
   function onGone() { clearInterval(poll); poll = null; chars = {}; S.status = "idle"; S.live = null; S.hold = null; S.err = "המדחום התנתק (כבוי או רחוק). לחיצה על \"מדחום\" מחברת שוב."; emit(); }
   function disconnect() { const d = dev; dev = null; lsSet(LS_DEV, null); try { d && d.gatt && d.gatt.connected && d.gatt.disconnect(); } catch (_) {} onGone(); S.err = ""; emit(); }
-  function errHe(e) {
-    const m = (e && (e.message || e.name)) || "";
+  function errHe(e, avail) {
+    const m = (e && e.message) || "", n = (e && e.name) || "", raw = ` (מהדפדפן: ${n}${m ? " – " + m : ""})`;
     if (m === "UNSUPPORTED") return "המכשיר שנבחר הוא לא מדחום שאנחנו מכירים. לבחור שוב – Inkbird IHT-2PB או מדחום עם Bluetooth תקני.";
-    if (/SecurityError|user gesture/i.test(m)) return "צריך ללחוץ על הכפתור כדי לחבר (הדפדפן לא מחבר לבד).";
-    if (/NetworkError|GATT|connect/i.test(m)) return "לא הצלחתי להתחבר. לוודא שהמדחום דולק וקרוב, ושאפליקציית Inkbird בטלפון סגורה (רק טלפון אחד יכול להתחבר).";
-    if (/Bluetooth adapter|not available|disabled/i.test(m)) return "ה-Bluetooth בטלפון כבוי – להדליק ולנסות שוב.";
-    return "החיבור נכשל: " + m;
+    if (/globally disabled|policy|blocklist/i.test(m)) return "Bluetooth בדפדפן כבוי בכרום של הטלפון הזה (הגדרה או מדיניות). לעדכן את כרום; אם זה טלפון של העבודה – ייתכן שחסום על ידי מנהל המכשיר." + raw;
+    if (/permission|denied|blocked/i.test(m) || n === "NotAllowedError") return "אין לכרום הרשאה ל-Bluetooth. בהגדרות הטלפון ← אפליקציות ← Chrome ← הרשאות: \"מכשירים בקרבת מקום\" ו\"מיקום\" = מותר. אחר כך לסגור את כרום לגמרי ולפתוח שוב." + raw;
+    if (avail === false || /adapter|not available|turned off|powered/i.test(m)) return "ה-Bluetooth בטלפון כבוי, או שלכרום אין הרשאה \"מכשירים בקרבת מקום\". להדליק Bluetooth ומיקום, לבדוק את ההרשאה, ולנסות שוב." + raw;
+    if (n === "SecurityError" || /gesture|activation/i.test(m)) return "הדפדפן דורש לחיצה ישירה על הכפתור. ללחוץ שוב על \"חבר מדחום\"." + raw;
+    if (n === "NotFoundError") return "לא נמצא מדחום. לוודא שהמדחום דולק, קרוב, ושאינו מחובר לטלפון אחר או לאפליקציית Inkbird." + raw;
+    if (n === "NetworkError" || /GATT|connect/i.test(m)) return "לא הצלחתי להתחבר. לוודא שהמדחום דולק וקרוב, ושאינו מחובר לטלפון אחר (רק טלפון אחד בכל רגע)." + raw;
+    return "החיבור נכשל" + raw;
   }
 
   // ---------- זיהוי שדות טמפרטורה ----------
@@ -277,7 +294,7 @@ input.th-got{outline:3px solid var(--amber,#e8a317);outline-offset:1px}
     chip.innerHTML = `<span class="th-dot"></span>${ICON}` + (S.status === "on" ? `<span class="th-t">${fmt(S.live)}°</span>${S.hold ? "<span>נעול</span>" : ""}`
       : S.status === "busy" ? "<span>מתחבר…</span>" : "<span>חבר מדחום</span>");
     if (S.status === "err" && S.err) chip.title = S.err;
-    if (S.status === "err" && S.err && !draw._shown) { draw._shown = S.err; toast(S.err, 6000); } if (S.status !== "err") draw._shown = null;
+    if (S.status === "err" && S.err && draw._shown !== S.err) { draw._shown = S.err; errSheet(S.err); } if (S.status !== "err") draw._shown = null;
   }
   function chipFlash() { draw(); setTimeout(draw, 1600); }
   function toast(t, ms) {
@@ -285,6 +302,19 @@ input.th-got{outline:3px solid var(--amber,#e8a317);outline-offset:1px}
     addCss(); if (!toastEl) { toastEl = document.createElement("div"); toastEl.setAttribute("role", "status");
       toastEl.style.cssText = "position:fixed;inset-inline:16px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:62;padding:12px 14px;background:var(--ink,#111);color:var(--paper,#fbfbf9);border-radius:2px;font:16px var(--f-b,system-ui)"; document.body.appendChild(toastEl); }
     toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => { toastEl.hidden = true; }, ms || 3000);
+  }
+  // תקלה בחיבור – חלון שנשאר עד שסוגרים, עם הסיבה ו"לנסות שוב" (לחיצה = מחווה של המשתמש, כרום דורש)
+  function errSheet(msg) {
+    addCss();
+    document.querySelectorAll(".th-err").forEach(x => x.remove());
+    const shade = document.createElement("div"); shade.className = "th-shade th-err";
+    const el = document.createElement("div"); el.className = "th-sheet th-err"; el.setAttribute("role", "alertdialog");
+    el.innerHTML = `<h3>המדחום לא התחבר</h3><p style="margin:0">${esc(msg)}</p>
+      <button type="button" class="btn amber" id="th-retry">לנסות שוב</button><button type="button" class="btn" id="th-x">סגירה</button>`;
+    const close = () => { shade.remove(); el.remove(); };
+    shade.onclick = close; el.querySelector("#th-x").onclick = close;
+    el.querySelector("#th-retry").onclick = () => { close(); connect(); };
+    document.body.append(shade, el);
   }
   function sheet() {
     addCss();
