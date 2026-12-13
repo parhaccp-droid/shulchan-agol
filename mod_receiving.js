@@ -547,6 +547,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <div id="fk"></div>`;
     box.prepend(rfBack("ספק אחר", () => flowPickSupplier(box)));
     keep("supplier");
+    liveAlert(true);
     wireDeposits(sup);
     const pending = new Set((notes || []).map(n => n.id));
     $$("#fn [data-n]").forEach(el => el.querySelector("button").onclick = async ev => {
@@ -634,6 +635,20 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const items = supItems(), code = String(l.code || "").trim(), bc = String(l.barcode || "").replace(/\D/g, "");
     return items.find(i => code && i.code === code) || items.find(i => bc && i.barcode === bc) || items.find(i => l.name && i.doc_name === l.name) || null;
   }
+  /* 0134p (אפי 13/12): "מתקבלת כעת סחורה" – התראה לצוות (חוץ ממי שמקבל), פעם אחת לכל קבלה.
+     נשלחת כשהספק נבחר והתעודה נקראה; אם הקריאה עוד לא הסתיימה – עד דקה אחרי בחירת הספק */
+  function liveAlert(wait) {
+    if (!F || !F.sup || F.liveSent) return;
+    const cur = F;
+    if (wait && F.job && !F.jobDone) {
+      clearTimeout(F.liveTimer);
+      F.liveTimer = setTimeout(() => { if (F === cur) liveAlert(); }, 60000);
+      return;
+    }
+    clearTimeout(F.liveTimer); F.liveSent = true;
+    rpc("receiving_live", {p_store: STORE.id, p_client_id: F.client_id, p_supplier: F.sup.id, p_job: F.job || null})
+      .catch(() => { if (F === cur) F.liveSent = false; });
+  }
   /* מצב משימת הפענוח (0121). כשהסתיימה – השורות והמסמכים שזוהו נכנסים למצב, והקטעים נחתכים מהצילומים שבטלפון */
   async function pollJob() {
     if (!F || !F.job || F.jobDone) return F && F.jobDone;
@@ -651,6 +666,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     F.jobSecs = j.done_at ? Math.round((new Date(j.done_at) - new Date(j.created_at)) / 1000) : null;
     F.jobDone = j.status;                                     // רק אחרי שהשורות והקטעים מוכנים
     keep();
+    if (F.sup) liveAlert();
     return F.jobDone;
     } finally { F.jobBusy = false; }
   }
