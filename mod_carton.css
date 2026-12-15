@@ -166,3 +166,23 @@
 .crt-sp{display:grid;justify-items:center;gap:6px;padding:10px 6px;background:var(--card);border:1.5px solid var(--line,#ccc);border-radius:2px;font:inherit;color:inherit;cursor:pointer}
 .crt-sp:hover,.crt-sp:focus{border-color:var(--ink)}
 .crt-sp b{font-size:16px}
+
+/* 0214: מה שיוצר ומחכה לקרטונים + הווריאציה */
+.crt-made{border-color:var(--amber,#E8A317)}
+.crt-spec{display:inline-block;font-weight:700;background:var(--ink,#111);color:var(--paper,#FBFBF9);padding:1px 8px;border-radius:2px}
+.crt-prod .crt-spec{font-weight:400}
+.crt-prod .crt-spec b{font-weight:700}
+
+/* תמונת המוצר (אפי 15/12): בצד ימין כשבוחרים מוצר, ובאריחים */
+.crt-pgrid{display:grid;grid-template-columns:220px 1fr;gap:16px;align-items:start}
+.crt-pgrid.noimg{grid-template-columns:1fr}
+.crt-pimg{width:220px;height:220px;object-fit:cover;border:1px solid var(--ink-2,#62625E);border-radius:2px;background:#fff}
+.crt-th{display:block;width:100%;height:96px;object-fit:cover;border-radius:2px;margin-bottom:6px;background:#fff}
+@media (max-width:700px){.crt-pgrid{grid-template-columns:1fr}.crt-pimg{width:100%;height:180px}}
+/* מסך התאריכים: שני התאריכים יחד */
+.crt-d2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0}
+.crt-d2 .crt-dbox{border:1px solid var(--ink-2,#62625E);border-radius:2px;padding:10px}
+.crt-d2 .crt-dbox.off{opacity:.55}
+.crt-d2 .crt-dbig{font-size:34px;font-weight:700;margin:6px 0}
+.crt-own{display:flex;gap:8px;align-items:center;font-size:18px;margin:6px 0}
+.crt-own input{width:24px;height:24px}
