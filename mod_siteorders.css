@@ -1,0 +1,50 @@
+/* שולחן עגול – הזמנות מהאתר (mod_siteorders). שפת "תווית": קווים דקים, בלי צללים, ענבר רק למה שדורש פעולה. */
+.st-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.st-head h2{margin:0}
+.st-day{display:flex;align-items:center;gap:8px}
+.st-day .btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font-size:20px}
+.st-mode{font-size:14px;border:1px dashed var(--rule);border-radius:var(--r);padding:8px 12px;margin:10px 0;display:grid;gap:2px}
+.st-sum{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.st-chip{display:inline-flex;align-items:baseline;gap:6px;border:1px solid var(--rule);border-radius:var(--r);padding:8px 12px;min-height:44px;
+  background:var(--card);color:var(--ink);text-decoration:none;font-size:14px}
+.st-chip b{font-size:20px}
+.st-chip.wait{background:var(--amber);border-color:var(--amber);color:var(--amber-ink,#111)}
+.st-chip.ok{border-color:var(--ok);border-inline-start:6px solid var(--ok)}
+.st-chip.bad{border-color:var(--bad);border-inline-start:6px solid var(--bad)}
+.st-sec{background:var(--card);border:1px solid var(--rule);border-inline-start:6px solid var(--st,var(--rule));border-radius:var(--r);
+  padding:10px 12px;margin:0 0 12px}
+.st-sec.ok{--st:var(--ok)}.st-sec.wait{--st:var(--amber)}.st-sec.bad{--st:var(--bad)}
+.st-sec h3{margin:0 0 8px;font-size:17px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.st-sec h3 .mut{font-size:13px;font-weight:400}
+.st-wrap{overflow-x:auto}
+.st-tbl{width:100%;border-collapse:collapse;font-size:14px}
+.st-tbl th{text-align:start;font-weight:600;color:var(--ink-2);border-bottom:1px solid var(--ink);padding:6px 8px;white-space:nowrap}
+.st-tbl td{border-bottom:1px solid var(--rule);padding:8px;vertical-align:top}
+.st-tbl td.num,.st-tbl th:nth-child(n+3){text-align:end;white-space:nowrap}
+.st-tbl tfoot td{font-weight:700;border-top:1px solid var(--ink);border-bottom:0}
+.st-tbl tr.st-nomatch td:nth-child(2),.st-tbl tr.st-nomatch td:first-child{color:var(--bad)}
+.st-tbl tr.st-gone td{color:var(--ink-2);text-decoration:line-through}
+.st-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.st-list li{border-bottom:1px dashed var(--rule);padding:6px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.st-link{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;border-bottom:1px dashed var(--rule);padding:8px 0}
+.st-link input{font:inherit;font-family:var(--f-n);border:1px solid var(--rule);border-radius:var(--r);padding:8px 10px;width:9em;min-height:44px;
+  background:var(--paper);color:var(--ink)}
+.st-link .btn{min-height:44px}
+.st-link .st-msg{grid-column:1/-1;font-size:13px}
+.st-link .st-msg:empty{display:none}
+.st-orders{display:grid;gap:6px}
+.st-ord{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:baseline;border:1px solid var(--rule);
+  border-inline-start:6px solid var(--st,var(--rule));border-radius:var(--r);padding:10px 12px;min-height:48px;text-decoration:none;color:inherit}
+.st-ord.ok{--st:var(--ok)}.st-ord.wait{--st:var(--amber)}
+.st-p.ok{background:var(--ok);color:#fff}.st-p.wait{background:var(--amber);color:var(--amber-ink,#111)}.st-p.bad{background:var(--bad);color:#fff}
+@media (max-width:560px){
+  .st-link{grid-template-columns:1fr auto}
+  .st-link>div{grid-column:1/-1}
+  .st-ord{grid-template-columns:1fr auto}
+}
+/* ערוצי תשלום: סך מכירות היום = קופה + אתר */
+.st-tot{border:1px solid var(--ink);border-radius:var(--r);padding:10px 12px;margin:0 0 12px;display:grid;gap:4px;background:var(--card)}
+.st-tot-main{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.st-tot-main b{font-size:26px}
+.st-tot-parts{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
+.st-unk{color:var(--bad);font-weight:600}
