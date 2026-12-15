@@ -557,6 +557,40 @@ if (typeof registerModule === "function") (() => {
      תור בלי רשת + מספרים סידוריים לעמדה
      ================================================================================= */
   const station = () => LS.get("station", "") || (LS.set("station", "עמדה " + Math.floor(Math.random() * 90 + 10)), LS.get("station"));
+  /* ---------- מי אורז (0213, אפי 15/12): בעמדה (משתמש "קרטונים") בוחרים עובד מרשימה עם תמונות; הקרטון נרשם על שמו.
+     בעמדה – חובה לפני הדפסה. בעלים/מנהל מהטלפון – רשות (בלי בחירה = על שמו, כמו קודם). */
+  const PACK = {staff: LS.get("staff", []), loaded: false};
+  const packer = () => LS.get("packer", null);
+  const mustPacker = () => !!window.SA_STATION;
+  async function loadStaff() {
+    if (PACK.loaded) return;
+    try { const s = await rpc("carton_staff", {p_store: S()}); PACK.staff = s || []; LS.set("staff", PACK.staff.map(e => ({id: e.id, name: e.name, photo: e.photo}))); PACK.loaded = true;
+          const p = packer(); if (p && !PACK.staff.some(e => e.id === p.id)) LS.set("packer", null); }
+    catch (e) { /* בלי רשת – הרשימה השמורה */ }
+  }
+  const avatar = (e, cls = "") => e && e.photo ? `<img class="crt-av ${cls}" src="${esc(e.photo)}" alt="">`
+    : `<span class="crt-av ${cls}" aria-hidden="true">${esc(((e && e.name) || "?").trim().split(/\s+/).map(w => w[0]).slice(0, 2).join(""))}</span>`;
+  function drawWho() {
+    const w = $("#crt-who"); if (!w) return;
+    const p = packer();
+    if (!p && !mustPacker() && !PACK.staff.length) { w.innerHTML = ""; return; }
+    w.innerHTML = p
+      ? `<button class="crt-whob" id="crt-whob">${avatar(p)}<span><span class="k">${esc(T("אורז עכשיו"))}</span><b>${esc(p.name)}</b></span><span class="link">${esc(T("החלפה"))}</span></button>`
+      : `<button class="crt-whob ${mustPacker() ? "need" : ""}" id="crt-whob">${avatar(null)}<span><span class="k">${esc(T("מי אורז?"))}</span><b>${esc(T("לבחור את העובד"))}</b></span></button>`;
+    $("#crt-whob").onclick = () => pickPacker();
+  }
+  function pickPacker(after) {
+    const list = PACK.staff;
+    openSheet(`<h3>${esc(T("מי אורז עכשיו?"))}</h3>
+      ${list.length ? `<div class="crt-staff">${list.map(e => `<button class="crt-sp" data-pk="${esc(e.id)}">${avatar(e, "big")}<b>${esc(e.name)}</b></button>`).join("")}</div>`
+        : `<p class="mut">${esc(T("אין רשימת עובדים – צריך רשת בפעם הראשונה"))}</p>`}
+      ${!mustPacker() && packer() ? `<p><button class="btn ghost" id="crt-spn">${esc(T("בלי בחירה (על שמי)"))}</button></p>` : ""}`);
+    $$("#sheet [data-pk]").forEach(b => b.onclick = () => {
+      const e = list.find(x => x.id === b.dataset.pk); LS.set("packer", {id: e.id, name: e.name, photo: e.photo});
+      closeSheet(); drawWho(); if (after) after();
+    });
+    const n = $("#crt-spn"); if (n) n.onclick = () => { LS.set("packer", null); closeSheet(); drawWho(); };
+  }
   async function ensureBlock() {
     const b = LS.get("block", null);
     if (b && b.next <= b.to && b.to - b.next >= 5) return;
@@ -646,6 +680,7 @@ if (typeof registerModule === "function") (() => {
       if (F && F.plu === +plu) F.info = info; else F = newF(info);
     } else F = null;
     v.innerHTML = `<div class="crt crt-st">
+      <div class="crt-who" id="crt-who"></div>
       <div class="crt-top" id="crt-top"></div>
       <div id="crt-main" class="crt-main"></div>
       <div class="crt-foot">
@@ -653,7 +688,8 @@ if (typeof registerModule === "function") (() => {
         <a class="btn ghost" href="#carton:day">${esc(T("קרטוני היום / הדפס שוב"))}</a>
         ${F && F.had ? `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>` : ""}
         <a class="btn ghost" href="#carton:set">${esc(T("ראש השקילה"))}</a></div></div>`;
-    drawTop(); drawMain();
+    drawWho(); drawTop(); drawMain();
+    loadStaff().then(() => { drawWho(); if (mustPacker() && !packer() && PACK.staff.length && !$("#sheet .crt-staff")) pickPacker(); });
     if (OFF_TICK) OFF_TICK();
     const off = OFF_TICK = SC.on(() => { if (!$("#crt-top")) { OFF_TICK = null; return off(); } tick(); });
     tick();
@@ -874,10 +910,13 @@ if (typeof registerModule === "function") (() => {
     $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; closeSheet(); drawMain(); tick(); };
   }
   async function doPrint() {
+    if (mustPacker() && !packer()) return pickPacker(() => doPrint());
+    const pk = packer();
     const btn = $("#crt-print-b"); if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = T("מדפיס…"); }
     const d = F.dates, info = F.info, b = bottom(), net = Math.round(productNet());
     const label = {store: STORE.name || "", maker: "יצרן: " + (STORE.name || ""), kosher: info.kosher, storage: info.storage,
                    storage_text: info.storage_text, batch: info.batch && info.batch.batch_no, reg: info.reg || []};
+    if (pk) { label.packer_id = pk.id; label.packer_name = pk.name; }
     const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
                   tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
                   produced_on: d.produced, expires_on: d.expires, dates_source: d.src, dates_confirmed: true,
