@@ -186,3 +186,9 @@
 .crt-d2 .crt-dbig{font-size:34px;font-weight:700;margin:6px 0}
 .crt-own{display:flex;gap:8px;align-items:center;font-size:18px;margin:6px 0}
 .crt-own input{width:24px;height:24px}
+
+/* שפת העובד (אפי 15/12): "אורז עכשיו" + כפתור השפה באותה שורה */
+.crt-whorow{display:flex;gap:10px;align-items:stretch}
+.crt-whorow .crt-who{flex:1}
+.crt-lang:empty{display:none}
+.crt-langb{font-size:20px;min-width:120px;height:100%}
