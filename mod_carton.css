@@ -92,6 +92,8 @@
 .crt-form{display:grid;gap:8px;margin:8px 0}
 .crt-form label{display:grid;gap:4px;font-size:14px}
 .crt-form .btn{width:auto;justify-self:start}
+.crt-src{flex-wrap:wrap;gap:14px}.crt-src label{display:flex;align-items:center;gap:6px;min-height:44px}
+.crt-prev{margin:8px 0;max-width:420px}.crt-prev img{width:100%;display:block;border:1px solid var(--rule);background:#fff;image-rendering:pixelated}
 .crt-raw{font:12px/1.4 var(--mono,monospace);background:var(--card);border:1px solid var(--rule);border-radius:var(--r);padding:8px;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:4px 0}
 .crt-form select{min-height:48px;font:inherit;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink)}
 /* ---------- מסך העמדה – הכול במסך אחד ---------- */
