@@ -1,0 +1,165 @@
+/* שולחן עגול – הזמנות מהאתר (key: siteorders). 0380, 15/12.
+   האתר שולח כל שינוי בהזמנה (webhook חתום → site-orders). כאן: מה קרה היום לפי מצב, ופירוט לפי מוצר.
+   #siteorders            – היום (שעון ישראל)
+   #siteorders:<YYYY-MM-DD> – יום אחר
+   #siteorders:o-<הזמנה>  – הזמנה אחת (בלי ":" – הנתב של index.html חותך בנקודתיים)
+   רישום בלבד: לא נכנס למלאי ולמכירות עד שהבעלים מחליט. כסף (מחירים, סכומים) – בעלים בלבד (נבדק במסד). */
+"use strict";
+(() => {
+  const T = s => (window.I18N && I18N.t ? I18N.t(s) : s);
+  const STAGE = {
+    picked:   ["נלקט וממתין לחיוב", "wait", "כבר לא על המדף – עוד לא חויב"],
+    sold:     ["נמכר באתר", "ok", "נגבה באתר לפי מה שנלקט"],
+    pos_paid: ["שולם בקופה", "", "הועבר לקופה – כבר במכירות הקופה, לא נספר שוב"],
+    paid_unknown: ["ערוץ תשלום לא ידוע", "bad", "שולם, אבל האתר לא אמר איפה – לא נספר כמכירה"],
+    expected: ["צפי", "", "הוזמן, עוד לא נלקט"],
+    returned: ["חזר למדף", "", "בוטל אחרי ליקוט"],
+    refunded: ["זוכה", "", "החזר כספי אחרי מכירה"],
+  };
+  const ORDER = ["picked", "sold", "pos_paid", "paid_unknown", "expected", "returned", "refunded"];
+  const CH = {site: "שולם באתר", pos: "שולם בקופה", unknown: "ערוץ לא ידוע"};
+  const S = {day: null, data: null};
+  const oid = id => encodeURIComponent(id).replace(/:/g, "%3A");
+
+  async function rpc(fn, args) {
+    const {data, error} = await sb.rpc(fn, args);
+    if (error) throw new Error(error.message);
+    return data;
+  }
+  const today = () => new Date().toLocaleDateString("en-CA", {timeZone: "Asia/Jerusalem"});
+  const shift = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA"); };
+  const dayName = d => new Date(d + "T12:00:00").toLocaleDateString("he-IL", {weekday: "long", day: "2-digit", month: "2-digit"});
+  const hm = iso => iso ? new Date(iso).toLocaleTimeString("he-IL", {hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jerusalem"}) : "";
+  const q = (n, unit) => n == null ? "" : unit === "kg" ? Number(n).toFixed(3) + " " + T("ק\"ג") : String(+Number(n).toFixed(3)) + " " + T("יח'");
+  const money = n => n == null ? "" : "₪" + Number(n).toLocaleString("he-IL", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const code = r => r.plu != null ? `<span class="num">${esc(r.plu)}</span> ` : "";
+
+  function table(rows, withMoney) {
+    if (!rows.length) return "";
+    const tot = rows.reduce((a, r) => a + (Number(r.total) || 0), 0);
+    return `<div class="st-wrap"><table class="st-tbl">
+      <thead><tr><th>${esc(T("ברקוד"))}</th><th>${esc(T("שם"))}</th><th>${esc(T("כמות"))}</th>
+        ${withMoney ? `<th>${esc(T("מחיר ליחידה"))}</th><th>${esc(T("סך הכול"))}</th>` : ""}</tr></thead>
+      <tbody>${rows.map(r => `<tr${r.plu == null ? ' class="st-nomatch"' : ""}>
+        <td class="num">${esc(r.barcode || "")}</td>
+        <td>${code(r)}${esc(r.name || T("לא ידוע"))}</td>
+        <td class="num">${esc(q(r.qty, r.unit))}</td>
+        ${withMoney ? `<td class="num">${esc(money(r.unit_price))}</td><td class="num">${esc(money(r.total))}</td>` : ""}</tr>`).join("")}</tbody>
+      ${withMoney && tot ? `<tfoot><tr><td colspan="4">${esc(T("סך הכול"))}</td><td class="num">${esc(money(tot))}</td></tr></tfoot>` : ""}
+    </table></div>`;
+  }
+
+  // סך מכירות היום = קופה (הדוח שהסוכן מושך) + אתר (רק מה שנגבה באתר). "שולם בקופה" כבר בתוך הקופה.
+  function totalsBox(t) {
+    const pos = t.pos_report;
+    return `<div class="st-tot">
+      <div class="st-tot-main"><span>${esc(T("סך מכירות היום"))}</span>
+        <b class="num">${pos == null ? "—" : esc(money(t.all))}</b></div>
+      <div class="st-tot-parts num">
+        <span>${esc(T("קופה"))} ${pos == null ? esc(T("אין עדיין דוח")) : esc(money(pos)) + (t.pos_report_time ? ` <span class="mut">(${esc(T("עד"))} ${esc(t.pos_report_time)})</span>` : "")}</span>
+        <span>+ ${esc(T("אתר"))} ${esc(money(t.site))}</span></div>
+      ${Number(t.pos_paid) ? `<div class="mut">${esc(T("הזמנות אתר ששולמו בקופה:"))} <span class="num">${esc(money(t.pos_paid))}</span> – ${esc(T("כבר בתוך הקופה, לא נספרו שוב"))}</div>` : ""}
+      ${Number(t.unknown) ? `<div class="st-unk">${esc(T("ערוץ תשלום לא ידוע:"))} <span class="num">${esc(money(t.unknown))}</span> – ${esc(T("לא נספר עד שתחליט"))}</div>` : ""}
+    </div>`;
+  }
+
+  async function dayView(d) {
+    const v = $("#v");
+    S.day = d;
+    v.innerHTML = `<h2>${esc(T("הזמנות מהאתר"))}</h2><div class="empty">${esc(T("טוען…"))}</div>`;
+    let x;
+    try { x = S.data = await rpc("site_orders_day", {p_store: STORE.id, p_day: d}); }
+    catch (e) { v.innerHTML = `<h2>${esc(T("הזמנות מהאתר"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
+    if (!location.hash.startsWith("#siteorders")) return;
+    const owner = !!x.money;
+    const bp = x.by_product || [], cnt = x.counts || {};
+    const nUn = (x.unmatched || []).length, nMiss = (x.missing || []).length;
+    const src = x.source;
+    v.innerHTML = `
+      <div class="st-head"><h2>${esc(T("הזמנות מהאתר"))}</h2>
+        <div class="st-day"><a class="btn" href="#siteorders:${shift(d, -1)}" aria-label="${esc(T("יום קודם"))}">›</a>
+          <b>${esc(dayName(d))}</b>
+          ${d < today() ? `<a class="btn" href="#siteorders:${shift(d, 1)}" aria-label="${esc(T("יום הבא"))}">‹</a>` : ""}</div></div>
+      <p class="st-mode">${esc(T("רישום בלבד – ההזמנות לא נכנסות עדיין למלאי ולמכירות."))}
+        ${src ? `<span class="mut">${esc(T("אירוע אחרון מהאתר:"))} <span class="num">${esc(src.last_event_at ? new Date(src.last_event_at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : T("עוד לא התקבל"))}</span></span>`
+              : `<b>${esc(T("האתר עוד לא מחובר לסניף הזה."))}</b>`}</p>
+      ${owner && x.totals ? totalsBox(x.totals) : ""}
+      <div class="st-sum">
+        ${ORDER.filter(k => cnt[k]).map(k => `<button type="button" data-go="st-${k}" class="st-chip ${STAGE[k][1]}"><b class="num">${cnt[k]}</b> ${esc(T(STAGE[k][0]))}</button>`).join("")}
+        ${nMiss ? `<button type="button" data-go="st-missing" class="st-chip bad"><b class="num">${nMiss}</b> ${esc(T("לא היה במלאי"))}</button>` : ""}
+        ${nUn ? `<button type="button" data-go="st-unmatched" class="st-chip bad"><b class="num">${nUn}</b> ${esc(T("לא הותאם"))}</button>` : ""}
+      </div>
+      ${!bp.length && !nMiss && !(x.orders || []).length ? `<div class="empty">${esc(T("אין הזמנות מהאתר ביום הזה."))}</div>` : ""}
+      ${ORDER.map(k => {
+        const rows = bp.filter(r => r.stage === k);
+        if (!rows.length) return "";
+        return `<section class="st-sec ${STAGE[k][1]}" id="st-${k}"><h3>${esc(T(STAGE[k][0]))} <span class="mut">${esc(T(STAGE[k][2]))}</span></h3>
+          ${table(rows, owner && ["sold", "pos_paid", "paid_unknown"].includes(k))}</section>`;
+      }).join("")}
+      ${nMiss ? `<section class="st-sec bad" id="st-missing"><h3>${esc(T("לא היה במלאי"))} <span class="mut">${esc(T("האתר מכר – בליקוט לא נמצא"))}</span></h3>
+        <ul class="st-list">${x.missing.map(m => `<li>${code(m)}<b>${esc(m.name || "")}</b> <span class="num">${esc(q(m.qty, m.unit))}</span>
+          <span class="mut">${esc(T("הזמנה"))} <a href="#siteorders:o-${oid(m.order_id)}" class="num">${esc(m.order_id)}</a>${m.picker ? " · " + esc(m.picker) : ""}</span></li>`).join("")}</ul></section>` : ""}
+      ${nUn ? `<section class="st-sec bad" id="st-unmatched"><h3>${esc(T("לא הותאם למוצר בחנות"))}</h3>
+        <p class="mut">${esc(T(owner ? "הברקוד או המק\"ט מהאתר לא נמצאו בחנות. מקלידים את הקוד בקופה – וכל ההזמנות מתעדכנות." : "רק הבעלים מקשר."))}</p>
+        <div class="st-list">${x.unmatched.map((u, i) => `<form class="st-link" data-i="${i}">
+          <div><b>${esc(u.name || T("בלי שם"))}</b><div class="mut num">${esc(u.barcode || "")}${u.sku ? " · " + esc(T("מק\"ט")) + " " + esc(u.sku) : ""}</div></div>
+          ${owner ? `<input name="plu" inputmode="numeric" pattern="[0-9]{1,13}" placeholder="${esc(T("קוד בקופה"))}" required aria-label="${esc(T("קוד בקופה"))}">
+            <button class="btn amber" type="submit">${esc(T("קשר"))}</button>` : ""}
+          <span class="st-msg" role="status"></span></form>`).join("")}</div></section>` : ""}
+      ${(x.orders || []).length ? `<section class="st-sec"><h3>${esc(T("ההזמנות"))} <span class="num">${x.orders.length}</span></h3>
+        <div class="st-orders">${x.orders.map(o => `<a class="st-ord ${o.cancelled ? "" : o.paid_at ? "ok" : o.picked ? "wait" : ""}" href="#siteorders:o-${oid(o.order_id)}">
+          <b class="num">${esc(o.order_id)}</b>
+          <span${o.paid_at && !o.cancelled && (o.channel || "unknown") === "unknown" ? ' class="st-unk"' : ""}>${esc(T(o.cancelled ? "בוטלה" : o.paid_at ? CH[o.channel || "unknown"] : o.picked ? "בליקוט" : "חדשה"))}${o.paid_at ? ` <span class="num">${esc(hm(o.paid_at))}</span>` : ""}</span>
+          <span class="mut num">${o.lines} ${esc(T("שורות"))}${o.missing ? ` · ${o.missing} ${esc(T("חסר"))}` : ""}</span>
+          ${owner && o.total_paid != null ? `<span class="num">${esc(money(o.total_paid))}</span>` : ""}</a>`).join("")}</div></section>` : ""}`;
+    v.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { const el = document.getElementById(b.dataset.go); if (el) el.scrollIntoView({behavior: "smooth", block: "start"}); });
+    v.querySelectorAll(".st-link").forEach(f => f.onsubmit = async ev => {
+      ev.preventDefault();
+      const u = x.unmatched[+f.dataset.i], msg = f.querySelector(".st-msg"), plu = String(new FormData(f).get("plu") || "").replace(/\D/g, "");
+      if (!plu) return;
+      msg.className = "st-msg state wait"; msg.textContent = T("מקשר…");
+      try {
+        await rpc("site_product_link", {p_store: STORE.id, p_barcode: u.barcode || null, p_sku: u.barcode ? null : u.sku, p_plu: +plu});
+        msg.className = "st-msg state ok"; msg.textContent = T("קושר");
+        setTimeout(() => dayView(S.day), 600);
+      } catch (e) { msg.className = "st-msg state bad"; msg.textContent = e.message; }
+    });
+  }
+
+  const PICK = {pending: "ממתין", picked: "נלקט", missing: "לא היה", replaced: "הוחלף"};
+  async function orderView(id) {
+    const v = $("#v");
+    v.innerHTML = `<h2>${esc(T("הזמנה"))} <span class="num">${esc(id)}</span></h2><div class="empty">${esc(T("טוען…"))}</div>`;
+    let o;
+    try { o = await rpc("site_order_detail", {p_store: STORE.id, p_order: id}); }
+    catch (e) { v.innerHTML = `<h2>${esc(T("הזמנה"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
+    if (!o || !o.ok) { v.innerHTML = `<h2>${esc(T("הזמנה"))}</h2><div class="empty">${esc(T("ההזמנה לא נמצאה."))}</div>`; return; }
+    const back = S.day ? `#siteorders:${S.day}` : "#siteorders";
+    v.innerHTML = `<p><a href="${back}">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
+      <h2>${esc(T("הזמנה"))} <span class="num">${esc(o.order_id)}</span></h2>
+      <p class="mut">${esc(o.status || "")}${o.paid_at ? ` · ${esc(T(CH[o.channel || "unknown"]))}${o.pos_ref ? ` (${esc(T("עסקה"))} <span class="num">${esc(o.pos_ref)}</span>)` : ""} <span class="num">${esc(new Date(o.paid_at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem"}))}</span>` : ""}
+        ${o.money && o.total_paid != null ? ` · <b class="num">${esc(money(o.total_paid))}</b>` : ""}
+        ${o.money && Number(o.refunded_total) ? ` · ${esc(T("זוכה"))} <span class="num">${esc(money(o.refunded_total))}</span>` : ""}
+        ${o.money && o.shipping != null ? ` · ${esc(T("משלוח"))} <span class="num">${esc(money(o.shipping))}</span>` : ""}</p>
+      <div class="st-wrap"><table class="st-tbl"><thead><tr><th>${esc(T("מוצר"))}</th><th>${esc(T("הוזמן"))}</th><th>${esc(T("ליקוט"))}</th>
+        <th>${esc(T("מצב"))}</th>${o.money ? `<th>${esc(T("שולם"))}</th>` : ""}</tr></thead>
+      <tbody>${o.lines.map(l => `<tr class="${l.gone ? "st-gone" : ""}${l.eff_plu == null ? " st-nomatch" : ""}">
+        <td>${l.eff_plu != null ? `<span class="num">${esc(l.eff_plu)}</span> ` : ""}${esc(l.name || l.site_name || "")}
+          ${l.replaced_by ? `<div class="mut">${esc(T("במקום"))} ${l.plu != null ? `<span class="num">${esc(l.plu)}</span> ` : ""}${esc(l.site_name || "")}</div>` : ""}</td>
+        <td class="num">${esc(q(l.qty_ordered, l.unit))}</td>
+        <td>${esc(T(PICK[l.pick_status] || l.pick_status || ""))} <span class="num">${l.qty_picked != null ? esc(q(l.qty_picked, l.unit)) : ""}</span>
+          ${l.label_kg != null ? `<div class="mut num">${esc(T("במדבקה"))} ${esc(q(l.label_kg, "kg"))}</div>` : ""}${l.picker ? `<div class="mut">${esc(l.picker)}</div>` : ""}</td>
+        <td><span class="pill st-p ${(STAGE[l.stage] || [])[1] || (l.stage === "missing" ? "bad" : "")}">${esc(T((STAGE[l.stage] || [l.stage === "missing" ? "לא היה במלאי" : "בוטל"])[0]))}</span>
+          ${Number(l.refunded_qty) ? `<div class="mut num">${esc(T("זוכה"))} ${esc(q(l.refunded_qty, l.unit))}</div>` : ""}</td>
+        ${o.money ? `<td class="num">${esc(money(l.total))}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+  }
+
+  function view(arg) {
+    if (arg && arg.startsWith("o-")) return orderView(decodeURIComponent(arg.slice(2)));
+    if (arg && /^\d{4}-\d{2}-\d{2}$/.test(arg)) return dayView(arg);
+    return dayView(today());
+  }
+
+  registerModule({key: "siteorders", title: "הזמנות מהאתר", desc: "מה הוזמן, נלקט ונמכר באתר – ומה לא היה במלאי.", roles: ["owner", "manager"], view});
+  window.SITEORD = {state: () => S};                 // לבדיקות
+})();
