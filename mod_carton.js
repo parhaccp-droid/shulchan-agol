@@ -757,8 +757,11 @@ if (typeof registerModule === "function") (() => {
     if (SAY.lang !== l) { SAY.lang = l; SAY.map = LS.get("say_" + l, {}); SAY.asked = new Set(); }
     try { SAY.map = await rpc("carton_say", {p_store: S(), p_lang: l}) || {}; LS.set("say_" + l, SAY.map); } catch (e) { /* השמורות */ }
   }
-  const sayOf = (plu, name) => { if (!SAY.lang) return null; const m = SAY.map[String(plu)]; return m && m.n === String(name || "").trim() ? m.s : null; };
-  const sayHtml = (plu, name) => { const v = sayOf(plu, name); return v ? `<span class="crt-say" lang="${SAY.lang}" data-noi18n>${esc(v)}</span>` : ""; };
+  // שלוש שורות (אפי 15/12): עברית / תרגום (m) / ההגייה העברית בכתב העובד (s)
+  const sayRec = (plu, name) => { if (!SAY.lang) return null; const m = SAY.map[String(plu)]; return m && m.n === String(name || "").trim() ? m : null; };
+  const sayOf = (plu, name) => { const r = sayRec(plu, name); return r && r.m ? r.s : null; };
+  const sayHtml = (plu, name) => { const r = sayRec(plu, name); if (!r) return "";
+    return (r.m ? `<span class="crt-mean" lang="${SAY.lang}" data-noi18n>${esc(r.m)}</span>` : "") + `<span class="crt-say" lang="${SAY.lang}" data-noi18n>🗣 ${esc(r.s)}</span>`; };
   // אחרי ציור: מה שמופיע במסך ועוד אין לו הגייה – בקשה אחת (עד 60), ואז ציור מחדש
   async function askSay(redraw) {
     const l = SAY.lang; if (!l || SAY.busy) return;
@@ -772,7 +775,7 @@ if (typeof registerModule === "function") (() => {
       const headers = {}; try { const k = sb.rest && sb.rest.headers && sb.rest.headers["x-team-session"]; if (k) headers["x-team-session"] = k; } catch (_) { /* */ }
       const {data} = await sb.functions.invoke("product-say", {body: {store_id: S(), lang: l, items: items.slice(0, 60)}, headers});
       if (data && data.ok && data.say && Object.keys(data.say).length && SAY.lang === l) {
-        items.forEach(it => { const v = data.say[String(it.plu)]; if (v) SAY.map[String(it.plu)] = {n: it.name, s: v}; });
+        items.forEach(it => { const v = data.say[String(it.plu)]; if (v) SAY.map[String(it.plu)] = typeof v === "string" ? {n: it.name, s: v} : {n: it.name, s: v.s, m: v.m}; });
         LS.set("say_" + l, SAY.map); if (redraw) redraw();
       }
     } catch (e) { /* בלי הגייה – לא חוסם */ } finally { SAY.busy = false; }
@@ -977,7 +980,7 @@ if (typeof registerModule === "function") (() => {
       doPrint();
     };
     printState();
-    askSay(() => { const h = $(".crt-prod[data-say-plu]"); if (h && F && !h.querySelector(".crt-say")) { const v = sayHtml(F.plu, F.info.name); if (v) h.querySelector("h2").insertAdjacentHTML("afterend", v); } });
+    askSay(() => { const h = $(".crt-prod[data-say-plu]"); if (h && F && !h.querySelector(".crt-say,.crt-mean")) { const v = sayHtml(F.plu, F.info.name); if (v) h.querySelector("h2").insertAdjacentHTML("afterend", v); } });
   }
   async function drawPick(box) {
     const q = LS.get("queue", []);
