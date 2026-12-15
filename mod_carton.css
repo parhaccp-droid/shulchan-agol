@@ -194,5 +194,7 @@
 .crt-langb{font-size:20px;min-width:120px;height:100%}
 
 /* ההגייה של שם המוצר בכתב של העובד (0216) */
-.crt-say{display:block;font-size:17px;font-weight:600;color:var(--ink,#111);opacity:.85;margin:2px 0 4px}
-.crt-prod .crt-say{font-size:24px;width:100%}
+.crt-mean{display:block;font-size:18px;font-weight:700;color:var(--ink,#111);margin:3px 0 1px}
+.crt-say{display:block;font-size:16px;font-weight:500;color:var(--ink2,#62625E);margin:1px 0 4px}
+.crt-prod .crt-mean{font-size:26px;width:100%}
+.crt-prod .crt-say{font-size:20px;width:100%}
