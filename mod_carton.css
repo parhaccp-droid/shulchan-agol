@@ -192,3 +192,7 @@
 .crt-whorow .crt-who{flex:1}
 .crt-lang:empty{display:none}
 .crt-langb{font-size:20px;min-width:120px;height:100%}
+
+/* ההגייה של שם המוצר בכתב של העובד (0216) */
+.crt-say{display:block;font-size:17px;font-weight:600;color:var(--ink,#111);opacity:.85;margin:2px 0 4px}
+.crt-prod .crt-say{font-size:24px;width:100%}
