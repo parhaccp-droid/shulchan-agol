@@ -153,6 +153,7 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 .hv-fr .hv-nm{font-weight:600;overflow-wrap:anywhere}
 .hv-fr .hv-ar{color:var(--ink-2);font-size:11px;margin-inline-start:4px}
 .hv-fr .hv-also{display:block;font-size:11px;color:var(--ink-2)}
+.hv-fr .hv-site{display:block;font-size:11px;color:#9a6a00;font-family:"IBM Plex Sans Hebrew",sans-serif}
 .hv-fr tr.hv-grp td{background:var(--rule-2);font-weight:700;cursor:pointer;border-bottom:1px solid var(--ink)}
 .hv-fr tr.hv-grp .hv-hint{font-weight:400;font-size:12px}
 .hv-fr tr.hv-row{cursor:pointer}
