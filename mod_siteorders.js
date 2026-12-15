@@ -144,7 +144,8 @@
     } catch (e) { v.innerHTML = `<h2>${esc(T("הזמנות מהאתר – מלאי"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
     if (!location.hash.startsWith("#siteorders:stock")) return;
     const on = x.mode === "on", owner = ROLE === "owner";
-    const rows = x.products || [], sk = x.skipped || {}, anyHeld = rows.some(r => Number(r.held));
+    const rows = x.products || [], sk = x.skipped || {}, anyHeld = rows.some(r => Number(r.held)), anyExp = rows.some(r => Number(r.expected));
+    rows.sort((a, b) => (Number(b.expected) > Number(b.have)) - (Number(a.expected) > Number(a.have)));   // צפי גדול ממה שיש – למעלה
     v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
       <h2>${esc(T("הזמנות מהאתר – מלאי"))}</h2>
       <p class="st-mode">${on ? `${esc(T("מחובר: מה שנמכר באתר (ששולם באתר) יורד מהמגשים, מ־"))}<span class="num">${esc(dmy(x.stock_from))}</span>.`
@@ -153,17 +154,19 @@
       <form class="st-from"><label>${esc(T("מתאריך"))} <input type="date" name="from" value="${esc(x.from)}" max="${esc(today())}"></label>
         <button class="btn" type="submit">${esc(T("הצג"))}</button></form>
       <div class="st-sum">
-        <span class="st-chip"><b class="num">${x.orders || 0}</b> ${esc(T("הזמנות ששולמו באתר"))}</span>
+        <span class="st-chip"><b class="num">${x.orders || 0}</b> ${esc(T("הזמנות לאתר שלוקטו או שולמו"))}</span>
+        ${x.expected_orders ? `<span class="st-chip wait"><b class="num">${x.expected_orders}</b> ${esc(T("הזמנות ממתינות לליקוט"))}</span>` : ""}
         ${sk.pos_paid ? `<span class="st-chip"><b class="num">${sk.pos_paid}</b> ${esc(T("שורות ששולמו בקופה – לא יורדות"))}</span>` : ""}
         ${sk.paid_unknown || sk.picked_unknown ? `<span class="st-chip bad"><b class="num">${(sk.paid_unknown || 0) + (sk.picked_unknown || 0)}</b> ${esc(T("ערוץ לא ידוע – לא יורד"))}</span>` : ""}
         ${sk.unmatched ? `<span class="st-chip bad"><b class="num">${sk.unmatched}</b> ${esc(T("לא הותאם – לא יורד"))}</span>` : ""}
       </div>
       ${rows.length ? `<div class="st-wrap"><table class="st-tbl"><thead><tr><th>${esc(T("קוד"))}</th><th>${esc(T("שם"))}</th>
-          <th>${esc(T(on ? "צריך לרדת" : "היה יורד"))}</th>${on ? `<th>${esc(T("ירד בפועל"))}</th>` : ""}<th>${esc(T("יש עכשיו במגשים"))}</th>${anyHeld ? `<th>${esc(T("מוחזק בהזמנות לקופה"))}</th>` : ""}<th>${esc(T("הזמנות"))}</th></tr></thead>
+          <th>${esc(T(on ? "צריך לרדת" : "היה יורד"))}</th>${on ? `<th>${esc(T("ירד בפועל"))}</th>` : ""}<th>${esc(T("יש עכשיו במגשים"))}</th>${anyHeld ? `<th>${esc(T("מוחזק בהזמנות לקופה"))}</th>` : ""}${anyExp ? `<th>${esc(T("צפי להזמנות (טרם לוקט)"))}</th>` : ""}<th>${esc(T("הזמנות"))}</th></tr></thead>
         <tbody>${rows.map(r => `<tr${on && Number(r.taken) < Number(r.want) ? ' class="st-short"' : ""}>
           <td class="num">${esc(r.plu)}</td><td>${esc(r.name || "")}${Number(r.picked) ? `<div class="mut">${esc(T("מתוכם נלקט וממתין לתשלום:"))} <span class="num">${esc(q(r.picked, r.unit))}</span></div>` : ""}${Number(r.before_count) ? `<div class="mut">${esc(T("נמכר לפני הספירה – לא יורד:"))} <span class="num">${esc(q(r.before_count, r.unit))}</span>${r.counted_at ? ` <span class="num">(${esc(T("נספר"))} ${esc(dmy(new Date(r.counted_at).toLocaleDateString("en-CA", {timeZone: "Asia/Jerusalem"})))})</span>` : ""}</div>` : ""}</td>
           <td class="num">${esc(q(r.want, r.unit))}</td>${on ? `<td class="num">${esc(q(r.taken, r.unit))}</td>` : ""}
-          <td class="num">${esc(q(r.have, r.unit))}</td>${anyHeld ? `<td class="num">${Number(r.held) ? esc(q(r.held, r.unit)) : ""}</td>` : ""}<td class="num">${esc(r.orders)}</td></tr>`).join("")}</tbody></table></div>
+          <td class="num">${esc(q(r.have, r.unit))}</td>${anyHeld ? `<td class="num">${Number(r.held) ? esc(q(r.held, r.unit)) : ""}</td>` : ""}${anyExp ? `<td class="num st-exp">${Number(r.expected) ? esc(q(r.expected, r.unit)) : ""}</td>` : ""}<td class="num">${esc(r.orders)}</td></tr>`).join("")}</tbody></table></div>
+        ${anyExp ? `<p class="mut">${esc(T("צפי להזמנות = הוזמן באתר ועוד לא לוקט. לא יורד מהמלאי – לתכנון מה להכין. כמות במוצר שקיל = מה שהלקוח ביקש."))}</p>` : ""}
         ${on ? `<p class="mut">${esc(T("ירד פחות ממה שצריך = לא היה מספיק במגשים (נמכר מהדלפק/תפזורת) – כמו במכירות הקופה."))}</p>` : ""}`
         : `<div class="empty">${esc(T("אין מכירות מהאתר בתאריכים האלה."))}</div>`}
       ${owner ? `<div class="st-act">${on
