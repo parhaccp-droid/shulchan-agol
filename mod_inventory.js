@@ -1017,6 +1017,9 @@ if (typeof registerModule === "function") (() => {
     const supShort = w => String(w || "").replace(/\s*\(\d+\)\s*/g, " ").replace(/\s*בע["״]?מ\s*$/, "").trim();
     const rowTot = subs => subs.reduce((a, s) => ({pl: a.pl + s.pl, pn: a.pn + s.pn, wip: a.wip + s.wip, tr: a.tr + s.tr, tn: a.tn + s.tn}), {pl: 0, pn: 0, wip: 0, tr: 0, tn: 0});
     const has = t => t.pl > 0.05 || t.wip > 0.05 || t.tr > 0.05;
+    // הוזמן באתר ועוד לא נלקט – לתצוגה בלבד (המגשים כבר בלי מה שנלקט)
+    const siteExp = x => { const e = x.p && (F.site_exp || {})[String(x.p.plu)];
+      return e && +e.qty > 0 ? `<span class="hv-site">הוזמן באתר ${K1(e.qty)}${+e.orders > 1 ? ` · ${e.orders} הזמנות` : ""}</span>` : ""; };
 
     const ROWS = {};
     const draw = () => {
@@ -1061,7 +1064,7 @@ if (typeof registerModule === "function") (() => {
           if (x.mini) { body += `<tr class="hv-mini"><td colspan="7">${x.mini}</td></tr>`; return; }
           const op = !!S.open[x.key] && x.subs.length;
           body += `<tr class="hv-row ${op ? "open" : ""} ${x.key.startsWith("r:") ? "hv-rawrow" : ""}" data-k="${esc(x.key)}"><td class="code">${esc(x.code || "")}</td>
-            <td><span class="hv-nm">${esc(x.name)}</span>${x.subs.length ? `<span class="hv-ar">${op ? "▴" : "▾"}</span>` : ""}${x.extra || ""}</td>
+            <td><span class="hv-nm">${esc(x.name)}</span>${x.subs.length ? `<span class="hv-ar">${op ? "▴" : "▾"}</span>` : ""}${x.extra || ""}${siteExp(x)}</td>
             <td class="num">${cellKgN(x.t.pl, x.t.pn, "פלס'")}</td><td class="num">${cellW(x.t.wip)}</td><td class="num">${cellKgN(x.t.tr, x.t.tn, "מגש")}</td>
             <td class="num">${x.fc != null && x.fc > 0 ? `<span class="n">${K1(x.fc)}</span>` : `<span class="dash">—</span>`}</td>
             <td class="num">${x.fc2 != null && x.fc2 > 0 ? `<span class="n">${K1(x.fc2)}</span>` : `<span class="dash">—</span>`}</td></tr>`;
