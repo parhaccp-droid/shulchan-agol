@@ -347,7 +347,9 @@ if (typeof registerModule === "function") (() => {
     .l-net .v{font-size:9mm}.l-txt{font-size:2.45mm;line-height:1.3}.l-bc{margin-top:auto;text-align:center}
     .l-bc svg{width:100%;height:16mm;display:block}.l-hri{font-family:"IBM Plex Mono",monospace;font-size:2.55mm;direction:ltr;margin-top:.6mm}`;
   /* ---- הגדרות הדפסה: חלון הדפסה של הדפדפן / מדפסת תוויות דרך החנות (ZPL); גודל 100×150 או 99×80 ---- */
-  const PR = {cfg: () => Object.assign({mode: "browser", size: "99x80", rotate: false}, LS.get("print", {}))};
+  // rotate = סיבוב המדבקה במעלות עם כיוון השעון: 0 / 90 / 180 / 270 (פעם true = 90)
+  const PR = {cfg: () => { const c = Object.assign({mode: "browser", size: "99x80", rotate: 0}, LS.get("print", {}));
+                           c.rotate = c.rotate === true ? 90 : ([0, 90, 180, 270].includes(+c.rotate) ? +c.rotate : 0); return c; }};
   const SIZES = {"100x150": [100, 150], "99x80": [99, 80]};
 
   // המדבקה כתמונה בנקודות המדפסת (8 נק'/מ"מ = 203dpi): אותה תמונה לתצוגה, לחלון ההדפסה ול-ZPL
@@ -524,7 +526,13 @@ if (typeof registerModule === "function") (() => {
     font(400, small ? 22 : 24, MONO); tC(hri, W / 2, hriY, CW, false);
     return cv;
   }
-  function rotated(cv) {   // מדבקה שנכנסת למדפסת לרוחב
+  function rotated(cv, deg = 90) {   // סיבוב המדבקה לכיוון שהמדפסת מוציאה (אפי 15/12: לכל הכיוונים)
+    if (!deg) return cv;
+    if (deg !== 90) { const o = document.createElement("canvas"), side = deg === 180;
+      o.width = side ? cv.width : cv.height; o.height = side ? cv.height : cv.width;
+      const x = o.getContext("2d");
+      if (side) { x.translate(o.width, o.height); x.rotate(Math.PI); } else { x.translate(0, o.height); x.rotate(-Math.PI / 2); }
+      x.drawImage(cv, 0, 0); return o; }
     const o = document.createElement("canvas"); o.width = cv.height; o.height = cv.width;
     const x = o.getContext("2d"); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(cv, 0, 0); return o;
   }
@@ -564,7 +572,7 @@ if (typeof registerModule === "function") (() => {
     for (let i = 0; i < d.length; i += 4) { const v = d[i + 3] < 128 ? 255 : (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < thr ? 0 : 255); d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
     x.putImageData(im, 0, 0); return cv;
   }
-  async function labelImage(L) { const c = PR.cfg(); const cv = bw(await labelCanvas(L, c.size)); return c.rotate ? rotated(cv) : cv; }
+  async function labelImage(L) { const c = PR.cfg(); const cv = bw(await labelCanvas(L, c.size)); return c.rotate ? rotated(cv, c.rotate) : cv; }
   function printFrame(html, css) {
     let f = document.getElementById("crt-print");
     if (!f) { f = document.createElement("iframe"); f.id = "crt-print"; f.style.cssText = "position:fixed;width:0;height:0;border:0;left:-10px"; document.body.appendChild(f); }
@@ -607,7 +615,7 @@ if (typeof registerModule === "function") (() => {
     }
     if (c.size === "100x150" && !c.rotate)
       return printFrame(labelHtml(L), LABEL_CSS), true;
-    const [w, h] = SIZES[c.size] || SIZES["99x80"], [pw, ph] = c.rotate ? [h, w] : [w, h];
+    const [w, h] = SIZES[c.size] || SIZES["99x80"], [pw, ph] = c.rotate === 90 || c.rotate === 270 ? [h, w] : [w, h];
     const src = (await labelImage(Object.assign({}, L, {bwr: 1}))).toDataURL("image/png");
     printFrame(`<img src="${src}" alt="">`, `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
     return true;
@@ -1326,7 +1334,7 @@ if (typeof registerModule === "function") (() => {
           <option value="net" ${pc.mode === "net" ? "selected" : ""}>${esc(T("מדפסת תוויות דרך החנות"))}</option></select></label>
         <div class="mut" id="crt-zbs"></div>
         <label>${esc(T("גודל מדבקה"))} <select id="crt-psz">${Object.keys(SIZES).map(k => `<option value="${k}" ${pc.size === k ? "selected" : ""}>${SIZES[k][0]}×${SIZES[k][1]} ${esc(T("מ\"מ"))}</option>`).join("")}</select></label>
-        <label><input type="checkbox" id="crt-prot" ${pc.rotate ? "checked" : ""}> ${esc(T("המדבקה יוצאת לרוחב (סיבוב)"))}</label>
+        <label>${esc(T("סיבוב המדבקה"))} <select id="crt-prot">${[[0, "בלי סיבוב"], [90, "רבע סיבוב ימינה"], [180, "הפוך (חצי סיבוב)"], [270, "רבע סיבוב שמאלה"]].map(([d, t]) => `<option value="${d}" ${pc.rotate === d ? "selected" : ""}>${esc(T(t))}</option>`).join("")}</select></label>
         <button class="btn" id="crt-ptest">${esc(T("הדפסת ניסיון"))}</button></div>
       <div class="crt-prev"><img id="crt-pimg" alt=""></div>
       <details><summary>${esc(T("הגדרות תקשורת (טכנאי)"))}</summary>
@@ -1371,7 +1379,7 @@ if (typeof registerModule === "function") (() => {
     const prev = async () => { const img = $("#crt-pimg"); if (img) img.src = (await labelImage(SAMPLE())).toDataURL("image/png"); };
     const pset = () => { const m = $("#crt-pm").value;
       if (m === "net" && !SC.netCfg().token) { $("#crt-pm").value = "browser"; return say(T("קודם לצמד את העמדה לחנות (למעלה: דרך החנות)")); }
-      LS.set("print", {mode: m, size: $("#crt-psz").value, rotate: $("#crt-prot").checked}); prev(); };
+      LS.set("print", {mode: m, size: $("#crt-psz").value, rotate: +$("#crt-prot").value}); prev(); };
     $("#crt-pm").onchange = pset; $("#crt-psz").onchange = pset; $("#crt-prot").onchange = pset;
     // האם תוכנת זברה מותקנת במחשב הזה
     ZB.device().then(d => { const z = $("#crt-zbs"); if (!z) return;
