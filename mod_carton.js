@@ -355,7 +355,7 @@ if (typeof registerModule === "function") (() => {
   // והעיגולים מכוסים בשחור (כמו שהמכונה עושה למוצר בלי סימון). תיבות בנקודות (8 לכל מ"מ), לפי packer_012_ALL.
   const ROLL = {name: [186, 18, 592, 122], sub: [186, 142, 592, 40], qr: [186, 195, 115, 120], dates: [311, 195, 122, 120],
                 info: [186, 326, 247, 299], net: [445, 195, 333, 274], code: [445, 479, 160, 146], kosher: [611, 479, 167, 146],
-                cover: [[20, 139, 157, 141], [20, 282, 157, 141]]};
+                cover: [[20, 139, 157, 141], [20, 282, 157, 141]], coverKey: ["נתרן", "שומן רווי"]};
   async function rollCanvas(L) {
     const W = 792, H = 640, HEB = '"IBM Plex Sans Hebrew", Arial, sans-serif', MONO = '"IBM Plex Mono", "Courier New", monospace';
     try { await Promise.all([`700 40px ${HEB}`, `400 20px ${HEB}`, `700 40px ${MONO}`].map(f => document.fonts.load(f))); } catch (e) { /* גופן חלופי */ }
@@ -369,15 +369,22 @@ if (typeof registerModule === "function") (() => {
       String(s).split(/\s+/).forEach(wd => { const t = line ? line + " " + wd : wd; if (x.measureText(t).width > mw && line) { out.push(line); line = wd; } else line = t; });
       if (line) out.push(line); return out; };
     const P = 8;   // ריווח פנימי בתיבה
-    ROLL.cover.forEach(([a, b, w, h]) => x.fillRect(a, b, w, h));
-    // שם המוצר: שורה אחת גדולה, ואם ארוך – שתי שורות
+    // הסמל האדום (0214): העיגול נשאר פתוח רק כשהמוצר "גבוה" בו (המתכון / הערכים בכרטיס). בלי מידע – מכוסה כמו קודם.
+    const red = Array.isArray(L.red) ? L.red : [];
+    ROLL.cover.forEach(([a, b, w, h], i) => { if (!red.includes(ROLL.coverKey[i])) x.fillRect(a, b, w, h); });
+    // שם המוצר: הכי גדול שנכנס בתיבה (קריא מרחוק במקפיא) – שורה אחת, ואם ארוך – שתי שורות
     { const [bx, by, bw, bh] = ROLL.name, name = String(L.name || ""), mw = bw - 2 * P;
-      const p = fitPx(name, 700, 62, 40, mw);
-      if (x.measureText(name).width <= mw) txt(name, bx + bw - P, by + bh / 2 + p * 0.36, "right", mw);
-      else { font(700, 44); const ls = wrap(name, mw).slice(0, 2); ls.forEach((s, i) => txt(s, bx + bw - P, by + 50 + i * 52, "right", mw)); } }
-    // מתחת לקו: קוד + אצווה
-    { const [bx, by, bw] = ROLL.sub; font(400, 22);
-      txt(`קוד ${L.plu}${L.batch ? "   ·   אצווה " + L.batch : ""}`, bx + bw - P, by + 28, "right", bw - 2 * P); }
+      const one = fitPx(name, 700, 104, 20, mw);
+      if (one >= 58) txt(name, bx + bw - P, by + bh / 2 + one * 0.36, "right", mw);
+      else { let p = 56, ls; for (; p >= 30; p -= 2) { font(700, p); ls = wrap(name, mw); if (ls.length <= 2 && ls.every(s => x.measureText(s).width <= mw)) break; }
+             const lh = p * 1.05, y0 = by + (bh - 2 * lh) / 2 + p * 0.85;
+             ls.slice(0, 2).forEach((s, i) => txt(s, bx + bw - P, y0 + i * lh, "right", mw)); } }
+    // מתחת לקו: קוד · וריאציה (מודגש) · אצווה
+    { const [bx, by, bw] = ROLL.sub, R = bx + bw - P, mw = bw - 2 * P;
+      const rest = `קוד ${L.plu}${L.batch ? "   ·   אצווה " + L.batch : ""}`;
+      if (L.spec) { fitPx(String(L.spec), 700, 28, 16, mw * 0.6); const sw = Math.min(mw * 0.6, x.measureText(String(L.spec)).width);
+                    txt(String(L.spec), R, by + 29, "right", mw * 0.6); font(400, 22); txt("   ·   " + rest, R - sw, by + 29, "right", mw - sw); }
+      else { font(400, 22); txt(rest, R, by + 28, "right", mw); } }
     // QR: הברקוד המלא של הקרטון (ייצור, תוקף, משקל, קוד מוצר, מספר קרטון)
     { const [bx, by, bw, bh] = ROLL.qr, q = qrMatrix(L.barcode), n = q.length, m = Math.floor(Math.min(bw, bh) - 12) / n | 0 || 1;
       const ox = bx + Math.round((bw - n * m) / 2), oy = by + Math.round((bh - n * m) / 2);
@@ -407,12 +414,24 @@ if (typeof registerModule === "function") (() => {
     { const [bx, by, bw, bh] = ROLL.info, R = bx + bw - P, mw = bw - 2 * P;
       const frozen = /קפוא|frozen/i.test((L.storage || "") + " " + (L.storage_text || "") + " " + (L.name || ""));
       let y = by + P;
-      if (frozen) { x.fillRect(bx + P, y, mw, 44); x.fillStyle = "#fff"; font(700, 30); txt("מוצר קפוא", bx + bw / 2, y + 33, "center", mw - 8); x.fillStyle = "#000"; y += 56; }
+      // הכותרת בפס שחור: השם השני של המוצר כמו על המגש ("מוצר בשר בקר טחון קפוא מתובל"); אין – "מוצר קפוא" לקפוא
+      const head = String(L.name2 || "").trim() || (frozen ? "מוצר קפוא" : "");
+      if (head) {
+        const hp = fitPx(head, 700, 30, 19, mw - 12);
+        let hl = [head], hh = 44;
+        if (x.measureText(head).width > mw - 12) { font(700, 24); hl = wrap(head, mw - 12).slice(0, 2); hh = 64; }
+        x.fillRect(bx + P, y, mw, hh); x.fillStyle = "#fff";
+        if (hl.length === 1) { font(700, hp); txt(head, bx + bw / 2, y + 22 + hp * 0.36, "center", mw - 12); }
+        else hl.forEach((s, i) => txt(s, bx + bw / 2, y + 27 + i * 28, "center", mw - 12));
+        x.fillStyle = "#000"; y += hh + 12;
+      }
       // המלל של המוצר כמו על המגש (רכיבים, אחסון, אזהרות) – הכי גדול שנכנס בתיבה; אין → הוראת האחסון מהכרטיס
       const iso2 = s => String(s).replace(/-?\d+(?:[.,–-]\d+)?\s*°C/g, m => "⁦" + m + "⁩");   // טמפרטורה משמאל לימין
       let paras = (L.reg || []).filter(Boolean).map(iso2);
       if (!paras.length) { const st = L.storage_text || (frozen ? "לשמור בהקפאה -18°C עד השימוש. אין להפשיר ולהקפיא שנית." : ""); if (st) paras = [iso2(st)]; }
-      const makerPx = 15, makerLines = L.maker ? (font(400, makerPx), wrap(L.maker, mw).slice(0, 2)) : [];
+      // השורה התחתונה: ההודעות המיוחדות של המוצר ("הוכשר והומלח כדין"). היצרן כבר מודפס בגליל – לא חוזרים עליו
+      const notes = (Array.isArray(L.notes) ? L.notes : []).filter(Boolean).join(" ");
+      const makerPx = 17, makerLines = notes ? (font(700, makerPx), wrap(notes, mw).slice(0, 2)) : [];
       const room = by + bh - P - y - makerLines.length * (makerPx + 4) - (makerLines.length ? 6 : 0);
       let px = 21, lay = [];
       for (; px >= 10; px--) {
@@ -422,13 +441,17 @@ if (typeof registerModule === "function") (() => {
       }
       font(px >= 16 ? 700 : 400, px);
       lay.forEach(s => { if (s) { txt(s, R, y + px, "right", mw); y += px + 4; } else y += 4; });
-      if (makerLines.length) { font(400, makerPx); let my = by + bh - P - makerLines.length * (makerPx + 4) + makerPx; makerLines.forEach(s => { txt(s, R, my, "right", mw); my += makerPx + 4; }); } }
+      if (makerLines.length) { font(700, makerPx); let my = by + bh - P - makerLines.length * (makerPx + 4) + makerPx; makerLines.forEach(s => { txt(s, R, my, "right", mw); my += makerPx + 4; }); } }
     // קוד מוצר בגדול
     { const [bx, by, bw, bh] = ROLL.code, cx = bx + bw / 2;
       font(400, 18); txt("קוד מוצר", cx, by + 26, "center", bw - 8);
       fitPx(String(L.plu), 700, 56, 24, bw - 16, MONO); txt(String(L.plu), cx, by + bh / 2 + 34, "center", bw - 16, false); }
-    // כשרות
-    if (L.kosher) { const [bx, by, bw, bh] = ROLL.kosher, cx = bx + bw / 2, p = fitPx(L.kosher, 700, 48, 20, bw - 50);
+    // כשרות: לוגו הרבנות (0214, כמו על המגש); אין לוגו – המילה במסגרת
+    const logo = L.kosher && L.kosher_logo ? await new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = L.kosher_logo; }) : null;
+    if (logo) { const [bx, by, bw, bh] = ROLL.kosher, s = Math.min((bw - 14) / logo.width, (bh - 14) / logo.height);
+      const w = logo.width * s, h = logo.height * s; x.imageSmoothingEnabled = true;
+      x.drawImage(logo, bx + (bw - w) / 2, by + (bh - h) / 2, w, h); }
+    else if (L.kosher) { const [bx, by, bw, bh] = ROLL.kosher, cx = bx + bw / 2, p = fitPx(L.kosher, 700, 48, 20, bw - 50);
       const tw = x.measureText(L.kosher).width + 30, th = p + 26;
       x.lineWidth = 4; x.strokeRect(cx - tw / 2, by + (bh - th) / 2, tw, th); txt(L.kosher, cx, by + (bh + p * 0.72) / 2, "center", bw - 50); }
     return cv;
@@ -552,17 +575,24 @@ if (typeof registerModule === "function") (() => {
     produced_on: iso(new Date()), expires_on: addDays(iso(new Date()), 5), net_g: 12345, tray_n: 12, serial: 1,
     maker: "יצרן: " + (STORE.name || "החנות"), barcode: localBarcode(null, 123, iso(new Date()), addDays(iso(new Date()), 5), 12345, 1)});
   // המלל הרגולטורי של המוצר (כמו על המגש במכונת האריזה) – 0212 carton_reg_texts; נשמר במכשיר להדפסה בלי רשת
+  // 0214: {texts, notes (הודעות מיוחדות 2/3 – "הוכשר והומלח כדין"), name2 (השם השני – "מוצר בשר בקר טחון קפוא מתובל")}
   async function regTexts(plu) {
-    try { const r = await rpc("carton_reg_texts", {p_store: S(), p_plu: plu}); const t = (r && r.texts) || []; LS.set("reg_" + plu, t); return t; }
-    catch (e) { return LS.get("reg_" + plu, []); }
+    try { const r = await rpc("carton_reg_texts", {p_store: S(), p_plu: plu});
+          const o = {texts: (r && r.texts) || [], notes: (r && r.notes) || [], name2: (r && r.name2) || ""}; LS.set("reg2_" + plu, o); return o; }
+    catch (e) { return LS.get("reg2_" + plu, null) || {texts: LS.get("reg_" + plu, []), notes: [], name2: ""}; }
   }
+  // לוגו הכשרות (0214 carton_logos) – נשמר במכשיר לפי המילה, גם להדפסה חוזרת ובלי רשת
+  const kosherLogo = (k, png) => { if (!k) return null; if (png) LS.set("logo_" + k, png); return png || LS.get("logo_" + k, null); };
   function labelFrom(c, info) {
     const s = (c && c.label) || {};
-    return Object.assign({store: STORE.name || "", maker: s.maker || ("יצרן: " + (STORE.name || "")), kosher: info && info.kosher,
+    const L = Object.assign({store: STORE.name || "", maker: s.maker || ("יצרן: " + (STORE.name || "")), kosher: info && info.kosher,
                           storage: info && info.storage, storage_text: info && info.storage_text, batch: info && info.batch && info.batch.batch_no,
-                          reg: (info && info.reg) || []},
+                          reg: (info && info.reg) || [], notes: (info && info.notes) || [], name2: (info && info.name2) || "",
+                          red: info && info.red ? info.red.red : undefined, spec: info && info.spec && info.spec.name},
                          s, {barcode: c.barcode, serial: c.serial, plu: c.plu, name: c.name, net_g: c.net_g, tray_n: c.tray_n,
                              produced_on: c.produced_on, expires_on: c.expires_on});
+    L.kosher_logo = kosherLogo(L.kosher, info && info.kosher_logo);
+    return L;
   }
 
   /* =================================================================================
@@ -632,16 +662,26 @@ if (typeof registerModule === "function") (() => {
     const fixed = ["729"];
     if (/^(01|11)\d{20,}/.test(d) && d.length >= 30) return {carton: raw};
     if (d.length === 13 && d[0] === "2") return {plu: +d.slice(1, 7)};
-    if (d.length === 13 && fixed.some(p => d.startsWith(p))) return {plu: +d.slice(6, 12), ean: d};
+    if (d.length === 13 && fixed.some(p => d.startsWith(p))) return {plu: +d.slice(7), ean: d};   // 7290003702459 → 702459 (6 הספרות האחרונות, כמו pos.fixed_prefixes)
     if (d.length >= 1 && d.length <= 8 && d === String(raw).trim()) return {plu: +d};
     return {q: String(raw || "").trim()};
   }
   let PROD = null;
   async function products() {
     if (PROD) return PROD;
-    try { const p = await loadProducts(); PROD = p.map(x => ({plu: +x.plu, name: pname(x), barcode: x.barcode})); } catch (e) { PROD = []; }
+    try {
+      const p = (await loadProducts()).map(x => ({plu: +x.plu, name: pname(x), barcode: x.barcode}));
+      // אותו מוצר פעמיים (אפי 15/12): הקופה מייצאת גם ברקוד קבוע (7290003702459) כמוצר נפרד מהקוד (702459) – מציגים רק את הקוד
+      const codes = new Set(p.map(x => x.plu));
+      PROD = p.filter(x => { const s = String(x.plu); return !(s.length === 13 && s.startsWith("72") && codes.has(+s.slice(7))); });
+    } catch (e) { PROD = []; }
     return PROD;
   }
+  // תמונות המוצרים מהקטלוג (0214 carton_images) – לאריחים ולמסך המוצר; נשמרות במכשיר
+  let IMGS = LS.get("imgs", {});
+  async function loadImages() { try { IMGS = await rpc("carton_images", {p_store: S()}) || {}; LS.set("imgs", IMGS); } catch (e) { /* השמורות */ } }
+  const imgOf = plu => IMGS[String(plu)] || null;
+  const thumb = plu => imgOf(plu) ? `<img class="crt-th" src="${esc(imgOf(plu))}" alt="" loading="lazy">` : "";
 
   /* =================================================================================
      מסך העמדה – הכול במסך אחד (אפי 04/12):
@@ -679,17 +719,18 @@ if (typeof registerModule === "function") (() => {
             last: null, waitEmpty: false, lastNet: 0};
   }
 
-  async function stationView(plu) {
+  async function stationView(plu, plan) {
     const v = $("#v");
     if (!HOME || !v.querySelector(".crt-st")) v.innerHTML = `<p class="state wait">${esc(T("טוען…"))}</p>`;
     if (!HOME) {
       try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-      ensureBlock(); flushQueue();
+      ensureBlock(); flushQueue(); loadImages().then(() => { const q = $("#crt-q"); if (!F && $("#crt-main") && !(q && q.value)) drawMain(); });
     }
     if (plu) {
-      let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-      info.reg = await regTexts(+plu);
-      if (F && F.plu === +plu) F.info = info; else F = newF(info);
+      let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu, p_plan: plan || null}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+      const rg = await regTexts(+plu); info.reg = rg.texts; info.notes = rg.notes; info.name2 = rg.name2;
+      kosherLogo(info.kosher, info.kosher_logo);
+      if (F && F.plu === +plu && (F.plan || null) === (plan || null)) F.info = info; else { F = newF(info); F.plan = plan || null; }
     } else F = null;
     v.innerHTML = `<div class="crt crt-st">
       <div class="crt-who" id="crt-who"></div>
@@ -765,7 +806,10 @@ if (typeof registerModule === "function") (() => {
     const fc = $("#crt-fc");
     if (fc && F) {
       const p = F.info.pending || {}, packing = !F.waitEmpty && c != null && c > 20;
-      if (!p.mode || p.mode === "none") fc.innerHTML = `<b class="ok-t">${esc(T("נארז כולו ✓"))}</b>`;
+      if (p.mode === "plan") {
+        const kgLeft = Math.max(0, p.kg * 1000 - (packing && net > 0 ? net : 0));
+        fc.innerHTML = `<b class="num">${kg3(kgLeft)}</b> ${esc(T("ק\"ג"))}<div class="mut sm">${esc(T("מתוך {0} ק\"ג שיוצרו", [kg3(p.made_kg * 1000)]))}</div>`;
+      } else if (!p.mode || p.mode === "none") fc.innerHTML = `<b class="ok-t">${esc(T("נארז כולו ✓"))}</b>`;
       else {
         const nLeft = Math.max(0, p.n - (packing ? (F.tray_n || 0) : 0));
         const kgLeft = Math.max(0, p.kg * 1000 - (packing && net > 0 ? net : 0));
@@ -806,8 +850,10 @@ if (typeof registerModule === "function") (() => {
            <button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`
         : `<span class="bad-t">${esc(T("משקל מגש ריק לא ידוע"))}${tr.tray_name ? ` (<span data-noi18n>${esc(tr.tray_name)}</span>)` : ""} – ${esc(T("הנטו כולל את המגשים"))}</span>
            <button class="btn amber" id="crt-tw">${esc(T("שקול מגש ריק"))}</button><button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`;
-    box.innerHTML = `
+    const pimg = i.img || imgOf(F.plu);
+    box.innerHTML = `<div class="crt-pgrid ${pimg ? "" : "noimg"}">${pimg ? `<img class="crt-pimg" src="${esc(pimg)}" alt="">` : ""}<div class="crt-pbody">
       <div class="crt-prod"><h2 data-noi18n>${esc(i.name)}</h2><span class="num mut">${F.plu}</span>
+        ${i.spec ? `<span class="pill crt-spec">${esc(T("וריאציה"))}: <b data-noi18n>${esc(i.spec.name)}</b></span>` : ""}
         ${i.kosher ? `<span class="pill">${esc(i.kosher)}</span>` : ""}${i.storage ? `<span class="pill">${esc(i.storage)}</span>` : ""}
         ${i.batch ? `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(i.batch.batch_no)}</span></span>` : ""}
         <a class="btn ghost crt-other" href="#carton">${esc(T("מוצר אחר"))}</a></div>
@@ -820,7 +866,7 @@ if (typeof registerModule === "function") (() => {
           <div class="mut sm">${esc(d.expires ? srcText(d.src.expires) : T("חובה – אין ימי תוקף בכרטיס המוצר"))}</div></div>
       </div>
       <button class="btn amber huge" id="crt-print-b" disabled>${esc(T("הדפס מדבקה"))}</button>
-      <div class="crt-hint mut" id="crt-ph"></div>`;
+      <div class="crt-hint mut" id="crt-ph"></div></div></div>`;
     box.querySelectorAll(".crt-date").forEach(b => b.onclick = () => pickDate(b.dataset.k));
     const nt = $("#crt-nt"); if (nt) nt.onclick = () => { F.no_trays = true; F.tray_n = null; F.tray_src = "none"; drawTop(); drawMain(); tick(); };
     const wt = $("#crt-wt"); if (wt) wt.onclick = () => { F.no_trays = false; F.tray_src = null; drawTop(); drawMain(); tick(); };
@@ -836,7 +882,9 @@ if (typeof registerModule === "function") (() => {
   }
   async function drawPick(box) {
     const q = LS.get("queue", []);
-    const tile = (p, extra) => `<button class="crt-tile" data-plu="${p.plu}"><b data-noi18n>${esc(p.name || p.plu)}</b><span class="num mut">${p.plu}</span>${extra || ""}</button>`;
+    const tile = (p, extra) => `<button class="crt-tile" data-plu="${p.plu}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b><span class="num mut">${p.plu}</span>${extra || ""}</button>`;
+    // 0214 (אפי 15/12): קודם מה שיוצר בימים האחרונים ועוד לא נארז בקרטונים – עם הווריאציה, יום הייצור והיתרה
+    const made = (HOME.produced || []).map(prodTile);
     const pend = HOME.pending.map(p => tile(p, `<span class="crt-pend">${esc(T("ממתין"))}: <span class="num">${p.mode === "trays" ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</span>${p.old_n ? ` · <span class="mut">${esc(T("כולל מאתמול"))}</span>` : ""}</span>`));
     const seen = new Set(HOME.pending.map(p => p.plu));
     const bat = HOME.batches.filter(b => !seen.has(b.plu) && (seen.add(b.plu), true)).map(b => tile(b, `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(b.batch_no)}</span></span>`));
@@ -845,6 +893,7 @@ if (typeof registerModule === "function") (() => {
       <form id="crt-f" class="crt-search"><input id="crt-q" autocomplete="off" placeholder="${esc(T("סרוק מגש / קוד / שם מוצר"))}"><button class="btn">${esc(T("חפש"))}</button></form>
       <div id="crt-res"></div>
       ${q.length ? `<p class="state wait">${esc(T("{0} קרטונים ממתינים לשליחה (בלי רשת)", [q.length]))} <button class="btn ghost" id="crt-fl">${esc(T("שלח עכשיו"))}</button></p>` : ""}
+      ${made.length ? `<h3>${esc(T("יוצר ומחכה לקרטונים"))}</h3><div class="crt-tiles">${made.join("")}</div>` : ""}
       ${pend.length ? `<h3>${esc(T("ממתין לאריזה"))}</h3><div class="crt-tiles">${pend.join("")}</div>` : ""}
       ${bat.length ? `<h3>${esc(T("נארזו היום"))}</h3><div class="crt-tiles">${bat.join("")}</div>` : ""}
       ${rec.length ? `<h3>${esc(T("אחרונים בעמדה"))}</h3><div class="crt-tiles">${rec.join("")}</div>` : ""}
@@ -852,22 +901,39 @@ if (typeof registerModule === "function") (() => {
     const inp = box.querySelector("#crt-q"); setTimeout(() => inp.focus(), 50);
     box.querySelector("#crt-f").onsubmit = async e => { e.preventDefault(); await onInput(inp.value); inp.select(); };
     inp.oninput = () => { if (!/^\d+$/.test(inp.value.trim()) && inp.value.trim().length >= 2) search(inp.value.trim()); };
-    box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu));
+    box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
+  }
+  function prodTile(p) {
+    return `<button class="crt-tile crt-made" data-plu="${p.plu}" data-plan="${esc(p.plan_id)}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b>
+      ${p.spec ? `<span class="crt-spec" data-noi18n>${esc(p.spec)}</span>` : ""}<span class="num mut">${p.plu}</span>
+      <span class="crt-pend">${esc(T("ייצור"))} <span class="num">${dmy(p.produced).slice(0, 5)}</span> · ${esc(T("נשאר"))} <span class="num">${kg3(p.left_kg * 1000)}</span> ${esc(T("ק\"ג"))}</span></button>`;
   }
   async function search(q) {
     const res = $("#crt-res"); if (!res) return;
     const list = await products();
     const words = q.split(/\s+/).filter(Boolean);
-    const hits = list.filter(p => words.every(w => (p.name || "").includes(w) || String(p.plu).startsWith(w))).slice(0, 12);
-    res.innerHTML = hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}"><b data-noi18n>${esc(p.name)}</b><span class="num mut">${p.plu}</span></button>`).join("")}</div>`
-                                : `<p class="mut">${esc(T("לא נמצא – לנסות חלק מהשם או את הקוד"))}</p>`;
-    res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu));
+    const hit = (name, plu, spec) => words.every(w => (name || "").includes(w) || (spec || "").includes(w) || String(plu).startsWith(w));
+    // קודם מה שיוצר ומחכה לקרטונים (עם הווריאציה), אחר כך כל המוצרים
+    const made = (HOME && HOME.produced || []).filter(p => hit(p.name, p.plu, p.spec));
+    const hits = list.filter(p => hit(p.name, p.plu)).slice(0, 12);
+    res.innerHTML = made.length || hits.length
+      ? `${made.length ? `<div class="crt-tiles">${made.map(prodTile).join("")}</div>` : ""}
+         ${hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b><span class="num mut">${p.plu}</span></button>`).join("")}</div>` : ""}`
+      : `<p class="mut">${esc(T("לא נמצא – לנסות חלק מהשם או את הקוד"))}</p>`;
+    res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
   }
   async function onInput(raw) {
     const c = codeOf(raw);
     if (c.carton) { LS.set("outscan", raw); location.hash = "#carton:out"; return; }
-    if (c.plu) { location.hash = "#carton:p=" + c.plu; return; }
+    if (c.plu) {
+      // מוצר שיוצר ומחכה לקרטונים – ישר לייצור שלו (יום, תוקף, וריאציה); כמה ייצורים → לבחור
+      const m = (HOME && HOME.produced || []).filter(p => +p.plu === +c.plu);
+      if (m.length === 1) { location.hash = "#carton:p=" + c.plu + "&plan=" + m[0].plan_id; return; }
+      if (m.length > 1) { const res = $("#crt-res"); if (res) { res.innerHTML = `<p class="mut">${esc(T("יש כמה ייצורים של המוצר – לבחור"))}</p><div class="crt-tiles">${m.map(prodTile).join("")}</div>`;
+        res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + "&plan=" + b.dataset.plan)); return; } }
+      location.hash = "#carton:p=" + c.plu; return;
+    }
     if (c.q) search(c.q);
   }
 
@@ -904,22 +970,51 @@ if (typeof registerModule === "function") (() => {
     if (s.startsWith("batch:")) return T("מנה {0}", [s.slice(6)]);
     if (s.startsWith("packer:")) { const p = s.split(":"); return T("מכונת אריזה {0}", [p[1]]) + (p[2] ? ", " + p.slice(2).join(":") : ""); }
     if (s.startsWith("product_days:")) return T("כרטיס המוצר: {0} ימים", [s.split(":")[1]]);
+    if (s.startsWith("plan:")) return T("ייצור {0}", [dmy(s.slice(5))]);
     if (s === "today") return T("היום");
     if (s === "manual") return T("הוזן ידנית");
     return s;
   }
+  /* שינוי תאריך (אפי 15/12): שני התאריכים במסך אחד. משנים ייצור → התוקף זז איתו לפי ימי התוקף של המוצר
+     (המבורגר אנגוס 120 יום: ייצור יום אחד קודם → תוקף יום אחד קודם). תוקף אחר – רק אחרי סימון "תוקף אחר". */
+  const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
   function pickDate(k) {
-    const d = F.dates, cur = d[k] || (k === "expires" ? addDays(d.produced, 1) : HOME.today);
-    openSheet(`<h3>${esc(k === "produced" ? T("תאריך ייצור") : T("לשימוש עד"))}</h3>
-      <div class="crt-dpick"><button class="btn ghost sq" data-n="-1">−1</button><input type="date" id="crt-di" value="${cur}" class="num">
-        <button class="btn ghost sq" data-n="1">+1</button></div>
-      ${k === "expires" ? `<div class="crt-quick">${[1, 2, 3, 7, 30, 90, 180, 365].map(n => `<button class="btn ghost" data-a="${n}">+${n}</button>`).join("")}</div>
-        <p class="mut">${esc(T("+ימים מתאריך הייצור"))}</p>` : ""}
+    const d = F.dates, info = F.info.dates || {};
+    let prod = d.produced || HOME.today;
+    const span = info.days > 0 ? +info.days : (d.expires && d.produced ? daysBetween(d.produced, d.expires) : null);
+    let exp = d.expires || (span != null ? addDays(prod, span) : null);
+    let own = span == null || (d.expires && daysBetween(prod, d.expires) !== span);
+    openSheet(`<h3>${esc(T("תאריכים"))}</h3>
+      <div class="crt-d2">
+        <div class="crt-dbox"><div class="mut">${esc(T("תאריך ייצור"))}</div><div class="num crt-dbig" id="crt-dpv"></div>
+          <div class="crt-dpick"><button class="btn ghost sq" data-p="-1">−1</button><input type="date" id="crt-dp" class="num"><button class="btn ghost sq" data-p="1">+1</button></div></div>
+        <div class="crt-dbox" id="crt-deb"><div class="mut">${esc(T("לשימוש עד"))}</div><div class="num crt-dbig" id="crt-dev"></div>
+          <div class="mut sm" id="crt-dew"></div>
+          <div class="crt-dpick" id="crt-dei"><button class="btn ghost sq" data-e="-1">−1</button><input type="date" id="crt-de" class="num"><button class="btn ghost sq" data-e="1">+1</button></div></div>
+      </div>
+      ${span != null ? `<label class="crt-own"><input type="checkbox" id="crt-down"> ${esc(T("תוקף אחר (לא {0} ימים מהייצור)", [span]))}</label>` : ""}
       <button class="btn amber crt-lg" id="crt-ds">${esc(T("שמור"))}</button>`);
-    const inp = $("#crt-di");
-    $$("#sheet [data-n]").forEach(b => b.onclick = () => (inp.value = addDays(inp.value || cur, +b.dataset.n)));
-    $$("#sheet [data-a]").forEach(b => b.onclick = () => (inp.value = addDays(d.produced, +b.dataset.a)));
-    $("#crt-ds").onclick = () => { if (!inp.value) return; d[k] = inp.value; d.src[k] = "manual"; closeSheet(); drawMain(); tick(); };
+    const ip = $("#crt-dp"), ie = $("#crt-de"), cb = $("#crt-down");
+    const draw = () => {
+      if (!own && span != null) exp = addDays(prod, span);
+      ip.value = prod; ie.value = exp || ""; $("#crt-dpv").textContent = dmy(prod); $("#crt-dev").textContent = exp ? dmy(exp) : "—";
+      $("#crt-dew").textContent = !own && span != null ? T("{0} ימים מהייצור – זז לבד", [span]) : T("נקבע ידנית");
+      $("#crt-dei").hidden = !own; $("#crt-deb").classList.toggle("off", !own); if (cb) cb.checked = own;
+    };
+    $$("#sheet [data-p]").forEach(b => b.onclick = () => { prod = addDays(prod, +b.dataset.p); draw(); });
+    $$("#sheet [data-e]").forEach(b => b.onclick = () => { exp = addDays(exp || prod, +b.dataset.e); draw(); });
+    ip.onchange = () => { if (ip.value) prod = ip.value; draw(); };
+    ie.onchange = () => { if (ie.value) exp = ie.value; draw(); };
+    if (cb) cb.onchange = () => { own = cb.checked; draw(); };
+    draw();
+    $("#crt-ds").onclick = () => {
+      if (!prod || !exp) return say(T("חסר תאריך"));
+      if (exp < prod) return say(T("התוקף לפני תאריך הייצור"));
+      if (prod !== d.produced) { d.produced = prod; d.src.produced = "manual"; }
+      if (exp !== d.expires) { d.expires = exp; d.src.expires = own ? "manual" : "product_days:" + span; }
+      closeSheet(); drawMain(); tick();
+    };
+    void k;
   }
   async function doPrint() {
     if (mustPacker() && !packer()) return pickPacker(() => doPrint());
@@ -927,7 +1022,9 @@ if (typeof registerModule === "function") (() => {
     const btn = $("#crt-print-b"); if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = T("מדפיס…"); }
     const d = F.dates, info = F.info, b = bottom(), net = Math.round(productNet());
     const label = {store: STORE.name || "", maker: "יצרן: " + (STORE.name || ""), kosher: info.kosher, storage: info.storage,
-                   storage_text: info.storage_text, batch: info.batch && info.batch.batch_no, reg: info.reg || []};
+                   storage_text: info.storage_text, batch: info.batch && info.batch.batch_no, reg: info.reg || [],
+                   notes: info.notes || [], name2: info.name2 || "", red: (info.red && info.red.red) || [],
+                   spec: (info.spec && info.spec.name) || null, plan_id: (info.plan && info.plan.plan_id) || null};
     if (pk) { label.packer_id = pk.id; label.packer_name = pk.name; }
     const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
                   tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
@@ -936,7 +1033,9 @@ if (typeof registerModule === "function") (() => {
     let carton;
     try {
       const res = await rpc("carton_create", {p_store: S(), p_json: json});
-      carton = res.carton; F.info.pending = res.pending;
+      carton = res.carton;
+      // מה שיוצר (תוכנית הייצור): הצפי = מה שיוצר פחות הקרטונים, לא מדבקות המכונה
+      F.info.pending = F.info.plan ? Object.assign({}, F.info.pending, {kg: Math.max(0, +F.info.pending.kg - net / 1000)}) : res.pending;
     } catch (e) {
       if (!/fetch|network|Failed|offline/i.test(e.message)) { say(e.message); if (btn) { btn.dataset.busy = ""; btn.textContent = T("הדפס מדבקה"); printState(); } return; }
       // בלי רשת: מספר מהבלוק של העמדה, הדפסה עכשיו, קליטה כשהרשת חוזרת
@@ -960,7 +1059,7 @@ if (typeof registerModule === "function") (() => {
   let OUTLIST = [];
   function outView() {
     const v = $("#v");
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("יציאת קרטון"))}</h2></div>
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu + (F.plan ? "&plan=" + F.plan : "") : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("יציאת קרטון"))}</h2></div>
       <form id="crt-of" class="crt-search"><input id="crt-oq" autocomplete="off" placeholder="${esc(T("סרוק את מדבקת הקרטון"))}"><button class="btn">${esc(T("חפש"))}</button></form>
       <div id="crt-card"></div><div id="crt-ol"></div></div>`;
     const inp = $("#crt-oq"); setTimeout(() => inp.focus(), 50);
@@ -1027,20 +1126,21 @@ if (typeof registerModule === "function") (() => {
      ================================================================================= */
   async function dayView() {
     const v = $("#v");
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("קרטוני היום"))}</h2></div><div id="crt-dl"><p class="state wait">${esc(T("טוען…"))}</p></div></div>`;
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu + (F.plan ? "&plan=" + F.plan : "") : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("קרטוני היום"))}</h2></div><div id="crt-dl"><p class="state wait">${esc(T("טוען…"))}</p></div></div>`;
     if (!HOME) try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { /* */ }
     let rows; try { rows = await rpc("carton_day", {p_store: S(), p_day: null}); } catch (e) { $("#crt-dl").innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
     $("#crt-dl").innerHTML = rows.length ? `<table class="crt-tbl crt-lg">${rows.map(c => `<tr class="${c.status === "cancelled" ? "x" : ""}">
         <td class="num">${String(c.serial).padStart(8, "0")}</td><td data-noi18n>${esc(c.name)}</td><td class="num">${kg3(c.net_g)}</td>
         <td class="num">${dmy(c.expires_on)}</td><td>${esc(stName(c.status))}</td><td class="mut">${esc(c.by_name || "")}</td>
         <td>${c.status !== "cancelled" ? `<button class="btn ghost" data-rp="${c.id}">${esc(T("הדפס שוב"))}</button>` : ""}
-            ${HOME && HOME.admin && c.status === "storage" ? `<button class="btn ghost" data-cx="${c.id}">${esc(T("ביטול"))}</button>` : ""}</td></tr>`).join("")}</table>`
+            ${c.status === "storage" ? `<button class="btn ghost" data-cx="${c.id}">${esc(T("מחיקה"))}</button>` : ""}</td></tr>`).join("")}</table>`
       : `<p class="mut">${esc(T("עוד לא נשקלו קרטונים היום"))}</p>`;
     $$("#crt-dl [data-rp]").forEach(b => b.onclick = async () => {
       try { const r = await rpc("carton_reprint", {p_store: S(), p_id: b.dataset.rp}); const p = await printLabel(labelFrom(r.carton, null)); if (p !== true) say(p); } catch (e) { say(e.message); }
     });
     $$("#crt-dl [data-cx]").forEach(b => b.onclick = async () => {
-      const why = prompt(T("סיבת הביטול (חובה)")); if (!why || why.trim().length < 2) return;
+      // מחיקה לתיקון (אפי 15/12): הקרטון מסומן "בוטל", יורד מהמלאי, ונשאר ברשימה מחוק – לתיעוד
+      const why = prompt(T("למחוק את הקרטון? הוא יירד מהמלאי. מה הסיבה? (למשל: משקל שגוי, מוצר שגוי)")); if (!why || why.trim().length < 2) return;
       try { await rpc("carton_cancel", {p_store: S(), p_id: b.dataset.cx, p_reason: why.trim()}); say(T("הקרטון בוטל")); dayView(); } catch (e) { say(e.message); }
     });
   }
@@ -1055,7 +1155,7 @@ if (typeof registerModule === "function") (() => {
     const p = info.pending, trays = p.mode === "trays";
     const A = [["shop", T("שארית לחנות")], ["keep", T("נשאר במחסן להמשך")], ["waste", T("פסולת")], ["unknown", T("לא ידוע")]];
     const parts = {shop: 0, keep: 0, waste: 0, unknown: 0};
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton:p=${plu}">${esc(T("← חזרה"))}</a>
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton:p=${plu}${F && F.plan && +F.plu === +plu ? "&plan=" + F.plan : ""}">${esc(T("← חזרה"))}</a>
         <h2 data-noi18n>${esc(info.name)}</h2><span class="num mut">${plu}</span></div>
       <h3>${esc(T("סיום אריזה – מה נעשה ביתרה?"))}</h3>
       <div class="crt-pbar">${esc(T("יתרה"))}: <b class="num">${trays ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</b></div>
@@ -1094,7 +1194,7 @@ if (typeof registerModule === "function") (() => {
     const c = SC.cfg(), n = SC.netCfg(), pc = PR.cfg();
     const src = c.mock ? "mock" : c.src === "net" ? "net" : "serial";
     const opt = (list, cur) => (list || []).map(o => `<option value="${esc(o.name)}" ${o.name === cur ? "selected" : ""}>${esc(o.label || o.name)}</option>`).join("");
-    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("ראש השקילה"))}</h2></div>
+    v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu + (F.plan ? "&plan=" + F.plan : "") : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("ראש השקילה"))}</h2></div>
       ${scaleHtml(false)}
       <div class="crt-row crt-src">${[["serial", "כבל למחשב"], ["net", "דרך החנות (רשת)"], ["mock", "משקל הדגמה"]].map(([k, t]) =>
         `<label><input type="radio" name="crt-src" value="${k}" ${src === k ? "checked" : ""}> ${esc(T(t))}</label>`).join("")}</div>
@@ -1184,7 +1284,7 @@ if (typeof registerModule === "function") (() => {
     if (a === "out") return outView();
     if (a === "day") return dayView();
     if (a === "set") return setView();
-    if (a.startsWith("p=")) return stationView(a.slice(2));
+    if (a.startsWith("p=")) { const [p, pl] = a.slice(2).split("&plan="); return stationView(p, pl || null); }
     if (a.startsWith("close=")) return closeProductView(a.slice(6));
     return stationView(null);
   }
