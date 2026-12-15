@@ -740,6 +740,36 @@ if (typeof registerModule === "function") (() => {
   let IMGS = LS.get("imgs", {});
   async function loadImages() { try { IMGS = await rpc("carton_images", {p_store: S()}) || {}; LS.set("imgs", IMGS); } catch (e) { /* השמורות */ } }
   const imgOf = plu => IMGS[String(plu)] || null;
+  /* איך אומרים את שם המוצר בכתב של העובד (0216, אפי 15/12): עובד ששפתו לא עברית רואה מתחת לשם העברי את ההגייה
+     בכתב שלו ("המבורגר אנגוס" → "හම්බුර්ගෙර් අන්ගුස්"). חסר → פונקציית הקצה product-say יוצרת ושומרת לכל הלקוח. */
+  const SAY = {lang: null, map: {}, asked: new Set(), busy: false};
+  const sayLang = () => (window.I18N && I18N.on && I18N.lang && I18N.lang !== "he" ? I18N.lang : null);
+  async function loadSay() {
+    const l = sayLang(); if (!l) { SAY.lang = null; return; }
+    if (SAY.lang !== l) { SAY.lang = l; SAY.map = LS.get("say_" + l, {}); SAY.asked = new Set(); }
+    try { SAY.map = await rpc("carton_say", {p_store: S(), p_lang: l}) || {}; LS.set("say_" + l, SAY.map); } catch (e) { /* השמורות */ }
+  }
+  const sayOf = (plu, name) => { if (!SAY.lang) return null; const m = SAY.map[String(plu)]; return m && m.n === String(name || "").trim() ? m.s : null; };
+  const sayHtml = (plu, name) => { const v = sayOf(plu, name); return v ? `<span class="crt-say" lang="${SAY.lang}" data-noi18n>${esc(v)}</span>` : ""; };
+  // אחרי ציור: מה שמופיע במסך ועוד אין לו הגייה – בקשה אחת (עד 60), ואז ציור מחדש
+  async function askSay(redraw) {
+    const l = SAY.lang; if (!l || SAY.busy) return;
+    const items = [], seen = new Set();
+    $$("[data-say-plu]").forEach(el => { const plu = el.dataset.sayPlu, name = (el.dataset.sayName || "").trim();
+      const k = l + ":" + plu + ":" + name; if (!name || seen.has(k) || SAY.asked.has(k) || sayOf(plu, name)) return; seen.add(k); items.push({plu: +plu, name}); });
+    if (!items.length) return;
+    items.slice(0, 60).forEach(it => SAY.asked.add(l + ":" + it.plu + ":" + it.name));
+    SAY.busy = true;
+    try {
+      const headers = {}; try { const k = sb.rest && sb.rest.headers && sb.rest.headers["x-team-session"]; if (k) headers["x-team-session"] = k; } catch (_) { /* */ }
+      const {data} = await sb.functions.invoke("product-say", {body: {store_id: S(), lang: l, items: items.slice(0, 60)}, headers});
+      if (data && data.ok && data.say && Object.keys(data.say).length && SAY.lang === l) {
+        items.forEach(it => { const v = data.say[String(it.plu)]; if (v) SAY.map[String(it.plu)] = {n: it.name, s: v}; });
+        LS.set("say_" + l, SAY.map); if (redraw) redraw();
+      }
+    } catch (e) { /* בלי הגייה – לא חוסם */ } finally { SAY.busy = false; }
+  }
+  window.addEventListener("sa-lang", async () => { await loadSay(); if ($("#crt-main")) { drawMain(); askSay(drawMain); } });
   const thumb = plu => imgOf(plu) ? `<img class="crt-th" src="${esc(imgOf(plu))}" alt="" loading="lazy">` : "";
 
   /* =================================================================================
@@ -801,6 +831,7 @@ if (typeof registerModule === "function") (() => {
         ${F && F.had ? `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>` : ""}
         <a class="btn ghost" href="#carton:set">${esc(T("ראש השקילה"))}</a></div></div>`;
     drawWho(); drawTop(); drawMain(); applyLang();
+    if (sayLang()) loadSay().then(() => { if ($("#crt-main") && !($("#crt-q") && $("#crt-q").value)) drawMain(); });
     loadStaff().then(() => { drawWho(); if (mustPacker() && !packer() && PACK.staff.length && !$("#sheet .crt-staff")) pickPacker(); });
     if (OFF_TICK) OFF_TICK();
     const off = OFF_TICK = SC.on(() => { if (!$("#crt-top")) { OFF_TICK = null; return off(); } tick(); });
@@ -911,7 +942,7 @@ if (typeof registerModule === "function") (() => {
            <button class="btn amber" id="crt-tw">${esc(T("שקול מגש ריק"))}</button><button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`;
     const pimg = i.img || imgOf(F.plu);
     box.innerHTML = `<div class="crt-pgrid ${pimg ? "" : "noimg"}">${pimg ? `<img class="crt-pimg" src="${esc(pimg)}" alt="">` : ""}<div class="crt-pbody">
-      <div class="crt-prod"><h2 data-noi18n>${esc(i.name)}</h2><span class="num mut">${F.plu}</span>
+      <div class="crt-prod" data-say-plu="${F.plu}" data-say-name="${esc(i.name || "")}"><h2 data-noi18n>${esc(i.name)}</h2>${sayHtml(F.plu, i.name)}<span class="num mut">${F.plu}</span>
         ${i.spec ? `<span class="pill crt-spec">${esc(T("וריאציה"))}: <b data-noi18n>${esc(i.spec.name)}</b>${specType(i.spec) ? " · " + esc(specType(i.spec)) : ""}</span>` : ""}
         ${i.kosher ? `<span class="pill">${esc(i.kosher)}</span>` : ""}${i.storage ? `<span class="pill">${esc(i.storage)}</span>` : ""}
         ${i.batch ? `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(i.batch.batch_no)}</span></span>` : ""}
@@ -938,10 +969,11 @@ if (typeof registerModule === "function") (() => {
       doPrint();
     };
     printState();
+    askSay(() => { const h = $(".crt-prod[data-say-plu]"); if (h && F && !h.querySelector(".crt-say")) { const v = sayHtml(F.plu, F.info.name); if (v) h.querySelector("h2").insertAdjacentHTML("afterend", v); } });
   }
   async function drawPick(box) {
     const q = LS.get("queue", []);
-    const tile = (p, extra) => `<button class="crt-tile" data-plu="${p.plu}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b><span class="num mut">${p.plu}</span>${extra || ""}</button>`;
+    const tile = (p, extra) => `<button class="crt-tile" data-plu="${p.plu}" data-say-plu="${p.plu}" data-say-name="${esc(p.name || "")}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b>${sayHtml(p.plu, p.name)}<span class="num mut">${p.plu}</span>${extra || ""}</button>`;
     // 0214 (אפי 15/12): קודם מה שיוצר בימים האחרונים ועוד לא נארז בקרטונים – עם הווריאציה, יום הייצור והיתרה
     const made = (HOME.produced || []).map(prodTile);
     const pend = HOME.pending.map(p => tile(p, `<span class="crt-pend">${esc(T("ממתין"))}: <span class="num">${p.mode === "trays" ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</span>${p.old_n ? ` · <span class="mut">${esc(T("כולל מאתמול"))}</span>` : ""}</span>`));
@@ -962,6 +994,7 @@ if (typeof registerModule === "function") (() => {
     inp.oninput = () => { if (!/^\d+$/.test(inp.value.trim()) && inp.value.trim().length >= 2) search(inp.value.trim()); };
     box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
+    askSay(() => { const q2 = $("#crt-q"); if (!F && $("#crt-main") && !(q2 && q2.value)) drawMain(); });
   }
   /* סוג הווריאציה (אפי 15/12): "תפזורת · כ־230 גרם מנה" / "מגש 4 יח׳ · כ־230 גרם מנה" – מ-recipe_variants (0215) */
   function specType(p) {
@@ -979,7 +1012,7 @@ if (typeof registerModule === "function") (() => {
     return a.join(" · ");
   }
   function prodTile(p) {
-    return `<button class="crt-tile crt-made" data-plu="${p.plu}" data-plan="${esc(p.plan_id)}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b>
+    return `<button class="crt-tile crt-made" data-plu="${p.plu}" data-plan="${esc(p.plan_id)}" data-say-plu="${p.plu}" data-say-name="${esc(p.name || "")}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b>${sayHtml(p.plu, p.name)}
       ${p.spec ? `<span class="crt-spec" data-noi18n>${esc(p.spec)}</span>` : ""}${specType(p) ? `<span class="mut sm">${esc(specType(p))}</span>` : ""}<span class="num mut">${p.plu}</span>
       <span class="crt-pend">${esc(T("ייצור"))} <span class="num">${dmy(p.produced).slice(0, 5)}</span> · ${esc(T("נשאר"))} <span class="num">${kg3(p.left_kg * 1000)}</span> ${esc(T("ק\"ג"))}</span></button>`;
   }
@@ -993,9 +1026,10 @@ if (typeof registerModule === "function") (() => {
     const hits = list.filter(p => hit(p.name, p.plu)).slice(0, 12);
     res.innerHTML = made.length || hits.length
       ? `${made.length ? `<div class="crt-tiles">${made.map(prodTile).join("")}</div>` : ""}
-         ${hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b><span class="num mut">${p.plu}</span></button>`).join("")}</div>` : ""}`
+         ${hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}" data-say-plu="${p.plu}" data-say-name="${esc(p.name || "")}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b>${sayHtml(p.plu, p.name)}<span class="num mut">${p.plu}</span></button>`).join("")}</div>` : ""}`
       : `<p class="mut">${esc(T("לא נמצא – לנסות חלק מהשם או את הקוד"))}</p>`;
     res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
+    askSay(() => { const q2 = $("#crt-q"); if (q2 && q2.value.trim() === q) search(q); });
   }
   async function onInput(raw) {
     const c = codeOf(raw);
