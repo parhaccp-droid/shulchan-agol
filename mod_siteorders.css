@@ -54,3 +54,4 @@
 .st-act{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0}
 .st-act .btn{min-height:48px}
 .st-tbl tr.st-short td:nth-child(4){color:var(--amber-ink,#8a5a00);font-weight:600}
+.st-tbl td.st-exp{color:var(--amber-ink,#8a5a00);font-weight:600}
