@@ -408,7 +408,8 @@ if (typeof registerModule === "function") (() => {
       const mods = codes.reduce((s, c) => s + [...P128[c]].reduce((a, d) => a + +d, 0), 0);
       const mw = Math.max(1, Math.min(3, Math.floor((bw - 2 * P - 20) / mods)));
       const top = by + 140, bot = by + bh - 34; let bxx = Math.round(cx - mods * mw / 2);
-      codes.forEach(c => { const pt = P128[c]; for (let i = 0; i < pt.length; i++) { const wd = +pt[i] * mw; if (i % 2 === 0) x.fillRect(bxx, top, wd, bot - top); bxx += wd; } });
+      // L.bwr = הקטנת פס בנקודות (דרך חלון ההדפסה של Windows הפסים "מתנפחים" ומתחברים – אפי 15/12)
+      codes.forEach(c => { const pt = P128[c]; for (let i = 0; i < pt.length; i++) { const wd = +pt[i] * mw; if (i % 2 === 0) x.fillRect(bxx, top, Math.max(1, wd - (L.bwr || 0)), bot - top); bxx += wd; } });
       font(400, 18, MONO); txt(code, cx, by + bh - 12, "center", bw - 2 * P, false); }
     // אחסון + יצרן
     { const [bx, by, bw, bh] = ROLL.info, R = bx + bw - P, mw = bw - 2 * P;
@@ -572,8 +573,31 @@ if (typeof registerModule === "function") (() => {
     setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { say(T("ההדפסה נכשלה – לבדוק את המדפסת")); } }, 250);
   }
   // מחזיר true אם המדבקה נשלחה, אחרת את הסיבה (בחלון הדפדפן – תמיד true; את ההדפסה עצמה מאשרים בחלון)
+  /* זברה ישירות (אפי 15/12): Zebra Browser Print – תוכנה חינמית של זברה שמותקנת במחשב של העמדה ומקבלת ZPL מהדפדפן
+     (http://127.0.0.1:9100). כך המדבקה יוצאת נקודה-בנקודה, בלי הדרייבר של Windows (שמוסיף נקודות ומחבר פסים בברקוד). */
+  const ZB = {
+    base: "http://127.0.0.1:9100",
+    async call(path, opt = {}, ms = 4000) {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+      try { const r = await fetch(this.base + path, Object.assign({signal: ac.signal}, opt)); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text(); }
+      finally { clearTimeout(t); }
+    },
+    async device() {
+      try { const t = await this.call("/default?type=printer"); if (t && t.trim().startsWith("{")) return JSON.parse(t); } catch (e) { /* */ }
+      try { const t = await this.call("/available"); const j = JSON.parse(t || "{}"); return (j.printer || [])[0] || null; } catch (e) { return null; }
+    },
+    async write(zpl) {
+      const d = await this.device();
+      if (!d) throw new Error(T("תוכנת זברה (Browser Print) לא עונה במחשב הזה – לבדוק שהיא מותקנת ופועלת, ושהמדפסת מחוברת"));
+      await this.call("/write", {method: "POST", headers: {"Content-Type": "text/plain;charset=UTF-8"}, body: JSON.stringify({device: d, data: zpl})}, 15000);
+      return true;
+    }
+  };
   async function printLabel(L) {
     const c = PR.cfg();
+    if (c.mode === "zebra") {
+      try { return await ZB.write(canvasZpl(await labelImage(L))); } catch (e) { return e.name === "AbortError" ? T("תוכנת זברה לא ענתה בזמן") : e.message; }
+    }
     if (c.mode === "net") {
       try {
         const zpl = canvasZpl(await labelImage(L));
@@ -584,7 +608,7 @@ if (typeof registerModule === "function") (() => {
     if (c.size === "100x150" && !c.rotate)
       return printFrame(labelHtml(L), LABEL_CSS), true;
     const [w, h] = SIZES[c.size] || SIZES["99x80"], [pw, ph] = c.rotate ? [h, w] : [w, h];
-    const src = (await labelImage(L)).toDataURL("image/png");
+    const src = (await labelImage(Object.assign({}, L, {bwr: 1}))).toDataURL("image/png");
     printFrame(`<img src="${src}" alt="">`, `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
     return true;
   }
@@ -1264,7 +1288,9 @@ if (typeof registerModule === "function") (() => {
       <h2>${esc(T("הדפסה"))}</h2>
       <div class="crt-form">
         <label>${esc(T("לאן"))} <select id="crt-pm"><option value="browser" ${pc.mode !== "net" ? "selected" : ""}>${esc(T("חלון הדפסה של המחשב"))}</option>
+          <option value="zebra" ${pc.mode === "zebra" ? "selected" : ""}>${esc(T("זברה ישירות (Zebra Browser Print) – הכי חד"))}</option>
           <option value="net" ${pc.mode === "net" ? "selected" : ""}>${esc(T("מדפסת תוויות דרך החנות"))}</option></select></label>
+        <div class="mut" id="crt-zbs"></div>
         <label>${esc(T("גודל מדבקה"))} <select id="crt-psz">${Object.keys(SIZES).map(k => `<option value="${k}" ${pc.size === k ? "selected" : ""}>${SIZES[k][0]}×${SIZES[k][1]} ${esc(T("מ\"מ"))}</option>`).join("")}</select></label>
         <label><input type="checkbox" id="crt-prot" ${pc.rotate ? "checked" : ""}> ${esc(T("המדבקה יוצאת לרוחב (סיבוב)"))}</label>
         <button class="btn" id="crt-ptest">${esc(T("הדפסת ניסיון"))}</button></div>
@@ -1313,6 +1339,10 @@ if (typeof registerModule === "function") (() => {
       if (m === "net" && !SC.netCfg().token) { $("#crt-pm").value = "browser"; return say(T("קודם לצמד את העמדה לחנות (למעלה: דרך החנות)")); }
       LS.set("print", {mode: m, size: $("#crt-psz").value, rotate: $("#crt-prot").checked}); prev(); };
     $("#crt-pm").onchange = pset; $("#crt-psz").onchange = pset; $("#crt-prot").onchange = pset;
+    // האם תוכנת זברה מותקנת במחשב הזה
+    ZB.device().then(d => { const z = $("#crt-zbs"); if (!z) return;
+      z.textContent = d ? T("נמצאה מדפסת זברה במחשב: {0}", [d.name || d.uid || ""]) + (PR.cfg().mode !== "zebra" ? " – " + T("מומלץ לבחור \"זברה ישירות\"") : "")
+                        : (PR.cfg().mode === "zebra" ? T("תוכנת זברה (Browser Print) לא עונה במחשב הזה") : ""); });
     $("#crt-ptest").onclick = async () => { const r = await printLabel(SAMPLE()); say(r === true ? T("נשלחה מדבקת ניסיון") : r); };
     prev();
     $("#crt-scs").onclick = () => { LS.set("scale", Object.assign(SC.cfg(), {baud: +$("#crt-baud").value || 9600, rx: $("#crt-rx").value, stableRx: $("#crt-srx").value,
