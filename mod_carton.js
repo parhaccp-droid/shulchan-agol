@@ -152,6 +152,18 @@ if (typeof registerModule === "function") (() => {
     if (SC.cfg().src === "net") return SC.netLoop();
     if ("serial" in navigator && (await navigator.serial.getPorts()).length) SC.connect(false);
   })();
+  /* חיבור מחדש לבד (אפי 15/12: "למה בכל התחברות צריך להתחבר לראש שקילה?"): כשהכבל חוזר, וכל 10 שנ' כשאין חיבור –
+     לפורט שכרום כבר מכיר (אושר פעם אחת, או מותר במדיניות SerialAllowUsbDevicesForUrls במחשב העמדה). בלי חלון בחירה. */
+  if ("serial" in navigator) {
+    const again = async () => {
+      const c = SC.cfg(); if (c.mock || c.src === "net" || SC.port || SC.busy) return;
+      if (!(await navigator.serial.getPorts()).length) return;
+      SC.busy = true; try { await SC.connect(false); } finally { SC.busy = false; }
+    };
+    navigator.serial.addEventListener("connect", () => setTimeout(again, 500));
+    navigator.serial.addEventListener("disconnect", () => { if (SC.port) SC.close().catch(() => {}); });
+    setInterval(again, 10000);
+  }
 
   function scaleHtml(big = true) {
     return `<div class="crt-w ${big ? "crt-lg" : ""}"><div class="crt-wv num" id="crt-wv">—</div>
