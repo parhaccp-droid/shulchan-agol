@@ -379,12 +379,12 @@ if (typeof registerModule === "function") (() => {
       else { let p = 56, ls; for (; p >= 30; p -= 2) { font(700, p); ls = wrap(name, mw); if (ls.length <= 2 && ls.every(s => x.measureText(s).width <= mw)) break; }
              const lh = p * 1.05, y0 = by + (bh - 2 * lh) / 2 + p * 0.85;
              ls.slice(0, 2).forEach((s, i) => txt(s, bx + bw - P, y0 + i * lh, "right", mw)); } }
-    // מתחת לקו: קוד · וריאציה (מודגש) · אצווה
+    // מתחת לקו (אפי 15/12): הווריאציה מודגשת + הסוג שלה ("תפזורת · כ־230 גרם מנה"). הקוד והאצווה – בתיבת קוד המוצר למטה
     { const [bx, by, bw] = ROLL.sub, R = bx + bw - P, mw = bw - 2 * P;
-      const rest = `קוד ${L.plu}${L.batch ? "   ·   אצווה " + L.batch : ""}`;
-      if (L.spec) { fitPx(String(L.spec), 700, 28, 16, mw * 0.6); const sw = Math.min(mw * 0.6, x.measureText(String(L.spec)).width);
-                    txt(String(L.spec), R, by + 29, "right", mw * 0.6); font(400, 22); txt("   ·   " + rest, R - sw, by + 29, "right", mw - sw); }
-      else { font(400, 22); txt(rest, R, by + 28, "right", mw); } }
+      if (L.spec) { fitPx(String(L.spec), 700, 30, 16, mw * 0.55); const sw = Math.min(mw * 0.55, x.measureText(String(L.spec)).width);
+                    txt(String(L.spec), R, by + 30, "right", mw * 0.55);
+                    if (L.spec_type) { fitPx("   ·   " + L.spec_type, 400, 24, 14, mw - sw); txt("   ·   " + L.spec_type, R - sw, by + 30, "right", mw - sw); } }
+      else if (L.spec_type) { font(400, 24); txt(L.spec_type, R, by + 30, "right", mw); } }
     // QR: הברקוד המלא של הקרטון (ייצור, תוקף, משקל, קוד מוצר, מספר קרטון)
     { const [bx, by, bw, bh] = ROLL.qr, q = qrMatrix(L.barcode), n = q.length, m = Math.floor(Math.min(bw, bh) - 12) / n | 0 || 1;
       const ox = bx + Math.round((bw - n * m) / 2), oy = by + Math.round((bh - n * m) / 2);
@@ -429,9 +429,8 @@ if (typeof registerModule === "function") (() => {
       const iso2 = s => String(s).replace(/-?\d+(?:[.,–-]\d+)?\s*°C/g, m => "⁦" + m + "⁩");   // טמפרטורה משמאל לימין
       let paras = (L.reg || []).filter(Boolean).map(iso2);
       if (!paras.length) { const st = L.storage_text || (frozen ? "לשמור בהקפאה -18°C עד השימוש. אין להפשיר ולהקפיא שנית." : ""); if (st) paras = [iso2(st)]; }
-      // השורה התחתונה: ההודעות המיוחדות של המוצר ("הוכשר והומלח כדין"). היצרן כבר מודפס בגליל – לא חוזרים עליו
-      const notes = (Array.isArray(L.notes) ? L.notes : []).filter(Boolean).join(" ");
-      const makerPx = 17, makerLines = notes ? (font(700, makerPx), wrap(notes, mw).slice(0, 2)) : [];
+      // ההודעות המיוחדות ("הוכשר והומלח כדין") – מתחת ללוגו הכשרות (אפי 15/12); היצרן כבר מודפס בגליל
+      const makerPx = 17, makerLines = [];
       const room = by + bh - P - y - makerLines.length * (makerPx + 4) - (makerLines.length ? 6 : 0);
       let px = 21, lay = [];
       for (; px >= 10; px--) {
@@ -442,18 +441,28 @@ if (typeof registerModule === "function") (() => {
       font(px >= 16 ? 700 : 400, px);
       lay.forEach(s => { if (s) { txt(s, R, y + px, "right", mw); y += px + 4; } else y += 4; });
       if (makerLines.length) { font(700, makerPx); let my = by + bh - P - makerLines.length * (makerPx + 4) + makerPx; makerLines.forEach(s => { txt(s, R, my, "right", mw); my += makerPx + 4; }); } }
-    // קוד מוצר בגדול
+    // קוד מוצר בגדול + האצווה מתחתיו
     { const [bx, by, bw, bh] = ROLL.code, cx = bx + bw / 2;
-      font(400, 18); txt("קוד מוצר", cx, by + 26, "center", bw - 8);
-      fitPx(String(L.plu), 700, 56, 24, bw - 16, MONO); txt(String(L.plu), cx, by + bh / 2 + 34, "center", bw - 16, false); }
+      font(400, 18); txt("קוד מוצר", cx, by + 24, "center", bw - 8);
+      const yc = L.batch ? by + 82 : by + bh / 2 + 34;
+      fitPx(String(L.plu), 700, L.batch ? 50 : 56, 24, bw - 16, MONO); txt(String(L.plu), cx, yc, "center", bw - 16, false);
+      if (L.batch) { font(400, 16); txt("אצווה", cx, by + bh - 34, "center", bw - 8);
+                     fitPx(String(L.batch), 700, 22, 12, bw - 12, MONO); txt(String(L.batch), cx, by + bh - 10, "center", bw - 12, false); } }
     // כשרות: לוגו הרבנות (0214, כמו על המגש); אין לוגו – המילה במסגרת
     const logo = L.kosher && L.kosher_logo ? await new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = L.kosher_logo; }) : null;
-    if (logo) { const [bx, by, bw, bh] = ROLL.kosher, s = Math.min((bw - 14) / logo.width, (bh - 14) / logo.height);
-      const w = logo.width * s, h = logo.height * s; x.imageSmoothingEnabled = true;
-      x.drawImage(logo, bx + (bw - w) / 2, by + (bh - h) / 2, w, h); }
-    else if (L.kosher) { const [bx, by, bw, bh] = ROLL.kosher, cx = bx + bw / 2, p = fitPx(L.kosher, 700, 48, 20, bw - 50);
+    // מתחת ללוגו: ההודעות המיוחדות של המוצר ("הוכשר והומלח כדין") – עד שתי שורות
+    const notes = (Array.isArray(L.notes) ? L.notes : []).filter(Boolean).join(" ");
+    const [kx, ky, kw, kh] = ROLL.kosher;
+    let nl = [], npx = 17;
+    if (notes) { for (; npx >= 12; npx--) { font(700, npx); nl = wrap(notes, kw - 12); if (nl.length <= 2 && nl.every(t => x.measureText(t).width <= kw - 12)) break; } nl = nl.slice(0, 2); }
+    const lh = nl.length ? nl.length * (npx + 3) + 6 : 0, lby = ky + 6, lbh = kh - 12 - lh;
+    if (logo) { const sc = Math.min((kw - 14) / logo.width, lbh / logo.height);
+      const w = logo.width * sc, h = logo.height * sc; x.imageSmoothingEnabled = true;
+      x.drawImage(logo, kx + (kw - w) / 2, lby + (lbh - h) / 2, w, h); }
+    else if (L.kosher) { const cx = kx + kw / 2, p = fitPx(L.kosher, 700, nl.length ? 40 : 48, 20, kw - 50);
       const tw = x.measureText(L.kosher).width + 30, th = p + 26;
-      x.lineWidth = 4; x.strokeRect(cx - tw / 2, by + (bh - th) / 2, tw, th); txt(L.kosher, cx, by + (bh + p * 0.72) / 2, "center", bw - 50); }
+      x.lineWidth = 4; x.strokeRect(cx - tw / 2, lby + (lbh - th) / 2, tw, th); txt(L.kosher, cx, lby + (lbh + p * 0.72) / 2, "center", kw - 50); }
+    if (nl.length) { font(700, npx); let ny = ky + kh - 6 - lh + 6 + npx; nl.forEach(t => { txt(t, kx + kw / 2, ny, "center", kw - 12); ny += npx + 3; }); }
     return cv;
   }
   async function labelCanvas(L, size) {
@@ -546,7 +555,15 @@ if (typeof registerModule === "function") (() => {
     }
     return `^XA^PW${W}^LL${H}^LH0,0^FO0,0^GFA,${rb * H},${rb * H},${rb},${out}^FS^PQ1^XZ`;
   }
-  async function labelImage(L) { const c = PR.cfg(); const cv = await labelCanvas(L, c.size); return c.rotate ? rotated(cv) : cv; }
+  /* שחור-לבן נקי לפני ההדפסה (אפי 15/12: "המלל מטושטש ויש נקודות קטנות על כל המדבקה"): הקנבס מצייר טקסט עם החלקה
+     (פיקסלים אפורים בשולי האותיות, וגם הלוגו מ-JPG). דרך הדפסת Windows הדרייבר של זברה הופך אפור לרשת נקודות (dithering)
+     והאותיות נראות מטושטשות. כאן כל פיקסל נהיה שחור או לבן – כמו שהמדפסת התרמית מדפיסה בפועל, בלי ניחוש של הדרייבר. */
+  function bw(cv, thr = 170) {
+    const x = cv.getContext("2d"), im = x.getImageData(0, 0, cv.width, cv.height), d = im.data;
+    for (let i = 0; i < d.length; i += 4) { const v = d[i + 3] < 128 ? 255 : (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < thr ? 0 : 255); d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    x.putImageData(im, 0, 0); return cv;
+  }
+  async function labelImage(L) { const c = PR.cfg(); const cv = bw(await labelCanvas(L, c.size)); return c.rotate ? rotated(cv) : cv; }
   function printFrame(html, css) {
     let f = document.getElementById("crt-print");
     if (!f) { f = document.createElement("iframe"); f.id = "crt-print"; f.style.cssText = "position:fixed;width:0;height:0;border:0;left:-10px"; document.body.appendChild(f); }
@@ -588,7 +605,8 @@ if (typeof registerModule === "function") (() => {
     const L = Object.assign({store: STORE.name || "", maker: s.maker || ("יצרן: " + (STORE.name || "")), kosher: info && info.kosher,
                           storage: info && info.storage, storage_text: info && info.storage_text, batch: info && info.batch && info.batch.batch_no,
                           reg: (info && info.reg) || [], notes: (info && info.notes) || [], name2: (info && info.name2) || "",
-                          red: info && info.red ? info.red.red : undefined, spec: info && info.spec && info.spec.name},
+                          red: info && info.red ? info.red.red : undefined, spec: info && info.spec && info.spec.name,
+                          spec_type: info && info.spec ? specTypeHe(info.spec) : ""},
                          s, {barcode: c.barcode, serial: c.serial, plu: c.plu, name: c.name, net_g: c.net_g, tray_n: c.tray_n,
                              produced_on: c.produced_on, expires_on: c.expires_on});
     L.kosher_logo = kosherLogo(L.kosher, info && info.kosher_logo);
@@ -606,7 +624,7 @@ if (typeof registerModule === "function") (() => {
   const mustPacker = () => !!window.SA_STATION;
   async function loadStaff() {
     if (PACK.loaded) return;
-    try { const s = await rpc("carton_staff", {p_store: S()}); PACK.staff = s || []; LS.set("staff", PACK.staff.map(e => ({id: e.id, name: e.name, photo: e.photo}))); PACK.loaded = true;
+    try { const s = await rpc("carton_staff", {p_store: S()}); PACK.staff = s || []; LS.set("staff", PACK.staff.map(e => ({id: e.id, name: e.name, photo: e.photo, language: e.language || "he"}))); PACK.loaded = true;
           const p = packer(); if (p && !PACK.staff.some(e => e.id === p.id)) LS.set("packer", null); }
     catch (e) { /* בלי רשת – הרשימה השמורה */ }
   }
@@ -628,10 +646,27 @@ if (typeof registerModule === "function") (() => {
         : `<p class="mut">${esc(T("אין רשימת עובדים – צריך רשת בפעם הראשונה"))}</p>`}
       ${!mustPacker() && packer() ? `<p><button class="btn ghost" id="crt-spn">${esc(T("בלי בחירה (על שמי)"))}</button></p>` : ""}`);
     $$("#sheet [data-pk]").forEach(b => b.onclick = () => {
-      const e = list.find(x => x.id === b.dataset.pk); LS.set("packer", {id: e.id, name: e.name, photo: e.photo});
-      closeSheet(); drawWho(); if (after) after();
+      const e = list.find(x => x.id === b.dataset.pk); LS.set("packer", {id: e.id, name: e.name, photo: e.photo, language: e.language || "he"});
+      LS.set("lang_he", false); closeSheet(); drawWho(); applyLang(); if (after) after();
     });
-    const n = $("#crt-spn"); if (n) n.onclick = () => { LS.set("packer", null); closeSheet(); drawWho(); };
+    const n = $("#crt-spn"); if (n) n.onclick = () => { LS.set("packer", null); closeSheet(); drawWho(); applyLang(); };
+  }
+  /* שפת העובד (אפי 15/12): עובד שבחר את השם שלו – העמדה עוברת לשפה שלו (מכרטיס העובד). למעלה כפתור "עברית"
+     (לעזור לו אם הסתבך) וכפתור חזרה לשפה שלו. */
+  const LNAME = {th: "ภาษาไทย", si: "සිංහල"};
+  const packerLang = () => { const p = packer(); return p && p.language && p.language !== "he" && window.I18N && I18N.supported && I18N.supported(p.language) ? p.language : null; };
+  function applyLang() {
+    // בלי אורז נבחר ולא בעמדה (טלפון של מנהל) – השפה של מי שנכנס, לא נוגעים
+    if (window.I18N && I18N.setLang && (packer() || mustPacker())) { const l = packerLang(); I18N.setLang(l && !LS.get("lang_he", false) ? l : "he"); }
+    drawLangBtn();
+  }
+  function drawLangBtn() {
+    const w = $("#crt-lang"); if (!w) return;
+    const l = packerLang();
+    if (!l) { w.innerHTML = ""; return; }
+    const he = LS.get("lang_he", false);
+    w.innerHTML = `<button class="btn ghost crt-langb" id="crt-langb" data-noi18n>${he ? esc(LNAME[l] || l) : "עברית"}</button>`;
+    $("#crt-langb").onclick = () => { LS.set("lang_he", !he); applyLang(); };
   }
   async function ensureBlock() {
     const b = LS.get("block", null);
@@ -733,7 +768,7 @@ if (typeof registerModule === "function") (() => {
       if (F && F.plu === +plu && (F.plan || null) === (plan || null)) F.info = info; else { F = newF(info); F.plan = plan || null; }
     } else F = null;
     v.innerHTML = `<div class="crt crt-st">
-      <div class="crt-who" id="crt-who"></div>
+      <div class="crt-whorow"><div class="crt-who" id="crt-who"></div><div class="crt-lang" id="crt-lang"></div></div>
       <div class="crt-top" id="crt-top"></div>
       <div id="crt-main" class="crt-main"></div>
       <div class="crt-foot">
@@ -741,7 +776,7 @@ if (typeof registerModule === "function") (() => {
         <a class="btn ghost" href="#carton:day">${esc(T("קרטוני היום / הדפס שוב"))}</a>
         ${F && F.had ? `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>` : ""}
         <a class="btn ghost" href="#carton:set">${esc(T("ראש השקילה"))}</a></div></div>`;
-    drawWho(); drawTop(); drawMain();
+    drawWho(); drawTop(); drawMain(); applyLang();
     loadStaff().then(() => { drawWho(); if (mustPacker() && !packer() && PACK.staff.length && !$("#sheet .crt-staff")) pickPacker(); });
     if (OFF_TICK) OFF_TICK();
     const off = OFF_TICK = SC.on(() => { if (!$("#crt-top")) { OFF_TICK = null; return off(); } tick(); });
@@ -853,7 +888,7 @@ if (typeof registerModule === "function") (() => {
     const pimg = i.img || imgOf(F.plu);
     box.innerHTML = `<div class="crt-pgrid ${pimg ? "" : "noimg"}">${pimg ? `<img class="crt-pimg" src="${esc(pimg)}" alt="">` : ""}<div class="crt-pbody">
       <div class="crt-prod"><h2 data-noi18n>${esc(i.name)}</h2><span class="num mut">${F.plu}</span>
-        ${i.spec ? `<span class="pill crt-spec">${esc(T("וריאציה"))}: <b data-noi18n>${esc(i.spec.name)}</b></span>` : ""}
+        ${i.spec ? `<span class="pill crt-spec">${esc(T("וריאציה"))}: <b data-noi18n>${esc(i.spec.name)}</b>${specType(i.spec) ? " · " + esc(specType(i.spec)) : ""}</span>` : ""}
         ${i.kosher ? `<span class="pill">${esc(i.kosher)}</span>` : ""}${i.storage ? `<span class="pill">${esc(i.storage)}</span>` : ""}
         ${i.batch ? `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(i.batch.batch_no)}</span></span>` : ""}
         <a class="btn ghost crt-other" href="#carton">${esc(T("מוצר אחר"))}</a></div>
@@ -887,16 +922,16 @@ if (typeof registerModule === "function") (() => {
     const made = (HOME.produced || []).map(prodTile);
     const pend = HOME.pending.map(p => tile(p, `<span class="crt-pend">${esc(T("ממתין"))}: <span class="num">${p.mode === "trays" ? p.n + " " + T("מגשים") : kg3(p.kg * 1000) + " " + T("ק\"ג") + " · " + p.n + " " + T("מגשים")}</span>${p.old_n ? ` · <span class="mut">${esc(T("כולל מאתמול"))}</span>` : ""}</span>`));
     const seen = new Set(HOME.pending.map(p => p.plu));
-    const bat = HOME.batches.filter(b => !seen.has(b.plu) && (seen.add(b.plu), true)).map(b => tile(b, `<span class="mut">${esc(T("מנה"))} <span class="num">${esc(b.batch_no)}</span></span>`));
-    const rec = HOME.recent.filter(r => !seen.has(r.plu)).map(r => tile(r));
+    // אפי 15/12: למעלה מה שיוצר, אחר כך הקפואים ממכונות האריזה, אחר כך מה שנארז לאחרונה. כל השאר – בחיפוש.
+    (HOME.produced || []).forEach(p => seen.add(+p.plu));
+    const rec = HOME.recent.filter(r => !seen.has(+r.plu)).map(r => tile(r));
     box.innerHTML = `
       <form id="crt-f" class="crt-search"><input id="crt-q" autocomplete="off" placeholder="${esc(T("סרוק מגש / קוד / שם מוצר"))}"><button class="btn">${esc(T("חפש"))}</button></form>
       <div id="crt-res"></div>
       ${q.length ? `<p class="state wait">${esc(T("{0} קרטונים ממתינים לשליחה (בלי רשת)", [q.length]))} <button class="btn ghost" id="crt-fl">${esc(T("שלח עכשיו"))}</button></p>` : ""}
       ${made.length ? `<h3>${esc(T("יוצר ומחכה לקרטונים"))}</h3><div class="crt-tiles">${made.join("")}</div>` : ""}
       ${pend.length ? `<h3>${esc(T("ממתין לאריזה"))}</h3><div class="crt-tiles">${pend.join("")}</div>` : ""}
-      ${bat.length ? `<h3>${esc(T("נארזו היום"))}</h3><div class="crt-tiles">${bat.join("")}</div>` : ""}
-      ${rec.length ? `<h3>${esc(T("אחרונים בעמדה"))}</h3><div class="crt-tiles">${rec.join("")}</div>` : ""}
+      ${rec.length ? `<h3>${esc(T("נארזו לאחרונה"))}</h3><div class="crt-tiles">${rec.join("")}</div>` : ""}
       <div class="crt-today mut">${esc(T("היום"))}: <span class="num">${HOME.today_n}</span> ${esc(T("קרטונים"))} · <span class="num">${kg3(HOME.today_kg * 1000)}</span> ${esc(T("ק\"ג"))}</div>`;
     const inp = box.querySelector("#crt-q"); setTimeout(() => inp.focus(), 50);
     box.querySelector("#crt-f").onsubmit = async e => { e.preventDefault(); await onInput(inp.value); inp.select(); };
@@ -904,9 +939,24 @@ if (typeof registerModule === "function") (() => {
     box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
   }
+  /* סוג הווריאציה (אפי 15/12): "תפזורת · כ־230 גרם מנה" / "מגש 4 יח׳ · כ־230 גרם מנה" – מ-recipe_variants (0215) */
+  function specType(p) {
+    if (!p) return "";
+    const a = [];
+    if (p.shape === "bulk") a.push(T("תפזורת")); else if (p.shape === "packed") a.push(+p.units_per_pack > 0 ? T("מגש {0} יח׳", [+p.units_per_pack]) : T("במגשים"));
+    if (+p.portion_g > 0) a.push(T("כ־{0} גרם מנה", [Math.round(+p.portion_g)]));
+    return a.join(" · ");
+  }
+  // על המדבקה – תמיד בעברית (גם כשהמסך בשפת העובד)
+  function specTypeHe(p) {
+    const a = [];
+    if (p.shape === "bulk") a.push("תפזורת"); else if (p.shape === "packed") a.push(+p.units_per_pack > 0 ? `מגש ${+p.units_per_pack} יח׳` : "במגשים");
+    if (+p.portion_g > 0) a.push(`כ־${Math.round(+p.portion_g)} גרם מנה`);
+    return a.join(" · ");
+  }
   function prodTile(p) {
     return `<button class="crt-tile crt-made" data-plu="${p.plu}" data-plan="${esc(p.plan_id)}">${thumb(p.plu)}<b data-noi18n>${esc(p.name || p.plu)}</b>
-      ${p.spec ? `<span class="crt-spec" data-noi18n>${esc(p.spec)}</span>` : ""}<span class="num mut">${p.plu}</span>
+      ${p.spec ? `<span class="crt-spec" data-noi18n>${esc(p.spec)}</span>` : ""}${specType(p) ? `<span class="mut sm">${esc(specType(p))}</span>` : ""}<span class="num mut">${p.plu}</span>
       <span class="crt-pend">${esc(T("ייצור"))} <span class="num">${dmy(p.produced).slice(0, 5)}</span> · ${esc(T("נשאר"))} <span class="num">${kg3(p.left_kg * 1000)}</span> ${esc(T("ק\"ג"))}</span></button>`;
   }
   async function search(q) {
@@ -1024,7 +1074,7 @@ if (typeof registerModule === "function") (() => {
     const label = {store: STORE.name || "", maker: "יצרן: " + (STORE.name || ""), kosher: info.kosher, storage: info.storage,
                    storage_text: info.storage_text, batch: info.batch && info.batch.batch_no, reg: info.reg || [],
                    notes: info.notes || [], name2: info.name2 || "", red: (info.red && info.red.red) || [],
-                   spec: (info.spec && info.spec.name) || null, plan_id: (info.plan && info.plan.plan_id) || null};
+                   spec: (info.spec && info.spec.name) || null, spec_type: info.spec ? specTypeHe(info.spec) : "", plan_id: (info.plan && info.plan.plan_id) || null};
     if (pk) { label.packer_id = pk.id; label.packer_name = pk.name; }
     const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
                   tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
