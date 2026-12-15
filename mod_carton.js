@@ -30,7 +30,7 @@ if (typeof registerModule === "function") (() => {
     g: 0, stable: false, dev: null, at: 0, hist: [], port: null, reader: null, mock: false, err: "", listeners: new Set(),
     cfg() {
       return Object.assign({baud: 9600, rx: "([-+]?\\s*\\d+(?:[.,]\\d+)?)\\s*(kg|g)?", stableRx: "\\bST\\b", unstableRx: "\\bUS\\b",
-                            unit: "kg", poll: "", mock: false}, LS.get("scale", {}));
+                            unit: "kg", poll: "", mock: false, src: "serial"}, LS.get("scale", {}));   // src: serial = כבל למחשב, net = דרך החנות
     },
     on(f) { this.listeners.add(f); return () => this.listeners.delete(f); },
     emit() {
@@ -111,10 +111,45 @@ if (typeof registerModule === "function") (() => {
       }
     },
     startMock() { this.mock = true; if (!this.port) setInterval(() => { if (this.mock && !this.port) this.set(this.g, null); }, 200); },
-    live() { return this.mock || (this.port && Date.now() - this.at < 3000); },
+    live() { return this.mock || ((this.port || this.net) && Date.now() - this.at < 3000); },
+    /* ---- דרך החנות: ראש שקילה במתאם רשת, הסוכן במחשב בחנות קורא אותו; העמדה שואלת אותו ב-HTTPS ברשת החנות ---- */
+    net: false, netRun: false,
+    netCfg() { return LS.get("net", {}); },
+    async netCall(path, opt = {}) {
+      const n = this.netCfg(); if (!n.base) throw new Error(T("לא הוגדרה כתובת המחשב בחנות"));
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), opt.timeout || 4000);
+      try {
+        const r = await fetch("https://" + n.base + path, {method: opt.body ? "POST" : "GET", signal: ctl.signal, cache: "no-store",
+          headers: Object.assign({"Content-Type": "application/json"}, n.token && !opt.noAuth ? {Authorization: "Bearer " + n.token} : {}),
+          body: opt.body ? JSON.stringify(opt.body) : undefined});
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { const e = new Error(j.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
+        return j;
+      } catch (e) {
+        if (e.name === "AbortError") throw new Error(T("המחשב בחנות לא עונה – לבדוק שהעמדה מחוברת לרשת של החנות"));
+        if (e instanceof TypeError) throw new Error(T("אין חיבור למחשב בחנות ({0}) – לבדוק את הרשת, ושאישור החנות מותקן במכשיר", [n.base]));
+        throw e;
+      } finally { clearTimeout(tm); }
+    },
+    async netLoop() {
+      if (this.netRun) return; this.netRun = true; this.net = true; this.bytes = 0; this.raw = [];
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      while (this.cfg().src === "net" && !this.mock && this.netCfg().token) {
+        try {
+          const n = this.netCfg();
+          const r = await this.netCall("/station/weight" + (n.scale ? "?scale=" + encodeURIComponent(n.scale) : ""), {timeout: 2500});
+          this.bytes++; this.raw = [JSON.stringify({g: r.g, st: r.dev_stable, age: r.age_ms, live: r.live})];
+          if (r.live && r.g != null) { this.err = ""; this.set(r.g, r.dev_stable); }
+          else { this.err = r.connected ? T("ראש השקילה מחובר למתאם אבל לא שולח משקל") : T("ראש השקילה לא מחובר למתאם ברשת") + (r.err ? " (" + r.err + ")" : ""); this.emit(); }
+        } catch (e) { this.err = e.message; this.raw = [e.message]; this.emit(); await wait(e.status === 401 ? 5000 : 1500); }
+        await wait(250);
+      }
+      this.netRun = false; this.net = false; this.emit();
+    },
   };
-  (async () => {   // חיבור אוטומטי לפורט שכבר אושר בכרום
+  (async () => {   // חיבור אוטומטי: דרך החנות, או לפורט שכבר אושר בכרום
     if (SC.cfg().mock) return SC.startMock();
+    if (SC.cfg().src === "net") return SC.netLoop();
     if ("serial" in navigator && (await navigator.serial.getPorts()).length) SC.connect(false);
   })();
 
@@ -163,6 +198,7 @@ if (typeof registerModule === "function") (() => {
     let sum = codes[0]; for (let i = 1; i < codes.length; i++) sum += codes[i] * i;
     codes.push(sum % 103, 106); return codes;
   }
+  const P128 = P;
   function barsSvg(codes) {
     let x = 10, bars = "";
     codes.forEach(c => { const p = P[c]; for (let i = 0; i < p.length; i++) { const w = +p[i]; if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${w}" height="1"/>`; x += w; } });
@@ -184,6 +220,90 @@ if (typeof registerModule === "function") (() => {
     const dt = "11" + y(prod) + "17" + y(exp) + "3103" + String(netG).padStart(6, "0"), s = String(serial).padStart(8, "0");
     if (gtin) { const body = "9" + gtin.slice(0, 12); return "01" + body + gs1chk(body) + dt + "21" + s; }
     return dt + "240" + plu + "\x1d" + "21" + s;
+  }
+  // ברקוד ארוך (כמו במדבקות היבוא, 0212 private.ctn_long_code): ברקוד המוצר 13 + נטו 5 (ק"ג × 100)
+  function longCode(L) {
+    const d = String(L.barcode || "").replace(/\D/g, "");
+    const p13 = d.startsWith("019") ? d.slice(3, 15) + gs1chk(d.slice(3, 15)) : String(L.plu).padStart(13, "0");
+    return p13 + String(Math.min(99999, Math.round((+L.net_g || 0) / 10))).padStart(5, "0");
+  }
+
+  /* ---- QR (מצב בתים, גרסאות 1–10, תיקון שגיאות L/M) – בלי ספרייה חיצונית, עובד גם בלי רשת ---- */
+  const QR_EC = {   // [סה"כ מילים, מילות תיקון לבלוק, [[בלוקים, מילות נתונים], ...]]
+    M: [null, [26, 10, [[1, 16]]], [44, 16, [[1, 28]]], [70, 26, [[1, 44]]], [100, 18, [[2, 32]]], [134, 24, [[2, 43]]],
+        [172, 16, [[4, 27]]], [196, 18, [[4, 31]]], [242, 22, [[2, 38], [2, 39]]], [292, 22, [[3, 36], [2, 37]]], [346, 26, [[4, 43], [1, 44]]]],
+    L: [null, [26, 7, [[1, 19]]], [44, 10, [[1, 34]]], [70, 15, [[1, 55]]], [100, 20, [[1, 80]]], [134, 26, [[1, 108]]],
+        [172, 18, [[2, 68]]], [196, 20, [[2, 78]]], [242, 24, [[2, 97]]], [292, 30, [[2, 116]]], [346, 18, [[2, 68], [2, 69]]]]};
+  const QR_ALIGN = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+  function gfMul(a, b) { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((b >>> i) & 1) * a; } return z & 255; }
+  function rsEc(data, n) {
+    const div = new Array(n).fill(0); div[n - 1] = 1; let root = 1;
+    for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) { div[j] = gfMul(div[j], root); if (j + 1 < n) div[j] ^= div[j + 1]; } root = gfMul(root, 2); }
+    const r = new Array(n).fill(0);
+    data.forEach(b => { const f = b ^ r.shift(); r.push(0); div.forEach((c, i) => { r[i] ^= gfMul(c, f); }); });
+    return r;
+  }
+  function qrMatrix(text, prefer = "M") {
+    const bytes = [...new TextEncoder().encode(text)];
+    let ver = 0, ecl = prefer;
+    const fits = (e, v) => { const t = QR_EC[e][v]; const dataN = t[2].reduce((s, [n, k]) => s + n * k, 0); return 4 + (v < 10 ? 8 : 16) + 8 * bytes.length <= dataN * 8; };
+    const first = e => { for (let v = 1; v <= 10; v++) if (fits(e, v)) return v; return 0; };
+    const vm = first("M"), vl = first("L");   // M כשנכנס עד גרסה 3 (קטן בתיבה), אחרת L
+    if (prefer === "M" && vm && vm <= 3) { ver = vm; ecl = "M"; } else if (vl) { ver = vl; ecl = "L"; } else if (vm) { ver = vm; ecl = "M"; }
+    if (!ver) throw new Error("QR: התוכן ארוך מדי");
+    const [, ecN, groups] = QR_EC[ecl][ver], dataN = groups.reduce((s, [n, k]) => s + n * k, 0);
+    // ביטים: 0100 + אורך + בתים + סיום + ריפוד
+    const bits = []; const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+    put(4, 4); put(bytes.length, ver < 10 ? 8 : 16); bytes.forEach(b => put(b, 8));
+    put(0, Math.min(4, dataN * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+    const cw = []; for (let i = 0; i < bits.length; i += 8) cw.push(bits.slice(i, i + 8).reduce((a, b) => a * 2 + b, 0));
+    for (let p = 0; cw.length < dataN; p++) cw.push(p % 2 ? 0x11 : 0xEC);
+    // בלוקים + תיקון שגיאות, שזורים
+    const blocks = []; let at = 0;
+    groups.forEach(([n, k]) => { for (let i = 0; i < n; i++) { const d = cw.slice(at, at + k); at += k; blocks.push([d, rsEc(d, ecN)]); } });
+    const all = [], maxK = Math.max(...blocks.map(b => b[0].length));
+    for (let i = 0; i < maxK; i++) blocks.forEach(b => { if (i < b[0].length) all.push(b[0][i]); });
+    for (let i = 0; i < ecN; i++) blocks.forEach(b => all.push(b[1][i]));
+    // מטריצה
+    const N = 17 + 4 * ver, M = [...Array(N)].map(() => new Array(N).fill(false)), F = [...Array(N)].map(() => new Array(N).fill(false));
+    const set = (x, y, v) => { M[y][x] = v; F[y][x] = true; };
+    const finder = (cx, cy) => { for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue; const d = Math.max(Math.abs(dx), Math.abs(dy)); set(x, y, d !== 2 && d !== 4); } };
+    for (let i = 0; i < N; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    finder(3, 3); finder(N - 4, 3); finder(3, N - 4);
+    const al = QR_ALIGN[ver];
+    al.forEach((a, i) => al.forEach((b, j) => { if ((i === 0 && j === 0) || (i === 0 && j === al.length - 1) || (i === al.length - 1 && j === 0)) return;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(a + dx, b + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1); }));
+    const fmtBits = mask => { const data = ({L: 1, M: 0}[ecl] << 3) | mask; let r = data; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537); return ((data << 10) | r) ^ 0x5412; };
+    const drawFmt = mask => { const b = fmtBits(mask), g = i => ((b >>> i) & 1) === 1;
+      for (let i = 0; i <= 5; i++) set(8, i, g(i)); set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8));
+      for (let i = 9; i < 15; i++) set(14 - i, 8, g(i));
+      for (let i = 0; i < 8; i++) set(N - 1 - i, 8, g(i)); for (let i = 8; i < 15; i++) set(8, N - 15 + i, g(i)); set(8, N - 8, true); };
+    drawFmt(0);
+    if (ver >= 7) { let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25); const b = (ver << 12) | r;
+      for (let i = 0; i < 18; i++) { const v = ((b >>> i) & 1) === 1, a = N - 11 + i % 3, c = Math.floor(i / 3); set(a, c, v); set(c, a, v); } }
+    let k = 0;
+    for (let right = N - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < N; vert++) for (let j = 0; j < 2; j++) {
+        const x = right - j, y = ((right + 1) & 2) === 0 ? N - 1 - vert : vert;
+        if (!F[y][x] && k < all.length * 8) { M[y][x] = ((all[k >>> 3] >>> (7 - (k & 7))) & 1) === 1; k++; }
+      }
+    }
+    const MASKS = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, x => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+      (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+    const apply = m => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!F[y][x] && MASKS[m](x, y)) M[y][x] = !M[y][x]; };
+    const penalty = () => { let p = 0, dark = 0;
+      for (let y = 0; y < N; y++) for (let r = 0; r < 2; r++) { let run = 1;
+        for (let x = 1; x <= N; x++) { const a = r ? M[x - 1] && M[x - 1][y] : M[y][x - 1], b = x < N ? (r ? M[x][y] : M[y][x]) : null;
+          if (b === a) run++; else { if (run >= 5) p += run - 2; run = 1; } } }
+      for (let y = 0; y < N - 1; y++) for (let x = 0; x < N - 1; x++) { const c = M[y][x]; if (c === M[y][x + 1] && c === M[y + 1][x] && c === M[y + 1][x + 1]) p += 3; }
+      M.forEach(r => r.forEach(v => { if (v) dark++; })); return p + Math.floor(Math.abs(dark * 20 - N * N * 10) / (N * N)) * 10; };
+    let best = 0, bestP = Infinity;
+    for (let m = 0; m < 8; m++) { apply(m); drawFmt(m); const p = penalty(); if (p < bestP) { bestP = p; best = m; } apply(m); }
+    apply(best); drawFmt(best);
+    return M;
   }
   function labelHtml(L) {
     const {segs, hri} = barcodeParts(L.barcode);
@@ -214,17 +334,221 @@ if (typeof registerModule === "function") (() => {
     .l-box .k{font-size:2.6mm}.l-box .v{font-size:5mm;font-weight:700}.l-net{grid-column:span 2;display:flex;justify-content:space-between;align-items:baseline}
     .l-net .v{font-size:9mm}.l-txt{font-size:2.45mm;line-height:1.3}.l-bc{margin-top:auto;text-align:center}
     .l-bc svg{width:100%;height:16mm;display:block}.l-hri{font-family:"IBM Plex Mono",monospace;font-size:2.55mm;direction:ltr;margin-top:.6mm}`;
-  function printLabel(L) {
+  /* ---- הגדרות הדפסה: חלון הדפסה של הדפדפן / מדפסת תוויות דרך החנות (ZPL); גודל 100×150 או 99×80 ---- */
+  const PR = {cfg: () => Object.assign({mode: "browser", size: "99x80", rotate: false}, LS.get("print", {}))};
+  const SIZES = {"100x150": [100, 150], "99x80": [99, 80]};
+
+  // המדבקה כתמונה בנקודות המדפסת (8 נק'/מ"מ = 203dpi): אותה תמונה לתצוגה, לחלון ההדפסה ול-ZPL
+  // 99×80 = הגליל של מכונת האריזה 012 (מודפס מראש: לוגו, תיבות, עיגולי נתרן/שומן רווי). כל נתון בתיבה שלו,
+  // והעיגולים מכוסים בשחור (כמו שהמכונה עושה למוצר בלי סימון). תיבות בנקודות (8 לכל מ"מ), לפי packer_012_ALL.
+  const ROLL = {name: [186, 18, 592, 122], sub: [186, 142, 592, 40], qr: [186, 195, 115, 120], dates: [311, 195, 122, 120],
+                info: [186, 326, 247, 299], net: [445, 195, 333, 274], code: [445, 479, 160, 146], kosher: [611, 479, 167, 146],
+                cover: [[20, 139, 157, 141], [20, 282, 157, 141]]};
+  async function rollCanvas(L) {
+    const W = 792, H = 640, HEB = '"IBM Plex Sans Hebrew", Arial, sans-serif', MONO = '"IBM Plex Mono", "Courier New", monospace';
+    try { await Promise.all([`700 40px ${HEB}`, `400 20px ${HEB}`, `700 40px ${MONO}`].map(f => document.fonts.load(f))); } catch (e) { /* גופן חלופי */ }
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.fillStyle = "#000";
+    const font = (w, px, fam) => { x.font = `${w} ${px}px ${fam || HEB}`; };
+    const txt = (s, xx, y, align, mw, rtl = true) => { x.direction = rtl ? "rtl" : "ltr"; x.textAlign = align; x.fillText(s, xx, y, mw); };
+    const fitPx = (s, w, px, min, mw, fam) => { let p = px; font(w, p, fam); while (p > min && x.measureText(s).width > mw) { p -= 1; font(w, p, fam); } return p; };
+    const wrap = (s, mw) => { const out = []; let line = "";
+      String(s).split(/\s+/).forEach(wd => { const t = line ? line + " " + wd : wd; if (x.measureText(t).width > mw && line) { out.push(line); line = wd; } else line = t; });
+      if (line) out.push(line); return out; };
+    const P = 8;   // ריווח פנימי בתיבה
+    ROLL.cover.forEach(([a, b, w, h]) => x.fillRect(a, b, w, h));
+    // שם המוצר: שורה אחת גדולה, ואם ארוך – שתי שורות
+    { const [bx, by, bw, bh] = ROLL.name, name = String(L.name || ""), mw = bw - 2 * P;
+      const p = fitPx(name, 700, 62, 40, mw);
+      if (x.measureText(name).width <= mw) txt(name, bx + bw - P, by + bh / 2 + p * 0.36, "right", mw);
+      else { font(700, 44); const ls = wrap(name, mw).slice(0, 2); ls.forEach((s, i) => txt(s, bx + bw - P, by + 50 + i * 52, "right", mw)); } }
+    // מתחת לקו: קוד + אצווה
+    { const [bx, by, bw] = ROLL.sub; font(400, 22);
+      txt(`קוד ${L.plu}${L.batch ? "   ·   אצווה " + L.batch : ""}`, bx + bw - P, by + 28, "right", bw - 2 * P); }
+    // QR: הברקוד המלא של הקרטון (ייצור, תוקף, משקל, קוד מוצר, מספר קרטון)
+    { const [bx, by, bw, bh] = ROLL.qr, q = qrMatrix(L.barcode), n = q.length, m = Math.floor(Math.min(bw, bh) - 12) / n | 0 || 1;
+      const ox = bx + Math.round((bw - n * m) / 2), oy = by + Math.round((bh - n * m) / 2);
+      q.forEach((row, yy) => row.forEach((v, xx) => { if (v) x.fillRect(ox + xx * m, oy + yy * m, m, m); })); }
+    // תאריכים
+    { const [bx, by, bw] = ROLL.dates, cx = bx + bw / 2;
+      font(400, 17); txt("תאריך ייצור", cx, by + 22, "center", bw - 8);
+      font(700, 25, MONO); txt(dmy(L.produced_on).replace(/\//g, "."), cx, by + 52, "center", bw - 10, false);
+      font(400, 17); txt("לשימוש עד", cx, by + 80, "center", bw - 8);
+      font(700, 25, MONO); txt(dmy(L.expires_on).replace(/\//g, "."), cx, by + 110, "center", bw - 10, false); }
+    // משקל נטו + מגשים/קרטון + ברקוד ארוך (מוצר + משקל)
+    { const [bx, by, bw, bh] = ROLL.net, R = bx + bw - P, cx = bx + bw / 2;
+      font(400, 20); txt("משקל נטו", R, by + 26, "right", bw - 2 * P);
+      const kg = kg3(L.net_g); font(700, 66, MONO); const kw = x.measureText(kg).width; font(700, 28); const uw = x.measureText('ק"ג').width + 12;
+      const sx = cx - (kw + uw) / 2;
+      font(700, 66, MONO); txt(kg, sx, by + 92, "left", kw + 2, false); font(700, 28); txt('ק"ג', sx + kw + uw, by + 92, "right", uw);
+      font(400, 20); txt(`${L.tray_n ? L.tray_n + " מגשים   ·   " : ""}קרטון ${String(L.serial).padStart(8, "0")}`, cx, by + 126, "center", bw - 2 * P);
+      // Code 128 רגיל (בלי FNC1), כמו הברקוד בן 18 הספרות במדבקות היבוא
+      const code = longCode(L), codes = [105]; for (let i = 0; i < code.length; i += 2) codes.push(+code.slice(i, i + 2));
+      { let sum = codes[0]; for (let i = 1; i < codes.length; i++) sum += codes[i] * i; codes.push(sum % 103, 106); }
+      const mods = codes.reduce((s, c) => s + [...P128[c]].reduce((a, d) => a + +d, 0), 0);
+      const mw = Math.max(1, Math.min(3, Math.floor((bw - 2 * P - 20) / mods)));
+      const top = by + 140, bot = by + bh - 34; let bxx = Math.round(cx - mods * mw / 2);
+      codes.forEach(c => { const pt = P128[c]; for (let i = 0; i < pt.length; i++) { const wd = +pt[i] * mw; if (i % 2 === 0) x.fillRect(bxx, top, wd, bot - top); bxx += wd; } });
+      font(400, 18, MONO); txt(code, cx, by + bh - 12, "center", bw - 2 * P, false); }
+    // אחסון + יצרן
+    { const [bx, by, bw, bh] = ROLL.info, R = bx + bw - P, mw = bw - 2 * P;
+      const frozen = /קפוא|frozen/i.test((L.storage || "") + " " + (L.storage_text || "") + " " + (L.name || ""));
+      let y = by + P;
+      if (frozen) { x.fillRect(bx + P, y, mw, 44); x.fillStyle = "#fff"; font(700, 30); txt("מוצר קפוא", bx + bw / 2, y + 33, "center", mw - 8); x.fillStyle = "#000"; y += 56; }
+      // המלל של המוצר כמו על המגש (רכיבים, אחסון, אזהרות) – הכי גדול שנכנס בתיבה; אין → הוראת האחסון מהכרטיס
+      const iso2 = s => String(s).replace(/-?\d+(?:[.,–-]\d+)?\s*°C/g, m => "⁦" + m + "⁩");   // טמפרטורה משמאל לימין
+      let paras = (L.reg || []).filter(Boolean).map(iso2);
+      if (!paras.length) { const st = L.storage_text || (frozen ? "לשמור בהקפאה -18°C עד השימוש. אין להפשיר ולהקפיא שנית." : ""); if (st) paras = [iso2(st)]; }
+      const makerPx = 15, makerLines = L.maker ? (font(400, makerPx), wrap(L.maker, mw).slice(0, 2)) : [];
+      const room = by + bh - P - y - makerLines.length * (makerPx + 4) - (makerLines.length ? 6 : 0);
+      let px = 21, lay = [];
+      for (; px >= 10; px--) {
+        font(px >= 16 ? 700 : 400, px); lay = []; let hh = 0;
+        paras.forEach((p, i) => { wrap(p, mw).forEach(s => { lay.push(s); hh += px + 4; }); if (i < paras.length - 1) { lay.push(""); hh += 4; } });
+        if (hh <= room) break;
+      }
+      font(px >= 16 ? 700 : 400, px);
+      lay.forEach(s => { if (s) { txt(s, R, y + px, "right", mw); y += px + 4; } else y += 4; });
+      if (makerLines.length) { font(400, makerPx); let my = by + bh - P - makerLines.length * (makerPx + 4) + makerPx; makerLines.forEach(s => { txt(s, R, my, "right", mw); my += makerPx + 4; }); } }
+    // קוד מוצר בגדול
+    { const [bx, by, bw, bh] = ROLL.code, cx = bx + bw / 2;
+      font(400, 18); txt("קוד מוצר", cx, by + 26, "center", bw - 8);
+      fitPx(String(L.plu), 700, 56, 24, bw - 16, MONO); txt(String(L.plu), cx, by + bh / 2 + 34, "center", bw - 16, false); }
+    // כשרות
+    if (L.kosher) { const [bx, by, bw, bh] = ROLL.kosher, cx = bx + bw / 2, p = fitPx(L.kosher, 700, 48, 20, bw - 50);
+      const tw = x.measureText(L.kosher).width + 30, th = p + 26;
+      x.lineWidth = 4; x.strokeRect(cx - tw / 2, by + (bh - th) / 2, tw, th); txt(L.kosher, cx, by + (bh + p * 0.72) / 2, "center", bw - 50); }
+    return cv;
+  }
+  async function labelCanvas(L, size) {
+    if ((size || "99x80") === "99x80") return rollCanvas(L);
+    const [wmm, hmm] = SIZES[size] || SIZES["99x80"], DP = 8;
+    const W = wmm * DP, H = hmm * DP, M = 16, R = W - M, CW = W - 2 * M;
+    const HEB = '"IBM Plex Sans Hebrew", Arial, sans-serif', MONO = '"IBM Plex Mono", "Courier New", monospace';
+    try { await Promise.all([`700 40px ${HEB}`, `400 20px ${HEB}`, `700 40px ${MONO}`].map(f => document.fonts.load(f))); } catch (e) { /* גופן חלופי */ }
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#fff"; x.fillRect(0, 0, W, H); x.fillStyle = "#000"; x.strokeStyle = "#000";
+    const font = (w, px, fam) => { x.font = `${w} ${px}px ${fam || HEB}`; };
+    const tR = (s, xr, y, mw) => { x.direction = "rtl"; x.textAlign = "right"; x.fillText(s, xr, y, mw); };
+    const tL = (s, xl, y, mw) => { x.direction = "ltr"; x.textAlign = "left"; x.fillText(s, xl, y, mw); };
+    const tC = (s, xc, y, mw, rtl = true) => { x.direction = rtl ? "rtl" : "ltr"; x.textAlign = "center"; x.fillText(s, xc, y, mw); };
+    const fit = (s, w, px, min, fam) => { let p = px; font(w, p, fam); while (p > min && x.measureText(s).width > CW) { p -= 2; font(w, p, fam); } return p; };
+    const box = (x0, y0, w, h, lw = 3) => { x.lineWidth = lw; x.strokeRect(x0 + lw / 2, y0 + lw / 2, w - lw, h - lw); };
+    const small = H < 900;                                   // 99×80 – צפוף יותר
+    let y = M;
+    // שורה עליונה: החנות + כשרות
+    font(700, small ? 32 : 36); tR(L.store || "", R, y + 34, CW * 0.65);
+    if (L.kosher) { font(700, small ? 28 : 32); const kw = x.measureText(L.kosher).width + 24; box(M, y, kw, 46); tC(L.kosher, M + kw / 2, y + 34, kw - 12); }
+    y += 54; x.fillRect(M, y, CW, 4); y += 12;
+    // שם המוצר: שורה אחת, ואם ארוך – שתיים
+    const name = String(L.name || "");
+    let p = fit(name, 700, small ? 58 : 66, 40);
+    if (x.measureText(name).width > CW) {
+      const words = name.split(/\s+/); let a = words.slice(), b = [];
+      font(700, small ? 46 : 52);
+      while (a.length > 1 && x.measureText(a.join(" ")).width > CW) b.unshift(a.pop());
+      tR(a.join(" "), R, y + (small ? 44 : 50), CW); tR(b.join(" "), R, y + (small ? 92 : 104), CW); y += small ? 104 : 118;
+    } else { tR(name, R, y + p, CW); y += p + 14; }
+    // קוד + אצווה
+    font(400, small ? 24 : 28); tR(`${L.plu}${L.batch ? "  ·  אצווה " + L.batch : ""}`, R, y + 24, CW); y += 36;
+    // אחסון (פס שחור)
+    const frozen = /קפוא|frozen/i.test((L.storage || "") + " " + (L.storage_text || "") + " " + name);
+    const st = frozen ? "מוצר קפוא · לשמור בהקפאה -18°C · אין להפשיר ולהקפיא שנית" : (L.storage_text || "");
+    if (st) { x.fillRect(M, y, CW, small ? 40 : 46); x.fillStyle = "#fff"; font(700, small ? 24 : 28); tC(st, W / 2, y + (small ? 29 : 33), CW - 16); x.fillStyle = "#000"; y += small ? 48 : 56; }
+    // תאריכים + נטו
+    const bh = small ? 100 : 120, g = 8, dw = Math.round(CW * 0.26), nw = CW - 2 * dw - 2 * g;
+    const cell = (x0, w, k, v, vpx) => { box(x0, y, w, bh); font(400, small ? 20 : 24); tR(k, x0 + w - 10, y + (small ? 26 : 30), w - 16);
+      font(700, vpx, MONO); tC(v, x0 + w / 2, y + bh - (small ? 16 : 20), w - 12, false); };
+    cell(R - dw, dw, "תאריך ייצור", dmy(L.produced_on), small ? 38 : 44);
+    cell(R - 2 * dw - g, dw, "לשימוש עד", dmy(L.expires_on), small ? 38 : 44);
+    box(M, y, nw, bh, 5); font(400, small ? 20 : 24); tR('משקל נטו (ק"ג)', M + nw - 10, y + (small ? 26 : 30), nw - 16);
+    font(700, small ? 62 : 72, MONO); tC(kg3(L.net_g), M + nw / 2, y + bh - (small ? 14 : 18), nw - 16, false);
+    y += bh + 8;
+    // קרטון / מגשים / יצרן
+    font(400, small ? 22 : 26);
+    tR(`קרטון ${String(L.serial).padStart(8, "0")}${L.tray_n ? "  ·  " + L.tray_n + " מגשים" : ""}${L.maker ? "  ·  " + L.maker : ""}`, R, y + 22, CW); y += 34;
+    // ברקוד GS1-128: רוחב מודול שלם בנקודות (קריא בסורק), ממורכז
+    const {segs, hri} = barcodeParts(L.barcode), codes = c128(segs);
+    const mods = codes.reduce((s, c) => s + [...P[c]].reduce((a, d) => a + +d, 0), 0);
+    const mw = Math.max(1, Math.min(4, Math.floor(CW / mods)));
+    const hriY = H - M - 2, barBot = hriY - (small ? 26 : 30), barTop = Math.max(y + 4, barBot - (small ? 150 : 220));
+    let bx = Math.round((W - mods * mw) / 2);
+    codes.forEach(c => { const pt = P[c]; for (let i = 0; i < pt.length; i++) { const wd = +pt[i] * mw; if (i % 2 === 0) x.fillRect(bx, barTop, wd, barBot - barTop); bx += wd; } });
+    font(400, small ? 22 : 24, MONO); tC(hri, W / 2, hriY, CW, false);
+    return cv;
+  }
+  function rotated(cv) {   // מדבקה שנכנסת למדפסת לרוחב
+    const o = document.createElement("canvas"); o.width = cv.height; o.height = cv.width;
+    const x = o.getContext("2d"); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(cv, 0, 0); return o;
+  }
+  // ZPL: תמונה בשחור-לבן (^GFA) בדחיסת ASCII של זברה (חזרות, "," = סוף שורה ריק, ":" = כמו השורה הקודמת)
+  function acs(s) {
+    let o = "";
+    for (let i = 0; i < s.length;) {
+      let j = i; while (j < s.length && s[j] === s[i]) j++;
+      let n = j - i;
+      if (n > 1) { while (n >= 20) { const t = Math.min(400, Math.floor(n / 20) * 20); o += String.fromCharCode(102 + t / 20); n -= t; } if (n > 0) o += String.fromCharCode(70 + n); }
+      o += s[i]; i = j;
+    }
+    return o;
+  }
+  function canvasZpl(cv) {
+    const W = cv.width, H = cv.height, rb = Math.ceil(W / 8), d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+    let out = "", prev = null;
+    for (let y = 0; y < H; y++) {
+      let hex = "";
+      for (let b = 0; b < rb; b++) {
+        let v = 0;
+        for (let i = 0; i < 8; i++) { const px = b * 8 + i; if (px < W) { const o = (y * W + px) * 4; if (d[o + 3] > 0 && d[o] * 0.299 + d[o + 1] * 0.587 + d[o + 2] * 0.114 < 128) v |= 128 >> i; } }
+        hex += (v < 16 ? "0" : "") + v.toString(16).toUpperCase();
+      }
+      if (hex === prev) { out += ":"; continue; }
+      prev = hex;
+      const t = hex.replace(/0+$/, "");
+      out += acs(t) + (t.length < hex.length ? "," : "");
+    }
+    return `^XA^PW${W}^LL${H}^LH0,0^FO0,0^GFA,${rb * H},${rb * H},${rb},${out}^FS^PQ1^XZ`;
+  }
+  async function labelImage(L) { const c = PR.cfg(); const cv = await labelCanvas(L, c.size); return c.rotate ? rotated(cv) : cv; }
+  function printFrame(html, css) {
     let f = document.getElementById("crt-print");
     if (!f) { f = document.createElement("iframe"); f.id = "crt-print"; f.style.cssText = "position:fixed;width:0;height:0;border:0;left:-10px"; document.body.appendChild(f); }
     const d = f.contentDocument;
-    d.open(); d.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>${LABEL_CSS}</style></head><body>${labelHtml(L)}</body></html>`); d.close();
-    setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { say(T("ההדפסה נכשלה – לבדוק את המדפסת")); } }, 150);
+    d.open(); d.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>${css}</style></head><body>${html}</body></html>`); d.close();
+    setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { say(T("ההדפסה נכשלה – לבדוק את המדפסת")); } }, 250);
+  }
+  // מחזיר true אם המדבקה נשלחה, אחרת את הסיבה (בחלון הדפדפן – תמיד true; את ההדפסה עצמה מאשרים בחלון)
+  async function printLabel(L) {
+    const c = PR.cfg();
+    if (c.mode === "net") {
+      try {
+        const zpl = canvasZpl(await labelImage(L));
+        await SC.netCall("/station/print", {body: {printer: SC.netCfg().printer || null, zpl}, timeout: 15000});
+        return true;
+      } catch (e) { return e.message; }
+    }
+    if (c.size === "100x150" && !c.rotate)
+      return printFrame(labelHtml(L), LABEL_CSS), true;
+    const [w, h] = SIZES[c.size] || SIZES["99x80"], [pw, ph] = c.rotate ? [h, w] : [w, h];
+    const src = (await labelImage(L)).toDataURL("image/png");
+    printFrame(`<img src="${src}" alt="">`, `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
+    return true;
+  }
+  const SAMPLE = () => ({store: STORE.name || "החנות", kosher: "כשר", name: "חזה עוף טרי – הדפסת ניסיון", plu: 123, batch: "A17",
+    produced_on: iso(new Date()), expires_on: addDays(iso(new Date()), 5), net_g: 12345, tray_n: 12, serial: 1,
+    maker: "יצרן: " + (STORE.name || "החנות"), barcode: localBarcode(null, 123, iso(new Date()), addDays(iso(new Date()), 5), 12345, 1)});
+  // המלל הרגולטורי של המוצר (כמו על המגש במכונת האריזה) – 0212 carton_reg_texts; נשמר במכשיר להדפסה בלי רשת
+  async function regTexts(plu) {
+    try { const r = await rpc("carton_reg_texts", {p_store: S(), p_plu: plu}); const t = (r && r.texts) || []; LS.set("reg_" + plu, t); return t; }
+    catch (e) { return LS.get("reg_" + plu, []); }
   }
   function labelFrom(c, info) {
     const s = (c && c.label) || {};
     return Object.assign({store: STORE.name || "", maker: s.maker || ("יצרן: " + (STORE.name || "")), kosher: info && info.kosher,
-                          storage: info && info.storage, storage_text: info && info.storage_text, batch: info && info.batch && info.batch.batch_no},
+                          storage: info && info.storage, storage_text: info && info.storage_text, batch: info && info.batch && info.batch.batch_no,
+                          reg: (info && info.reg) || []},
                          s, {barcode: c.barcode, serial: c.serial, plu: c.plu, name: c.name, net_g: c.net_g, tray_n: c.tray_n,
                              produced_on: c.produced_on, expires_on: c.expires_on});
   }
@@ -318,6 +642,7 @@ if (typeof registerModule === "function") (() => {
     }
     if (plu) {
       let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+      info.reg = await regTexts(+plu);
       if (F && F.plu === +plu) F.info = info; else F = newF(info);
     } else F = null;
     v.innerHTML = `<div class="crt crt-st">
@@ -552,7 +877,7 @@ if (typeof registerModule === "function") (() => {
     const btn = $("#crt-print-b"); if (btn) { btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = T("מדפיס…"); }
     const d = F.dates, info = F.info, b = bottom(), net = Math.round(productNet());
     const label = {store: STORE.name || "", maker: "יצרן: " + (STORE.name || ""), kosher: info.kosher, storage: info.storage,
-                   storage_text: info.storage_text, batch: info.batch && info.batch.batch_no};
+                   storage_text: info.storage_text, batch: info.batch && info.batch.batch_no, reg: info.reg || []};
     const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
                   tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
                   produced_on: d.produced, expires_on: d.expires, dates_source: d.src, dates_confirmed: true,
@@ -571,7 +896,7 @@ if (typeof registerModule === "function") (() => {
       carton = {serial: ser, plu: F.plu, name: info.name, net_g: net, tray_n: json.tray_n, produced_on: d.produced, expires_on: d.expires,
                 barcode: localBarcode(null, F.plu, d.produced, d.expires, net, ser), label, offline: true};
     }
-    printLabel(labelFrom(carton, info));
+    printLabel(labelFrom(carton, info)).then(r => { if (r !== true) say(T("הקרטון נרשם אבל המדבקה לא יצאה: {0}. להדפיס שוב מ\"קרטוני היום\"", [r])); });
     // הקרטון הבא מאותו מוצר: אותם תאריכים (כבר אושרו), אותה תחתית
     F.last = carton; F.lastNet = net; F.waitEmpty = true; F.client_id = uuid(); F.tray_src = null;
     if (HOME) { HOME.today_n++; HOME.today_kg = +HOME.today_kg + net / 1000; }
@@ -661,7 +986,7 @@ if (typeof registerModule === "function") (() => {
             ${HOME && HOME.admin && c.status === "storage" ? `<button class="btn ghost" data-cx="${c.id}">${esc(T("ביטול"))}</button>` : ""}</td></tr>`).join("")}</table>`
       : `<p class="mut">${esc(T("עוד לא נשקלו קרטונים היום"))}</p>`;
     $$("#crt-dl [data-rp]").forEach(b => b.onclick = async () => {
-      try { const r = await rpc("carton_reprint", {p_store: S(), p_id: b.dataset.rp}); printLabel(labelFrom(r.carton, null)); } catch (e) { say(e.message); }
+      try { const r = await rpc("carton_reprint", {p_store: S(), p_id: b.dataset.rp}); const p = await printLabel(labelFrom(r.carton, null)); if (p !== true) say(p); } catch (e) { say(e.message); }
     });
     $$("#crt-dl [data-cx]").forEach(b => b.onclick = async () => {
       const why = prompt(T("סיבת הביטול (חובה)")); if (!why || why.trim().length < 2) return;
@@ -715,11 +1040,34 @@ if (typeof registerModule === "function") (() => {
   async function setView() {
     const v = $("#v");
     if (!HOME) try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    const c = SC.cfg();
+    const c = SC.cfg(), n = SC.netCfg(), pc = PR.cfg();
+    const src = c.mock ? "mock" : c.src === "net" ? "net" : "serial";
+    const opt = (list, cur) => (list || []).map(o => `<option value="${esc(o.name)}" ${o.name === cur ? "selected" : ""}>${esc(o.label || o.name)}</option>`).join("");
     v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton${F ? ":p=" + F.plu : ""}">${esc(T("← העמדה"))}</a><h2>${esc(T("ראש השקילה"))}</h2></div>
       ${scaleHtml(false)}
-      <div class="crt-row"><button class="btn amber" id="crt-con">${esc(T("חבר ראש שקילה"))}</button>
-        <label><input type="checkbox" id="crt-mk" ${c.mock ? "checked" : ""}> ${esc(T("משקל הדגמה (בלי ראש שקילה)"))}</label></div>
+      <div class="crt-row crt-src">${[["serial", "כבל למחשב"], ["net", "דרך החנות (רשת)"], ["mock", "משקל הדגמה"]].map(([k, t]) =>
+        `<label><input type="radio" name="crt-src" value="${k}" ${src === k ? "checked" : ""}> ${esc(T(t))}</label>`).join("")}</div>
+      ${src === "net" ? (n.token ? `<div class="crt-form">
+          <p class="mut">${esc(T("מצומד למחשב בחנות"))} <b class="num" dir="ltr">${esc(n.base)}</b>${n.site ? " · " + esc(n.site) : ""}</p>
+          <label>${esc(T("ראש שקילה"))} <select id="crt-nsc">${opt(n.scales, n.scale)}</select></label>
+          <label>${esc(T("מדפסת"))} <select id="crt-npr">${opt(n.printers, n.printer)}</select></label>
+          <button class="btn ghost" id="crt-unpair">${esc(T("צימוד מחדש"))}</button></div>`
+        : `<div class="crt-form">
+          <p class="mut">${esc(T("בעלים מפיק קוד במסך הניהול של החנות (תפריט ← עמדות שקילה). העמדה צריכה להיות ברשת של החנות, ואישור החנות מותקן בה (כמו בטלפונים)."))}</p>
+          <label>${esc(T("כתובת המחשב בחנות"))} <input id="crt-nb" class="num" dir="ltr" placeholder="10.0.0.0:8443" value="${esc(n.base || "")}"></label>
+          <label>${esc(T("קוד מהמסך"))} <input id="crt-ncode" class="num" dir="ltr" inputmode="numeric" maxlength="6"></label>
+          <label>${esc(T("שם העמדה"))} <input id="crt-nname" value="${esc(station())}"></label>
+          <button class="btn amber" id="crt-pair">${esc(T("צימוד"))}</button>
+          <a class="link" id="crt-ntest" target="_blank" rel="noopener">${esc(T("בדיקת חיבור (נפתח בלשונית)"))}</a></div>`) : ""}
+      ${src === "serial" ? `<div class="crt-row"><button class="btn amber" id="crt-con">${esc(T("חבר ראש שקילה"))}</button></div>` : ""}
+      <h2>${esc(T("הדפסה"))}</h2>
+      <div class="crt-form">
+        <label>${esc(T("לאן"))} <select id="crt-pm"><option value="browser" ${pc.mode !== "net" ? "selected" : ""}>${esc(T("חלון הדפסה של המחשב"))}</option>
+          <option value="net" ${pc.mode === "net" ? "selected" : ""}>${esc(T("מדפסת תוויות דרך החנות"))}</option></select></label>
+        <label>${esc(T("גודל מדבקה"))} <select id="crt-psz">${Object.keys(SIZES).map(k => `<option value="${k}" ${pc.size === k ? "selected" : ""}>${SIZES[k][0]}×${SIZES[k][1]} ${esc(T("מ\"מ"))}</option>`).join("")}</select></label>
+        <label><input type="checkbox" id="crt-prot" ${pc.rotate ? "checked" : ""}> ${esc(T("המדבקה יוצאת לרוחב (סיבוב)"))}</label>
+        <button class="btn" id="crt-ptest">${esc(T("הדפסת ניסיון"))}</button></div>
+      <div class="crt-prev"><img id="crt-pimg" alt=""></div>
       <details><summary>${esc(T("הגדרות תקשורת (טכנאי)"))}</summary>
         <div class="crt-form"><label>${esc(T("מהירות"))} <input id="crt-baud" class="num" value="${esc(c.baud)}"></label>
         <label>${esc(T("תבנית משקל"))} <input id="crt-rx" class="num" dir="ltr" value="${esc(c.rx)}"></label>
@@ -734,16 +1082,45 @@ if (typeof registerModule === "function") (() => {
       <p class="mut">${esc(T("עמדה"))}: <span data-noi18n>${esc(station())}</span> · ${esc(T("מספרים שמורים לעבודה בלי רשת"))}: <span class="num">${(() => { const b = LS.get("block", null); return b ? Math.max(0, b.to - b.next + 1) : 0; })()}</span></p>
       </div>`;
     bindScale(v);
-    $("#crt-con").onclick = async () => { const c2 = SC.cfg(); c2.mock = false; LS.set("scale", c2); SC.mock = false;
+    if ($("#crt-con")) $("#crt-con").onclick = async () => { const c2 = SC.cfg(); c2.mock = false; LS.set("scale", c2); SC.mock = false;
       if (!(await SC.connect(true))) say(SC.err || T("החיבור נכשל")); };
-    $("#crt-mk").onchange = e => { const c2 = SC.cfg(); c2.mock = e.target.checked; LS.set("scale", c2); if (c2.mock) SC.startMock(); else SC.mock = false; setView(); };
+    $$("input[name=crt-src]").forEach(r => r.onchange = async () => {
+      const c2 = SC.cfg(), k = r.value; c2.mock = k === "mock"; if (k !== "mock") c2.src = k; LS.set("scale", c2);
+      if (k === "mock") { if (SC.port) await SC.close(); SC.startMock(); }
+      else { SC.mock = false; if (k === "net") { if (SC.port) await SC.close(); SC.netLoop(); } else if ("serial" in navigator && (await navigator.serial.getPorts()).length) SC.connect(false); }
+      setView();
+    });
+    const nb = $("#crt-nb"), nt = $("#crt-ntest");
+    if (nb && nt) { const u = () => { const b = nb.value.trim(); nt.href = b ? "https://" + b + "/station/info" : "#"; }; nb.oninput = u; u(); }
+    if ($("#crt-pair")) $("#crt-pair").onclick = async () => {
+      const base = nb.value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""), code = $("#crt-ncode").value.trim(), name = $("#crt-nname").value.trim();
+      if (!base || !/^\d{6}$/.test(code)) return say(T("צריך כתובת וקוד בן 6 ספרות"));
+      LS.set("net", {base});
+      try {
+        const r = await SC.netCall("/station/pair", {body: {code, name}, noAuth: true, timeout: 6000});
+        LS.set("net", {base, token: r.token, site: r.site, scales: r.scales, printers: r.printers,
+                       scale: (r.scales[0] || {}).name || "", printer: (r.printers[0] || {}).name || ""});
+        if (name) LS.set("station", name);
+        say(T("העמדה צומדה לחנות")); SC.netLoop(); setView();
+      } catch (e) { say(e.message); }
+    };
+    if ($("#crt-unpair")) $("#crt-unpair").onclick = () => { if (!confirm(T("לבטל את הצימוד בעמדה הזו? צריך קוד חדש מהמסך של החנות"))) return; LS.set("net", {base: n.base}); setView(); };
+    const nsel = (id, key) => { const s = $(id); if (s) s.onchange = () => { LS.set("net", Object.assign(SC.netCfg(), {[key]: s.value})); }; };
+    nsel("#crt-nsc", "scale"); nsel("#crt-npr", "printer");
+    const prev = async () => { const img = $("#crt-pimg"); if (img) img.src = (await labelImage(SAMPLE())).toDataURL("image/png"); };
+    const pset = () => { const m = $("#crt-pm").value;
+      if (m === "net" && !SC.netCfg().token) { $("#crt-pm").value = "browser"; return say(T("קודם לצמד את העמדה לחנות (למעלה: דרך החנות)")); }
+      LS.set("print", {mode: m, size: $("#crt-psz").value, rotate: $("#crt-prot").checked}); prev(); };
+    $("#crt-pm").onchange = pset; $("#crt-psz").onchange = pset; $("#crt-prot").onchange = pset;
+    $("#crt-ptest").onclick = async () => { const r = await printLabel(SAMPLE()); say(r === true ? T("נשלחה מדבקת ניסיון") : r); };
+    prev();
     $("#crt-scs").onclick = () => { LS.set("scale", Object.assign(SC.cfg(), {baud: +$("#crt-baud").value || 9600, rx: $("#crt-rx").value, stableRx: $("#crt-srx").value,
       unstableRx: $("#crt-urx").value, unit: $("#crt-unit").value, poll: $("#crt-poll").value}));
       if (SC.port) SC.connect(false).then(ok => say(ok ? T("נשמר וחובר מחדש") : (SC.err || T("החיבור נכשל")))); else say(T("נשמר")); };
     const rawT = setInterval(() => {
       const r = $("#crt-raw"); if (!r) return clearInterval(rawT);
       $("#crt-bytes").textContent = SC.bytes + (SC.port && SC.info ? " · " + SC.info + " · " + (SC.cfg().baud) : "");
-      r.textContent = SC.port ? (SC.raw.join("").slice(-600) || T("מחובר – לא הגיע כלום מהמשקל")) : T("לא מחובר");
+      r.textContent = SC.port || SC.net ? (SC.raw.join("").slice(-600) || T("מחובר – לא הגיע כלום מהמשקל")) : T("לא מחובר");
     }, 500);
   }
 
@@ -760,5 +1137,6 @@ if (typeof registerModule === "function") (() => {
     if (a.startsWith("close=")) return closeProductView(a.slice(6));
     return stationView(null);
   }
+  if (window.CTN_TEST) window.CTN_TEST = {labelCanvas, longCode, qrMatrix, canvasZpl, localBarcode};   // לבדיקות בלבד
   registerModule({key: "carton", title: "עמדת קרטונים", desc: "שקילת קרטונים, מדבקה ויציאה מהמלאי", view});
 })();
