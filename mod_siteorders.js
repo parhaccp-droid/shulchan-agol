@@ -3,7 +3,8 @@
    #siteorders            – היום (שעון ישראל)
    #siteorders:<YYYY-MM-DD> – יום אחר
    #siteorders:o-<הזמנה>  – הזמנה אחת (בלי ":" – הנתב של index.html חותך בנקודתיים)
-   רישום בלבד: לא נכנס למלאי ולמכירות עד שהבעלים מחליט. כסף (מחירים, סכומים) – בעלים בלבד (נבדק במסד). */
+   #siteorders:stock[-<YYYY-MM-DD>] – מה ירד / היה יורד מהמלאי (0381)
+   מלאי (0381): רק מה שנמכר באתר יורד מהמגשים, ורק אחרי שהבעלים מדליק (site_stock_set). מכירות – רישום בלבד. כסף (מחירים, סכומים) – בעלים בלבד (נבדק במסד). */
 "use strict";
 (() => {
   const T = s => (window.I18N && I18N.t ? I18N.t(s) : s);
@@ -68,7 +69,8 @@
     S.day = d;
     v.innerHTML = `<h2>${esc(T("הזמנות מהאתר"))}</h2><div class="empty">${esc(T("טוען…"))}</div>`;
     let x;
-    try { x = S.data = await rpc("site_orders_day", {p_store: STORE.id, p_day: d}); }
+    let stk = null;
+    try { [x, stk] = await Promise.all([rpc("site_orders_day", {p_store: STORE.id, p_day: d}), rpc("site_stock_status", {p_store: STORE.id}).catch(() => null)]); S.data = x; }
     catch (e) { v.innerHTML = `<h2>${esc(T("הזמנות מהאתר"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
     if (!location.hash.startsWith("#siteorders")) return;
     const owner = !!x.money;
@@ -80,7 +82,9 @@
         <div class="st-day"><a class="btn" href="#siteorders:${shift(d, -1)}" aria-label="${esc(T("יום קודם"))}">›</a>
           <b>${esc(dayName(d))}</b>
           ${d < today() ? `<a class="btn" href="#siteorders:${shift(d, 1)}" aria-label="${esc(T("יום הבא"))}">‹</a>` : ""}</div></div>
-      <p class="st-mode">${esc(T("רישום בלבד – ההזמנות לא נכנסות עדיין למלאי ולמכירות."))}
+      <p class="st-mode">${stk && stk.mode === "on"
+          ? `${esc(T("מכירות האתר יורדות מהמלאי מ־"))}<span class="num">${esc(dmy(stk.from))}</span>.`
+          : esc(T("ההזמנות עדיין לא יורדות מהמלאי."))} <a href="#siteorders:stock">${esc(T(stk && stk.mode === "on" ? "מה ירד מהמלאי" : "מה היה יורד מהמלאי"))}</a>
         ${src ? `<span class="mut">${esc(T("אירוע אחרון מהאתר:"))} <span class="num">${esc(src.last_event_at ? new Date(src.last_event_at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : T("עוד לא התקבל"))}</span></span>`
               : `<b>${esc(T("האתר עוד לא מחובר לסניף הזה."))}</b>`}</p>
       ${owner && x.totals ? totalsBox(x.totals) : ""}
@@ -126,6 +130,61 @@
     });
   }
 
+  // ---------- מלאי (0381) ----------
+  const dmy = d => d ? String(d).slice(8, 10) + "/" + String(d).slice(5, 7) : "";
+  const sunday = () => { const d = today(), w = new Date(d + "T12:00:00").getDay(); return shift(d, -w); };
+  async function stockView(from) {
+    const v = $("#v");
+    v.innerHTML = `<h2>${esc(T("הזמנות מהאתר – מלאי"))}</h2><div class="empty">${esc(T("טוען…"))}</div>`;
+    let st, x;
+    try {
+      st = await rpc("site_stock_status", {p_store: STORE.id});
+      from = from || (st.mode === "on" && st.from) || sunday();
+      x = await rpc("site_stock_preview", {p_store: STORE.id, p_from: from});
+    } catch (e) { v.innerHTML = `<h2>${esc(T("הזמנות מהאתר – מלאי"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
+    if (!location.hash.startsWith("#siteorders:stock")) return;
+    const on = x.mode === "on", owner = ROLE === "owner";
+    const rows = x.products || [], sk = x.skipped || {}, anyHeld = rows.some(r => Number(r.held));
+    v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
+      <h2>${esc(T("הזמנות מהאתר – מלאי"))}</h2>
+      <p class="st-mode">${on ? `${esc(T("מחובר: מה שנמכר באתר (ששולם באתר) יורד מהמגשים, מ־"))}<span class="num">${esc(dmy(x.stock_from))}</span>.`
+        : esc(T("עוד לא מחובר – זה מה שהיה יורד. שום דבר לא ירד מהמלאי."))}
+        <span class="mut">${esc(T("מה שנלקט להזמנה שמשולמת באתר יורד כבר בליקוט. הזמנה שמשולמת בקופה – הקופה מורידה כשמשלמים; עד אז היא \"מוחזקת בהזמנות\". מכירה שלפני הספירה האחרונה של המוצר – לא יורדת (הספירה כבר כוללת אותה)."))}</span></p>
+      <form class="st-from"><label>${esc(T("מתאריך"))} <input type="date" name="from" value="${esc(x.from)}" max="${esc(today())}"></label>
+        <button class="btn" type="submit">${esc(T("הצג"))}</button></form>
+      <div class="st-sum">
+        <span class="st-chip"><b class="num">${x.orders || 0}</b> ${esc(T("הזמנות ששולמו באתר"))}</span>
+        ${sk.pos_paid ? `<span class="st-chip"><b class="num">${sk.pos_paid}</b> ${esc(T("שורות ששולמו בקופה – לא יורדות"))}</span>` : ""}
+        ${sk.paid_unknown || sk.picked_unknown ? `<span class="st-chip bad"><b class="num">${(sk.paid_unknown || 0) + (sk.picked_unknown || 0)}</b> ${esc(T("ערוץ לא ידוע – לא יורד"))}</span>` : ""}
+        ${sk.unmatched ? `<span class="st-chip bad"><b class="num">${sk.unmatched}</b> ${esc(T("לא הותאם – לא יורד"))}</span>` : ""}
+      </div>
+      ${rows.length ? `<div class="st-wrap"><table class="st-tbl"><thead><tr><th>${esc(T("קוד"))}</th><th>${esc(T("שם"))}</th>
+          <th>${esc(T(on ? "צריך לרדת" : "היה יורד"))}</th>${on ? `<th>${esc(T("ירד בפועל"))}</th>` : ""}<th>${esc(T("יש עכשיו במגשים"))}</th>${anyHeld ? `<th>${esc(T("מוחזק בהזמנות לקופה"))}</th>` : ""}<th>${esc(T("הזמנות"))}</th></tr></thead>
+        <tbody>${rows.map(r => `<tr${on && Number(r.taken) < Number(r.want) ? ' class="st-short"' : ""}>
+          <td class="num">${esc(r.plu)}</td><td>${esc(r.name || "")}${Number(r.picked) ? `<div class="mut">${esc(T("מתוכם נלקט וממתין לתשלום:"))} <span class="num">${esc(q(r.picked, r.unit))}</span></div>` : ""}${Number(r.before_count) ? `<div class="mut">${esc(T("נמכר לפני הספירה – לא יורד:"))} <span class="num">${esc(q(r.before_count, r.unit))}</span>${r.counted_at ? ` <span class="num">(${esc(T("נספר"))} ${esc(dmy(new Date(r.counted_at).toLocaleDateString("en-CA", {timeZone: "Asia/Jerusalem"})))})</span>` : ""}</div>` : ""}</td>
+          <td class="num">${esc(q(r.want, r.unit))}</td>${on ? `<td class="num">${esc(q(r.taken, r.unit))}</td>` : ""}
+          <td class="num">${esc(q(r.have, r.unit))}</td>${anyHeld ? `<td class="num">${Number(r.held) ? esc(q(r.held, r.unit)) : ""}</td>` : ""}<td class="num">${esc(r.orders)}</td></tr>`).join("")}</tbody></table></div>
+        ${on ? `<p class="mut">${esc(T("ירד פחות ממה שצריך = לא היה מספיק במגשים (נמכר מהדלפק/תפזורת) – כמו במכירות הקופה."))}</p>` : ""}`
+        : `<div class="empty">${esc(T("אין מכירות מהאתר בתאריכים האלה."))}</div>`}
+      ${owner ? `<div class="st-act">${on
+          ? `<button class="btn" type="button" data-act="off">${esc(T("להפסיק להוריד מהמלאי"))}</button>
+             <span class="mut">${esc(T("מה שכבר ירד – נשאר."))}</span>`
+          : `<button class="btn amber" type="button" data-act="on">${esc(T("להוריד מהמלאי מ־"))}${esc(dmy(x.from))}</button>
+             <span class="mut">${esc(T("כל מה שנמכר באתר מהתאריך הזה יירד עכשיו, ומכירות חדשות – לבד."))}</span>`}
+        <span class="st-msg" role="status"></span></div>` : ""}`;
+    v.querySelector(".st-from").onsubmit = ev => { ev.preventDefault(); const d = new FormData(ev.target).get("from"); if (d) location.hash = "#siteorders:stock-" + d; };
+    const b = v.querySelector("[data-act]");
+    if (b) b.onclick = async () => {
+      const turnOn = b.dataset.act === "on", msg = v.querySelector(".st-act .st-msg");
+      if (!confirm(T(turnOn ? `להוריד מהמלאי את כל מה שנמכר באתר מ־${dmy(x.from)}? אפשר לעצור אחר כך, אבל מה שירד – נשאר.` : "להפסיק להוריד מכירות אתר מהמלאי?"))) return;
+      b.disabled = true; msg.className = "st-msg state wait"; msg.textContent = T("מעדכן…");
+      try {
+        await rpc("site_stock_set", {p_store: STORE.id, p_mode: turnOn ? "on" : "off", p_from: turnOn ? x.from : null});
+        stockView(turnOn ? x.from : from);
+      } catch (e) { b.disabled = false; msg.className = "st-msg state bad"; msg.textContent = e.message; }
+    };
+  }
+
   const PICK = {pending: "ממתין", picked: "נלקט", missing: "לא היה", replaced: "הוחלף"};
   async function orderView(id) {
     const v = $("#v");
@@ -156,6 +215,7 @@
 
   function view(arg) {
     if (arg && arg.startsWith("o-")) return orderView(decodeURIComponent(arg.slice(2)));
+    if (arg === "stock" || (arg && arg.startsWith("stock-"))) return stockView(arg.length > 6 ? arg.slice(6) : null);
     if (arg && /^\d{4}-\d{2}-\d{2}$/.test(arg)) return dayView(arg);
     return dayView(today());
   }
