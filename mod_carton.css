@@ -151,3 +151,18 @@
   .crt-main>#crt-print-b{grid-column:2;min-height:140px;font-size:34px;align-self:stretch}
   .crt-main>#crt-ph{grid-column:1/-1}
 }
+
+/* מי אורז (0213) */
+.crt-who:empty{display:none}
+.crt-whob{display:flex;align-items:center;gap:12px;width:100%;margin:0 0 10px;padding:8px 12px;background:var(--card);border:1.5px solid var(--ink);border-radius:2px;font:inherit;color:inherit;text-align:start;cursor:pointer}
+.crt-whob>span:nth-child(2){flex:1;display:grid;line-height:1.2}
+.crt-whob .k{font-size:13px;color:var(--ink-2)}
+.crt-whob b{font-size:20px}
+.crt-whob.need{background:var(--amber);color:var(--amber-ink)}
+.crt-whob.need .k{color:inherit}
+.crt-av{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;display:grid;place-items:center;background:var(--paper);border:1.5px solid var(--ink);font-weight:700}
+.crt-av.big{width:84px;height:84px;font-size:26px}
+.crt-staff{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;max-height:65vh;overflow:auto}
+.crt-sp{display:grid;justify-items:center;gap:6px;padding:10px 6px;background:var(--card);border:1.5px solid var(--line,#ccc);border-radius:2px;font:inherit;color:inherit;cursor:pointer}
+.crt-sp:hover,.crt-sp:focus{border-color:var(--ink)}
+.crt-sp b{font-size:16px}
