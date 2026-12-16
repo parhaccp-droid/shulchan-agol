@@ -214,3 +214,6 @@
 /* קיצורי מקלדת נומרית (16/12) */
 .btn[data-key]::after{content:attr(data-key);font-family:'IBM Plex Mono',monospace;font-size:.6em;font-weight:400;margin-inline-start:.6em;padding:0 .35em;border:1px solid currentColor;border-radius:2px;opacity:.55;vertical-align:middle}
 .crt-kbd{font-family:'IBM Plex Mono',monospace;font-size:.75em;padding:0 .3em;border:1px solid var(--line,#ccc);border-radius:2px;opacity:.6}
+
+/* ניווט בחצים של המקלדת הנומרית (16/12) */
+#v .btn:focus-visible, #v .crt-tile:focus-visible, #v a:focus-visible{outline:3px solid #E8A317;outline-offset:2px}
