@@ -172,3 +172,12 @@
 .rc2-plus #rcaplu { width: 9em; }
 .rc2-plus .rc2-x { border: 0; background: none; color: var(--ink-2); font-size: 1rem; padding: 0 2px; cursor: pointer; }
 .rc2-plus .rc2-hint { flex-basis: 100%; font-size: .85em; }
+
+/* נוסח הרכיבים במדבקה – ת״י 1145 (16/12) */
+.rc2-l45-txt{font-size:15.5px;line-height:1.5;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--r,2px);background:var(--paper,#FBFBF9)}
+.rc2-l45-ok{margin-top:6px;font-size:14px;color:var(--ok,#1F8A4C);font-weight:600}
+.rc2-l45-ed{display:block;margin-top:10px;font-size:13.5px;color:var(--ink-2)}
+.rc2-l45-ed textarea{display:block;width:100%;margin-top:4px;font:inherit;font-size:15px;color:var(--ink)}
+.rc2-l45-chk{display:flex;gap:8px;align-items:center;margin-top:10px;min-height:44px;font-weight:600}
+.rc2-l45-chk input{width:22px;height:22px;accent-color:var(--amber,#E8A317)}.rc2-l45-w ul{margin:4px 0 0;padding-inline-start:18px}
+.rc2-l45-w li{margin:2px 0}
