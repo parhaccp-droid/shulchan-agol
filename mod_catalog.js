@@ -199,7 +199,24 @@
     {k: "storage_text", he: "הוראות אחסון", kind: "text", max: 200, src: ["store", "storage_text"]},
     {k: "ingredients", he: "רכיבים", kind: "area", max: 3000, src: ["cloud", "ingredients"]},
     {k: "allergens", he: "אלרגנים", kind: "text", max: 500, src: ["cloud", "allergens"]},
-    {k: "nutrition", he: "ערכים תזונתיים ל־100 גרם", kind: "nutrition", src: ["cloud", "nutrition"]}];
+    {k: "nutrition", he: "ערכים תזונתיים ל־100 גרם", kind: "nutrition", src: ["cloud", "nutrition"]},
+    // כרטיס מוצר אחד (16/12, מבנה הנתונים שלב 1): סימונים שמזינים את מנוע הכללים. עד שהמחשב בחנות שולח אותם ב-store – נעולים.
+    {k: "thawed", he: "מופשר", kind: "bool", src: ["store", "thawed"], stage1: true, hint: "10 ימים מההפשרה + שני הכיתובים. \"טרי\" בשם חוסם שליחה"},
+    {k: "pack_kind", he: "אריזה", kind: "seg", opts: ["retail", "block", ""], labels: {retail: "קמעונאי (מנות)", block: "גוש"}, src: ["store", "pack_kind"], stage1: true},
+    {k: "species", he: "סוג בשר", kind: "seg", opts: ["בקר", "כבש", "עוף", "הודו", "אווז", "דגים", "אחר", ""], src: ["store", "species"], stage1: true},
+    {k: "cut_class", he: "סוג נתח", kind: "seg", opts: ["רגיל", "אחורי", "כבד", "לב", "מוח", "אשכים", "חלקי פנים", ""], aliases: {"פנים": "חלקי פנים", "חלק פנים": "חלקי פנים", "נתח אחורי": "אחורי"}, src: ["store", "cut_class"], stage1: true, hint: "אחורי → \"נוקר\"; כבד / לב → \"לא מוכשר – לצלייה בלבד\""},
+    {k: "has_ground", he: "יש בו טחון / שומן טחון", kind: "bool", src: ["store", "has_ground"], stage1: true},
+    {k: "dry_aged", he: "יישון יבש", kind: "bool", src: ["store", "dry_aged"], stage1: true},
+    {k: "no_use_by", he: "בלי תוקף – רק יום שחיטה", kind: "bool", src: ["store", "no_use_by"], stage1: true},
+    {k: "use_by_override", he: "חריגה מהכלל בתוקף", kind: "override", src: ["store", "use_by_override"], stage1: true, hint: "ריק = לפי הכלל. החריגה מסומנת בכרטיס"},
+    {k: "sentences", he: "משפטים שנבחרו ידנית", kind: "sentences", src: ["store", "sentences"], stage1: true, hint: "בלי בחירה – הכלל קובע"}];
+  /** באיזו לשונית כל שדה. "top" = הפרטים הראשיים מעל הלשוניות, "marks" = סימונים לכללים (נפתח מתחת לפרטים) */
+  const FIELD_TAB = {full_name: "top", group_no: "top", kosher: "top", storage: "top", prep: "top", fat_level: "top",
+    thawed: "marks", pack_kind: "marks", species: "marks", cut_class: "marks", has_ground: "marks", dry_aged: "marks",
+    use_by_days: "useby", packer_use_by_days: "useby", date_style: "useby", pack_date: "useby", pack_time: "useby", no_use_by: "useby", use_by_override: "useby",
+    tray_id: "tray", storage_text: "text", sentences: "text", ingredients: "ingr", allergens: "ingr", nutrition: "ingr"};
+  const TABS = [["recipe", "מתכון"], ["scale", "מדבקות משקל"], ["packer", "מכונות אריזה"], ["text", "מלל"], ["ingr", "רכיבים ואלרגנים"],
+    ["variants", "וריאציות"], ["tray", "מגש"], ["useby", "תוקף"], ["tag", "תג"], ["history", "היסטוריה"]];
 
   function parseJson(v) {
     if (v == null || v === "") return null;
@@ -209,6 +226,7 @@
   /** ערך השדה מכרטיס המוצר. known=false: הסוכן בחנות עוד לא שולח את השדה (לפני 1.1.38) – לא עורכים אותו. */
   // 0330: מוצר שקיים רק בקופה (store.source = "pos") – אין לו שדות בחנות. טרי/קפוא נשמר לו בענן (למלאי ולחבר, לא למכשירים).
   const POS_ONLY_CLOUD = {storage: ["cloud", "storage"]};
+  const NONE_WORDS = ["none", "בלי", "ללא"];   // חריגה בתוקף "בלי תאריך" (card_rules._override_days)
   const isPosOnly = p => ((p && p.store) || {}).source === "pos";
   function fieldValue(p, f) {
     if (isPosOnly(p) && POS_ONLY_CLOUD[f.k]) f = Object.assign({}, f, {src: POS_ONLY_CLOUD[f.k]});
@@ -216,8 +234,11 @@
     if (f.src[0] === "store" && !(f.src[1] in box)) return {known: false, value: null};
     let v = box[f.src[1]];
     if (f.kind === "nutrition") v = parseJson(v) || {};
+    if (f.kind === "override") { const o = parseJson(v) || {}, one = x => x == null || x === "" ? null : NONE_WORDS.includes(String(x).trim()) ? "none" : Number(x); v = {packer: one(o.packer), scale: one(o.scale)}; if (v.packer == null && v.scale == null) v = null; }
+    if (f.kind === "sentences") v = (parseJson(v) || []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
     if (f.kind === "bool") v = v == null ? null : !!v;
     if (f.kind === "seg" || f.kind === "text" || f.kind === "area") v = v == null ? "" : String(v);
+    if (f.aliases && f.aliases[v]) v = f.aliases[v];   // ערך ישן ("חלקי פנים") = הערך של המנוע ("פנים") – כמו CUT_ALIASES ב-card_rules.py
     if (f.kind === "days" || f.kind === "group" || f.kind === "tray") v = v === "" || v == null ? null : Number(v);
     return {known: true, value: v};
   }
@@ -243,15 +264,33 @@
       for (const k of NUTRITION) { const s = String((raw || {})[k] == null ? "" : raw[k]).trim(); if (s) out[k] = s.slice(0, 40); }
       return {value: out};
     }
+    if (f.kind === "override") {
+      const o = {};
+      for (const w of ["packer", "scale"]) {
+        const s = String((raw || {})[w] == null ? "" : raw[w]).trim();
+        if (s === "") { o[w] = null; continue; }
+        if (NONE_WORDS.includes(s)) { o[w] = "none"; continue; }   // 1.1.93: "none" = בלי תאריך
+        const d = Number(s);
+        if (!Number.isInteger(d) || d < 0 || d > 999) return {error: "ימים: מספר שלם 0–999"};
+        o[w] = d;
+      }
+      return {value: o.packer == null && o.scale == null ? null : o};
+    }
+    if (f.kind === "sentences") return {value: [...new Set((raw || []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b)};
     return {error: "שדה לא מוכר"};
   }
   const sameVal = (f, a, b) => f.kind === "nutrition" ? JSON.stringify(sortObj(a || {})) === JSON.stringify(sortObj(b || {}))
+    : f.kind === "override" ? JSON.stringify(a || null) === JSON.stringify(b || null)
+    : f.kind === "sentences" ? JSON.stringify(a || []) === JSON.stringify(b || [])
     : (a == null || a === "") && (b == null || b === "") ? true : f.kind === "bool" ? !!a === !!b : String(a) === String(b);
   function sortObj(o) { const r = {}; Object.keys(o).sort().forEach(k => { r[k] = o[k]; }); return r; }
   function showVal(f, v, meta) {
-    if (v == null || v === "" || (f.kind === "nutrition" && !Object.keys(v || {}).length)) {
-      return f.k === "use_by_days" ? "לפי הכללים" : f.k === "full_name" ? "מהקופה" : "ריק";
+    if (v == null || v === "" || (f.kind === "nutrition" && !Object.keys(v || {}).length) || (f.kind === "sentences" && !v.length)) {
+      return f.k === "use_by_days" || f.kind === "override" || f.kind === "sentences" ? "לפי הכללים" : f.k === "full_name" ? "מהקופה" : "ריק";
     }
+    if (f.kind === "override") return [v.packer != null && `מכונות האריזה ${ovrHe(v.packer)}`, v.scale != null && `משקלים ${ovrHe(v.scale)}`].filter(Boolean).join(" · ");
+    if (f.kind === "sentences") return `${v.length} ${v.length === 1 ? "משפט" : "משפטים"}`;
+    if (f.kind === "seg" && f.labels && f.labels[v]) return f.labels[v];
     if (f.kind === "bool") return v ? "כן" : "לא";
     if (f.kind === "days") return v === 0 ? "בלי" : `${v} ימים`;
     if (f.kind === "group") { const n = meta && meta.groups && meta.groups[String(v)]; return n ? `${v} · ${n}` : String(v); }
@@ -272,8 +311,17 @@
       fields[f.k] = nv.value;
       changes.push({where: "מסד המוצרים", field: f.he, key: f.k, from: showVal(f, cur.value, meta), to: showVal(f, nv.value, meta)});
     }
+    // רמת שומן – רק לטחון / טחון מתובל, טרי או קפוא (אפי 16/12)
+    if (!errors.fat_level) {
+      const prep = "prep" in form ? form.prep : (p.store || {}).prep;
+      const fat = "fat_level" in fields ? fields.fat_level : fieldValue(p, CARD_FIELDS.find(f => f.k === "fat_level")).value;
+      if (fat && !fatApplies(prep)) errors.fat_level = "רמת שומן רק לטחון או טחון מתובל – לנקות אותה או לשנות את סוג המוצר";
+    }
     return {fields, changes, errors};
   }
+  /** רמת שומן שייכת רק לטחונים (טחון / טחון מתובל), טריים או קפואים – אפי 16/12 */
+  const GROUND_PREP = ["טחון", "טחון מתובל"];
+  function fatApplies(prep) { return GROUND_PREP.includes(prep || ""); }
   /** על אילו מכשירים השינוי משפיע (להסבר בכרטיס "מה ישתנה"). where: {scales:[], packers:[], tags:n, eslName} */
   function cardEffects(fields, where, meta) {
     const out = [], ks = Object.keys(fields || {});
@@ -290,7 +338,93 @@
     if (where.tags && ks.some(k => (k === "full_name" && where.eslName === "full") || k === "group_no")) out.push({where: `תגים (${where.tags})`, what: "מתעדכנים לבד מהמסד"});
     if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher", "date_style"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
     if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text", "fat_level"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
+    const marks = ["thawed", "pack_kind", "species", "cut_class", "has_ground", "dry_aged", "no_use_by", "use_by_override", "sentences"];
+    if (ks.some(k => marks.includes(k))) out.push({where: "מנוע הכללים", what: "התוקף, הכשרות, האחסון והאלרגנים מחושבים מחדש. מה שמשתנה במכשירים – בכרטיס \"מה ישתנה\" נפרד, לפני כל שליחה."});
     return out;
+  }
+
+  /* ---------- כרטיס מוצר אחד (16/12): מה המכשיר מדפיס מול מה שבכרטיס ---------- */
+  const flat = x => String(x == null ? "" : x).replace(/[\s‎‏]+/g, " ").trim();
+  const tight = x => flat(x).replace(/[\s.,·:;\-–°"'״׳()]/g, "");          // שם בשתי שורות במכונה נשבר באמצע מילה
+  const daysHe = d => d == null || d === "" ? "בלי" : `${d} ${+d === 1 ? "יום" : "ימים"}`;
+  const ovrHe = d => d === "none" ? "בלי תאריך" : `${d} ${+d === 1 ? "יום" : "ימים"}`;   // חריגה בתוקף (כמו _override_days במנוע)
+  /** הטקסטים שהמכונה מדפיסה לפריט: [{k, he, no, text}] מתוך המילון packers_<m>_texts */
+  const TXT_KINDS = [["s", "spm", "הודעה מיוחדת"], ["s2", "spm2", "הודעה 2"], ["s3", "spm3", "הודעה 3"], ["c2", "cmn2", "שם שני"], ["g", "ing", "רכיבים"]];
+  function machineTexts(h, dic) {
+    const out = [], t = (h && h.texts) || {};
+    dic = dic || {};
+    for (const [k, d, he] of TXT_KINDS) if (t[k] != null) out.push({k, he, no: t[k], text: ((dic[d] || {})[String(t[k])]) ?? null});
+    for (const [n, no] of Object.entries(t.x || {}).sort((a, b) => +a[0] - +b[0])) out.push({k: "x" + n, he: `טקסט ${n}`, no, text: ((dic.cmt || {})[String(no)]) ?? null});
+    return out;
+  }
+  /** הבדלים בין הכרטיס למכשירים: {מפתח: [{field, card, dev}]}. מפתח = "202" או "012 · פריט 512".
+      משווים רק מה שידוע בשני הצדדים, כדי לא להתריע על מה שלא נקרא. */
+  function deviceDiffs(p, scH, pkH, texts) {
+    const s = (p && p.store) || {}, out = {};
+    // take = מה לכתוב בטופס הכרטיס כדי "לקבל מהמכשיר לכרטיס" (רק שדות שהכרטיס עורך)
+    const add = (key, field, card, dev, take) => (out[key] = out[key] || []).push(Object.assign({field, card, dev}, take ? {take} : {}));
+    for (const h of scH || []) {
+      if (s.name && h.name && tight(h.name) !== tight(s.name)) add(h.machine, "שם", s.name, h.name, {k: "full_name", v: flat(h.name)});
+      if (s.label_fmt && h.fmt && String(h.fmt) !== String(s.label_fmt)) add(h.machine, "פורמט", s.label_fmt, h.fmt);
+      if ("use_by" in s && (s.use_by || null) !== (h.use_by || null)) add(h.machine, "תוקף", daysHe(s.use_by), daysHe(h.use_by), {k: "use_by_days", v: h.use_by == null ? 0 : +h.use_by});
+      if (s.group != null && h.group != null && +s.group !== +h.group) add(h.machine, "קבוצה", s.group, h.group, {k: "group_no", v: +h.group});
+    }
+    const many = {};
+    (pkH || []).forEach(h => { many[h.machine] = (many[h.machine] || 0) + 1; });
+    for (const h of pkH || []) {
+      const key = many[h.machine] > 1 ? `${h.machine} · פריט ${h.item}` : h.machine;
+      if (s.name && h.name && tight(h.name) !== tight(s.name)) add(key, "שם", s.name, h.name, {k: "full_name", v: flat(h.name)});
+      if (s.packer_use_by != null && h.use_by != null && +s.packer_use_by !== +h.use_by) add(key, "תוקף", daysHe(s.packer_use_by), daysHe(h.use_by), {k: "packer_use_by_days", v: +h.use_by});
+      if (s.kosher && h.kosher && flat(s.kosher) !== flat(h.kosher)) add(key, "כשרות", s.kosher, h.kosher, ["חלק", "כשר"].includes(flat(h.kosher)) ? {k: "kosher", v: flat(h.kosher)} : null);
+      // הוראות האחסון לא נבדקות כאן: ב-012 ההודעה המיוחדת (SPM0) מחזיקה בפועל את רמת השומן ("רמת שומן רגילה"),
+      // והאחסון מגיע מטקסטי הפורמט (CMT0). ההשוואה תיכנס עם ספריית המשפטים (שלב 4), כשידוע איזה טקסט הוא האחסון.
+    }
+    return out;
+  }
+  /** תוצאת מנוע הכללים (שלב 4). הממשק: side-session-notes "כרטיס מוצר – ממשק בין המסך למנוע הכללים".
+      1) store.rules – הסוכן חישב בחנות; 2) window.CardRules.evaluate(p, ctx); 3) null = עוד לא מחובר. */
+  function rulesOf(p, ctx) {
+    const s = (p && p.store) || {};
+    if (s.rules && typeof s.rules === "object") return {from: "store", r: normRules(s.rules)};
+    const CR = root.CardRules;
+    if (CR && typeof CR.evaluate === "function") {
+      try { return {from: "web", r: normRules(CR.evaluate(p, ctx || {}) || {})}; } catch (e) { return {from: "error", r: {}, error: String((e && e.message) || e)}; }
+    }
+    return null;
+  }
+  const DEV_HE = {packer: "מכונות האריזה", scale: "משקלים", esl: "תגים"};
+  /** התוצאה כמו שהסוכן 1.1.93 שולח (card_rules.compact: v, use_by.{packer,scale}.{days,none,anchor,text_he,rule_label,source},
+      labels.{packer,scale}: [טקסט], blocks: [{level, devices, msg}], exceptions: [טקסט], contains) → המבנה שהמסך מציג.
+      גם המבנה הראשון של הממשק (version, sentences, blocks/warns כטקסט) עובר כמו שהוא. */
+  function normRules(r) {
+    r = r || {};
+    const out = Object.assign({}, r);
+    out.version = r.version || r.v || "";
+    const ub = {};
+    Object.entries(r.use_by || {}).forEach(([d, u]) => { u = u || {};
+      ub[d] = Object.assign({}, u, {rule: u.rule_label || (typeof u.rule === "string" ? u.rule : "") || (u.source === "unmatched" ? "אין כלל שמתאים" : "")}); });
+    out.use_by = ub;
+    const devs = list => { const l = (list || []).filter(d => DEV_HE[d]); return l.length && l.length < 2 ? ` (${l.map(d => DEV_HE[d]).join(", ")})` : ""; };
+    const txt = b => typeof b === "string" ? b : `${(b && b.msg) || ""}${devs(b && b.devices)}`;
+    const objs = (r.blocks || []).filter(b => b && typeof b === "object");
+    out.blocks = (r.blocks || []).filter(b => typeof b === "string").concat(objs.filter(b => b.level === "block").map(txt));
+    out.warns = (r.warns || []).map(txt).concat(objs.filter(b => b.level !== "block").map(txt));
+    if (!r.sentences && r.labels) {          // משפט שמופיע בשני המכשירים – פעם אחת
+      const seen = new Map();
+      Object.entries(r.labels).forEach(([d, l]) => (l || []).forEach(t => { const x = seen.get(t) || {text: t, source: "rule", devices: []}; x.devices.push(d); seen.set(t, x); }));
+      out.sentences = [...seen.values()].map(x => Object.assign(x, {rule: x.devices.length < 2 ? DEV_HE[x.devices[0]] || "" : ""}));
+    }
+    if (!r.allergens && r.contains) out.allergens = {contains: r.contains};
+    out.exceptions = (r.exceptions || []).map(x => typeof x === "string" ? x : (x && x.msg) || "");
+    return out;
+  }
+  const FROM_HE = {slaughter: "מיום השחיטה", pack: "מיום האריזה", thaw: "מיום ההפשרה", grind: "מיום הטחינה"};
+  function useByText(u) {
+    if (!u) return "";
+    if (u.text_he) return u.text_he;       // 1.1.93: הנוסח מהמנוע
+    if (u.none || u.days === 0) return "בלי \"לשימוש עד\"";
+    if (u.days == null) return "";
+    return `${daysHe(u.days)}${u.from && FROM_HE[u.from] ? " " + FROM_HE[u.from] : ""}`;
   }
   function reportJson(r) { try { return r && r.body && JSON.parse(r.body.text); } catch (e) { return null; } }
   /** מה יש במשקלים: [{machine, label, fmt, group, use_by, name}] */
@@ -325,7 +459,8 @@
   function packersOf(plu, pk, fixed) {
     const out = [];
     for (const [m, x] of Object.entries(pk || {})) {
-      for (const it of (x.items || [])) if (itemKey(it, fixed) === String(plu)) out.push({machine: m, label: (x.meta || {}).label || "", item: it.i, fmt: it.f, name: (it.n || []).join(" "), title: (it.t || []).join(" "), use_by: it.u, kosher: it.ks || "", barcode: it.b || ""});
+      for (const it of (x.items || [])) if (itemKey(it, fixed) === String(plu)) out.push({machine: m, label: (x.meta || {}).label || "", item: it.i, fmt: it.f, name: (it.n || []).join(" "), title: (it.t || []).join(" "), use_by: it.u, kosher: it.ks || "", barcode: it.b || "",
+        lines: it.n || [], texts: {s: it.s, s2: it.s2, s3: it.s3, g: it.g, c2: it.c2, x: it.x || null}});
     }
     // כמה פריטים על אותו קוד: קודם זה שמספר הפריט שלו = הקוד
     return out.sort((a, b) => a.machine.localeCompare(b.machine) || (String(b.item) === String(plu)) - (String(a.item) === String(plu)));
@@ -339,7 +474,8 @@
 
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
-    card: {NUTRITION, CARD_FIELDS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal}};
+    card: {NUTRITION, GROUND_PREP, fatApplies, ovrHe, normRules, CARD_FIELDS, FIELD_TAB, TABS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal,
+      machineTexts, deviceDiffs, rulesOf, useByText, daysHe}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -661,7 +797,14 @@
       const m = /^packers_([0-9A-Za-z-]+)_(\d+)$/.exec(k);
       if (m && pk[m[1]]) { const j = C.reportJson(r); if (Array.isArray(j)) pk[m[1]].items.push(...j); }
     }
-    DEV = {snaps, pk, tags: C.reportJson(by.tags), tagsAt: by.tags && by.tags.at, meta: C.reportJson(by.catalog_meta) || {}};
+    const texts = {};                                          // 1.1.91: הטקסטים המלאים של המכונה (packers_<m>_texts, _texts_2…)
+    for (const [k, r] of Object.entries(by)) {
+      const m = /^packers_([0-9A-Za-z-]+)_texts(?:_\d+)?$/.exec(k); if (!m) continue;
+      const j = C.reportJson(r); if (!j || typeof j !== "object") continue;
+      const t = texts[m[1]] = texts[m[1]] || {};
+      for (const [d, v] of Object.entries(j)) if (v && typeof v === "object") t[d] = Object.assign(t[d] || {}, v);
+    }
+    DEV = {snaps, pk, texts, tags: C.reportJson(by.tags), tagsAt: by.tags && by.tags.at, meta: C.reportJson(by.catalog_meta) || {}};
     DEV_AT = Date.now();
     return DEV;
   }
@@ -692,7 +835,7 @@
 
   const fieldInput = (f, cur, meta, ro) => {
     const v = cur.value, dis = ro || !cur.known ? " disabled" : "";
-    if (f.kind === "seg") return `<div class="seg pcd-seg" data-k="${f.k}">${f.opts.map(o => `<button type="button" data-v="${esc(o)}" class="${(v || "") === o ? "on" : ""}"${dis}>${o || "—"}</button>`).join("")}</div>`;
+    if (f.kind === "seg") return `<div class="seg pcd-seg" data-k="${f.k}">${f.opts.map(o => `<button type="button" data-v="${esc(o)}" class="${(v || "") === o ? "on" : ""}"${dis}>${esc((f.labels && f.labels[o]) || o || "—")}</button>`).join("")}</div>`;
     if (f.kind === "bool") return `<label class="pcd-chk"><input type="checkbox" data-k="${f.k}"${v ? " checked" : ""}${dis}> כן</label>`;
     if (f.kind === "days") return `<input type="number" inputmode="numeric" min="0" max="999" data-k="${f.k}" value="${v == null ? "" : v}" placeholder="${f.k === "use_by_days" ? "לפי הכללים" : "—"}"${dis}>`;
     if (f.kind === "group") {
@@ -706,6 +849,15 @@
     }
     if (f.kind === "area") return `<textarea data-k="${f.k}" rows="3" maxlength="${f.max}"${dis}>${esc(v || "")}</textarea>`;
     if (f.kind === "nutrition") return `<div class="pcd-nut" data-k="${f.k}">${C.NUTRITION.map(n => `<label><span>${n}</span><input data-n="${esc(n)}" value="${esc((v || {})[n] || "")}" inputmode="decimal" maxlength="40"${dis}></label>`).join("")}</div>`;
+    if (f.kind === "override") { const o = v || {};
+      return `<div class="pcd-ovr" data-k="${f.k}">${[["packer", "מכונות האריזה"], ["scale", "משקלים"]].map(([w, he]) => `<label><span>${he}</span><input type="text" inputmode="numeric" maxlength="4" data-o="${w}" value="${o[w] == null ? "" : o[w] === "none" ? "בלי" : o[w]}" placeholder="לפי הכלל"${dis}></label>`).join("")}</div>`; }
+    if (f.kind === "sentences") {
+      const lib = (meta && meta.sentences) || [];
+      if (!lib.length) return `<p class="mut pcd-h">ספריית המשפטים תגיע מהמחשב בחנות (מבנה הנתונים, שלב 1). עד אז – המשפטים לפי הכלל.</p>`;
+      const KIND = {storage: "אחסון", kosher: "כשרות", allergen: "אלרגנים", thawed: "מופשר", legal: "חוק", other: "אחר"};
+      const by = {}; lib.filter(x => x.active !== false || (v || []).includes(x.id)).forEach(x => { (by[x.kind] = by[x.kind] || []).push(x); });
+      return `<div class="pcd-sen" data-k="${f.k}">${Object.entries(by).map(([k, xs]) => `<fieldset><legend>${esc(KIND[k] || k)}</legend>${xs.map(x => `<label class="pcd-chk"><input type="checkbox" data-id="${x.id}"${(v || []).includes(x.id) ? " checked" : ""}${dis}> ${esc(x.text)}</label>`).join("")}</fieldset>`).join("")}</div>`;
+    }
     return `<input data-k="${f.k}" value="${esc(v || "")}" maxlength="${f.max}"${dis}>`;
   };
   function readForm(box) {
@@ -714,19 +866,39 @@
       const k = el.dataset.k;
       if (el.classList.contains("pcd-seg")) { const on = q1("button.on", el); form[k] = on ? on.dataset.v : ""; }
       else if (el.classList.contains("pcd-nut")) { form[k] = {}; qa("input", el).forEach(i => { form[k][i.dataset.n] = i.value; }); }
+      else if (el.classList.contains("pcd-ovr")) { form[k] = {}; qa("input", el).forEach(i => { form[k][i.dataset.o] = i.value; }); }
+      else if (el.classList.contains("pcd-sen")) form[k] = qa("input:checked", el).map(i => +i.dataset.id);
       else if (el.type === "checkbox") form[k] = el.checked;
       else form[k] = el.value;
     });
     return form;
   }
+  /** כתיבת ערך לטופס (בשביל "לקבל מהמכשיר לכרטיס") */
+  function setForm(box, k, v) {
+    const el = q1(`[data-k="${k}"]`, box); if (!el || el.disabled) return false;
+    if (el.classList.contains("pcd-seg")) { const b = qa("button", el).find(x => x.dataset.v === String(v)); if (!b || b.disabled) return false; qa("button", el).forEach(x => x.classList.toggle("on", x === b)); return true; }
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v == null ? "" : v;
+    return true;
+  }
 
-  async function viewCard(plu) {
+  /* ---------- כרטיס מוצר אחד עם לשוניות (16/12, שלב 3) ----------
+     למעלה: שם, קודים, מחיר מהקופה, סימנים, המכשירים במבט אחד (ירוק = כמו בכרטיס, אדום = מדפיס אחרת, מקווקו = לא במכשיר)
+     והפרטים הראשיים לעריכה. מתחת – לשוניות. טופס אחד לכל הלשוניות; שמירה אחת דרך "מה ישתנה".
+     מנהל משנה והבעלים מקבל התראה (product_card_save, כשייפתח בענן); עד אז – product_card_propose (אישור הבעלים). */
+  let CARD_TAB = "scale";
+  const RC = {};                                         // מתכון / אריזות לכל מוצר – פעם אחת לכל פתיחה של המסך
+  const SRC_HE = {card: "בכרטיס", cloud: "מהענן", device_revert: "הסוכן – החזרה במכשיר", import: "ייבוא", rule: "לפי כלל", override: "חריגה בכרטיס"};
+  const src = (t, own) => `<span class="pcx-src${own ? " own" : ""}">${esc(t)}</span>`;
+
+  async function viewCard(arg) {
+    const [plu, tabArg] = String(arg).split(":");
+    if (tabArg && C.TABS.some(t => t[0] === tabArg)) CARD_TAB = tabArg;
     const v = $("#v");
     v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><div class="empty">טוען…</div>`;
     const all = await loadProducts();
     const p = all.find(x => String(x.plu) === String(plu));
     if (!p) { v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p><p class="mut">המוצר ${esc(plu)} לא נמצא בחנות.</p>`; return; }
-    const dev = await loadDev().catch(() => ({snaps: {}, pk: {}, tags: null, meta: {}}));
+    const dev = await loadDev().catch(() => ({snaps: {}, pk: {}, texts: {}, tags: null, meta: {}}));
     const meta = dev.meta || {}, s = p.store || {}, pos = p.pos || {};
     const fixed = (dev.tags && dev.tags.fixed_prefixes) || [];
     const scH = C.scalesOf(p.plu, dev.snaps), pkH = C.packersOf(p.plu, dev.pk, fixed), tgH = C.tagsOf(p.plu, dev.tags);
@@ -735,33 +907,79 @@
     const packers = Object.keys(dev.pk).length ? Object.keys(dev.pk).sort() : (meta.packers || []);
     const ov = meta.overrides || {};
     const fmtSrc = {rule: "לפי כלל", group: "לפי הקבוצה", product: "במוצר", default: "ברירת מחדל"}[s.fmt_from] || s.fmt_from || "";
+    const diffs = C.deviceDiffs(p, scH, pkH, dev.texts || {});
+    const rules = C.rulesOf(p, {});
+    const R = (rules && rules.r) || {};
+    const trays = meta.trays || [];
+    const fieldsOf = tab => C.CARD_FIELDS.filter(f => C.FIELD_TAB[f.k] === tab);
+    const fieldBlock = f => {
+      const cur = C.fieldValue(p, f);
+      if (f.optional && !cur.known) return "";
+      const wide = ["nutrition", "area", "sentences", "override"].includes(f.kind) ? " wide" : "";
+      const now = f.k === "use_by_days" && s.use_by !== undefined ? ` <span class="mut">(בפועל: ${C.daysHe(s.use_by)})</span>` : "";
+      const lock = f.stage1 && !cur.known ? `<span class="mut pcd-h pcx-lock">ייפתח לעריכה אחרי עדכון המחשב בחנות (מבנה הנתונים, שלב 1)</span>` : "";
+      const fatOff = f.k === "fat_level" && !C.fatApplies(s.prep);   // רמת שומן – רק לטחונים
+      const fatWarn = fatOff && cur.value ? `<span class="pcd-h pcx-warn-t">רמת שומן רק לטחון או טחון מתובל – לנקות או לשנות את סוג המוצר</span>` : "";
+      return `<div class="pcd-f${wide}${f.stage1 && !cur.known ? " locked" : ""}" data-f="${f.k}"${fatOff && !cur.value ? " hidden" : ""}>${fatWarn}<label>${f.he}${now}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}${lock}<span class="pcd-err" data-err="${f.k}"></span></div>`;
+    };
+    const fields = tab => `<div class="pcd-form">${fieldsOf(tab).map(fieldBlock).join("")}</div>`;
+    const keysOf = m => Object.keys(diffs).filter(k => k === m || k.startsWith(m + " · "));
+    const nDiff = m => keysOf(m).reduce((a, k) => a + diffs[k].length, 0);
 
-    const devRow = (name, kind, on, detail, act) => `<div class="pcd-dev ${on ? "on" : "off"}"><span class="pcd-dot" aria-hidden="true"></span>
-      <span class="pcd-dn"><b>${kind} ${esc(name)}</b><span class="mut">${detail}</span></span>${act || ""}</div>`;
+    /* ---- המכשירים במבט אחד ---- */
+    const cell = (label, state, small, tab) => `<button type="button" class="pcx-dev ${state}" data-tab="${tab}"><i aria-hidden="true"></i><b>${label}</b><small>${small}</small></button>`;
+    const cells = scales.map(m => { const on = scH.some(h => h.machine === m), n = nDiff(m);
+      return cell(`משקל <span class="num">${esc(m)}</span>`, !on ? "off" : n ? "bad" : "ok", !on ? "לא במשקל" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : "כמו בכרטיס", "scale"); })
+      .concat(packers.map(m => { const hs = pkH.filter(h => h.machine === m), n = nDiff(m);
+        return cell(`מכונה <span class="num">${esc(m)}</span>`, !hs.length ? "off" : n ? "bad" : "ok", !hs.length ? "לא במכונה" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : hs.length > 1 ? `${hs.length} פריטים` : "כמו בכרטיס", "packer"); }))
+      .concat([cell("תג", tgH.length ? "ok" : "off", tgH.length ? `${tgH.length} ${tgH.length === 1 ? "תג" : "תגים"}` : "אין תג", "tag")]).join("");
+
+    const chips = [s.kosher, s.storage, s.prep, pos.weighable ? "שקיל" : pos.weighable === false ? "יחידות" : "", s.thawed ? "מופשר" : "",
+      s.pack_kind === "block" ? "גוש" : s.pack_kind === "retail" ? "קמעונאי" : "", s.dry_aged ? "יישון יבש" : "", (s.fat_level || (p.cloud || {}).fat_level) && C.fatApplies(s.prep) ? "שומן " + (s.fat_level || p.cloud.fat_level) : ""]
+      .filter(Boolean).map((c, i) => `<span class="pcx-chip${i < 3 ? "" : " soft"}">${esc(c)}</span>`).join("");
+    const blocks = (R.blocks || []).map(b => `<div class="pcx-alert bad" role="alert"><b>${esc(b)}</b></div>`).join("")
+      + (R.warns || []).map(w => `<div class="pcx-alert"><b>${esc(w)}</b></div>`).join("");
+    const dk = Object.keys(diffs);
+    const firstTab = dk.some(k => scales.includes(k)) && !dk.some(k => packers.some(m => k === m || k.startsWith(m + " · "))) ? "scale" : "packer";
+    const diffAlert = dk.length ? `<div class="pcx-alert"><b>${dk.length === 1 ? "מקום אחד במכשירים מדפיס" : `<span class="num">${dk.length}</span> מקומות במכשירים מדפיסים`} אחרת מהכרטיס: ${dk.map(k => `<span class="num">${esc(k)}</span>`).join(" · ")}</b>
+      <button type="button" class="btn ghost" data-tab="${firstTab}">לפירוט</button></div>` : "";
+
+    /* ---- טבלת הבדלים למכשירים ---- */
+    const diffTable = ms => {
+      const ks = dk.filter(k => ms.some(m => k === m || k.startsWith(m + " · ")));
+      if (!ks.length) return "";
+      return `<h3>מה המכשיר מדפיס מול הכרטיס</h3><div class="pcx-tw"><table class="pcd-wt pcx-diff"><thead><tr><th>מכשיר</th><th>מה</th><th>בכרטיס</th><th>במכשיר</th>${ro ? "" : "<th></th>"}</tr></thead><tbody>
+        ${ks.map(k => diffs[k].map((d, i) => `<tr>${i ? "<td></td>" : `<td class="num">${esc(k)}</td>`}<td>${esc(d.field)}</td><td>${esc(d.card)}</td><td class="pcx-bad">${esc(d.dev)}</td>
+          ${ro ? "" : `<td>${d.take ? `<button type="button" class="link" data-take="${esc(d.take.k)}" data-val="${esc(d.take.v)}">לקבל לכרטיס</button>` : ""}</td>`}</tr>`).join("")).join("")}</tbody></table></div>
+        <p class="mut pcd-note">הכרטיס קובע (החלטת אפי). השליחה למכשירים, כולל החזרה לבד למה שבכרטיס, נבנית בשלבים 5–7 ותצא רק באישור. "לקבל לכרטיס" ממלא את השדה כאן – ונשמר רק דרך "מה ישתנה".</p>`;
+    };
+
+    /* ---- משקלים ---- */
     const scRows = scales.map(m => {
       const h = scH.find(x => x.machine === m), o = (ov[m] || {})[String(p.plu)];
-      const det = h ? `<span class="num">${esc(h.fmt)}</span> · קבוצה <span class="num">${esc(h.group)}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${o ? ` · ${o === "include" ? "נוסף ידנית" : "הוסר ידנית"}` : ""}`
+      const det = h ? `פורמט <span class="num">${esc(h.fmt)}</span> · קבוצה <span class="num">${esc(h.group)}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${o ? ` · ${o === "include" ? "נוסף ידנית" : "הוסר ידנית"}` : ""}`
         : `לא במשקל${o === "exclude" ? " · הוסר ידנית" : ""}`;
-      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="exclude">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="include">הוסף ל־${esc(m)}</button>`}${o ? `<button type="button" class="link" data-dev="${esc(m)}" data-op="group">לפי הקבוצה</button>` : ""}</span>`;
-      return devRow(m, "משקל", !!h, det, act);
+      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="exclude">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="include">הוסף ל־${esc(m)}</button>`}${o ? `<button type="button" class="link" data-dev="${esc(m)}" data-op="group">לפי הקבוצה</button>` : ""}</span>`;
+      return devRow(m, "משקל", !!h, det, act, nDiff(m));
     }).join("");
     const pkRows = packers.map(m => {
-      const hs = pkH.filter(x => x.machine === m), h = hs[0], lab = (((dev.pk[m] || {}).meta) || {}).label || "";
-      const more = hs.length > 1 ? ` · <span class="tag warn">הקוד מודפס ב־<span class="num">${hs.length}</span> פריטים: <span class="num">${hs.map(x => x.item).join(", ")}</span></span>` : "";
-      const det = h ? `פריט <span class="num">${h.item}</span> · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}${more}` : `לא במכונה${lab ? " · " + esc(lab) : ""}`;
-      const act = ro ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn" data-dev="${esc(m)}" data-op="delete" data-item="${h.item}">הסר מ־${esc(m)}${hs.length > 1 ? ` (פריט ${h.item})` : ""}</button>` : `<button type="button" class="btn" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button>`}</span>`;
-      return devRow(m, "מכונת אריזה", !!h, det, act);
+      const hs = pkH.filter(x => x.machine === m), lab = (((dev.pk[m] || {}).meta) || {}).label || "";
+      if (!hs.length) return devRow(m, "מכונת אריזה", false, `לא במכונה${lab ? " · " + esc(lab) : ""}`, ro ? "" : `<span class="pcd-acts"><button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button></span>`, 0);
+      return hs.map((h, i) => devRow(m, "מכונת אריזה", true,
+        `פריט <span class="num">${h.item}</span> · ${esc(h.name)} · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}${i === 0 && hs.length > 1 ? ` · <span class="tag warn">הקוד מודפס ב־<span class="num">${hs.length}</span> פריטים</span>` : ""}`,
+        ro ? "" : `<span class="pcd-acts"><button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="delete" data-item="${h.item}">הסר מ־${esc(m)}${hs.length > 1 ? ` (פריט ${h.item})` : ""}</button></span>`,
+        (diffs[hs.length > 1 ? `${m} · פריט ${h.item}` : m] || []).length)).join("");
     }).join("");
 
     const groups = C.previewGroups(scH, dev.snaps);
-    const pvSlots = groups.map(g => ({id: "sc-" + g.machines.join("-"), kind: "scale", machine: g.first.machine, title: `משקל ${g.machines.join(" · ")}`, sub: `${g.first.fmt}${g.machines.length > 1 ? " · אותה מדבקה" : ""}`}))
-      .concat(pkH.filter((h, i) => pkH.findIndex(x => x.machine === h.machine) === i)          // פריט ראשון לכל מכונה
-        .map(h => ({id: "pk-" + h.machine, kind: "packer", machine: h.machine, item: h.item, title: `מכונת אריזה ${h.machine}`, sub: `פריט ${h.item} · פורמט ${h.fmt || "—"}`})))
-      // מכונה שהמוצר עוד לא בה: "איך ייראה אם יוקם" – פורמט לבחירה (ברירת מחדל לפי הכשרות), נתונים מהמסד שלנו
+    const pvSc = groups.map(g => ({id: "sc-" + g.machines.join("-"), kind: "scale", machine: g.first.machine, title: `משקל ${g.machines.join(" · ")}`, sub: `${g.first.fmt}${g.machines.length > 1 ? " · אותה מדבקה" : ""}`}));
+    const pvPk = pkH.filter((h, i) => pkH.findIndex(x => x.machine === h.machine) === i)
+      .map(h => ({id: "pk-" + h.machine, kind: "packer", machine: h.machine, item: h.item, title: `מכונת אריזה ${h.machine}`, sub: `פריט ${h.item} · פורמט ${h.fmt || "—"}`}))
       .concat(packers.filter(m => !pkH.some(h => h.machine === m)).map(m => ({id: "pkn-" + m, kind: "packer_new", machine: m, title: `מכונת אריזה ${m} – אם יוקם`, sub: "עוד לא במכונה"})));
+    const pvHtml = list => !list.length ? "" : `<h3>המדבקה</h3>${canPropose() ? "" : `<p class="mut">תצוגה מקדימה – לבעלים ולמנהל.</p>`}<div class="pcd-pvs">${list.map(x => `<div class="pcd-pv" id="pv-${esc(x.id)}"><div class="pcd-pvh"><b>${esc(x.title)}</b><span class="mut num">${esc(x.sub)}</span></div><div class="pcd-pvb"><span class="mut">${canPropose() ? "מבקש מהחנות…" : ""}</span></div></div>`).join("")}</div>`;
 
+    /* ---- תג ---- */
     const tagName = meta.esl_name === "full" ? (s.name || pos.name_short) : (pos.name_short || s.name);
-    // 1.1.52: התמונה האמיתית מגיעה משרת התגים (loadTagPreview); הציור המשוער – רק עד שהיא מגיעה / אם אין
     const approx = `<div class="pcd-tag" aria-label="תצוגה משוערת של התג"><span class="pcd-tn">${esc(tagName || "")}</span>
           <span class="pcd-tp num">${pos.price != null ? (pos.price / 100).toFixed(2) : "—"}</span><span class="pcd-tu">₪ ${pos.weighable ? "לק\"ג" : "ליחידה"}</span>
           <span class="pcd-tb num">${esc(p.plu)}</span></div>`;
@@ -772,37 +990,253 @@
         <dl class="facts pcd-tf"><dt>מספר תג</dt><dd class="num">${esc(t.tag)}</dd>
           <dt>מציג</dt><dd>${t.promo ? "מבצע" : t.locked ? "תג נעול: " + esc(t.locked) : "מחיר המוצר"}</dd>
           <dt>עיצוב</dt><dd class="pcd-tdes">${d ? `סוג <span class="num">${esc(d[0])}</span> · עיצוב <span class="num">${esc(d[1])}</span>${d[2] ? "" : " (כנראה)"}` : t.promo && t.promo.location ? esc(t.promo.location) : "לפי שרת התגים"}</dd>
-          <dt>עודכן</dt><dd>${t.sent ? `<span class="num">${when(t.sent)}</span>` : "עוד לא נרשם (מגרסה 1.1.38)"}</dd></dl></div>`; }).join("");
+          <dt>עודכן</dt><dd>${t.sent ? `<span class="num">${when(t.sent)}</span>` : "עוד לא נרשם"}</dd></dl></div>`; }).join("");
 
-    v.innerHTML = `<p><a href="#products" class="link">← כל המוצרים</a></p>
-      <div class="pcd-head"><h2>${esc(pname(p))}</h2>
-        <p class="mut"><span class="num">${p.plu}</span>${p.barcode ? ` · ברקוד <span class="num">${esc(p.barcode)}</span>` : ""}</p></div>
-      <div class="pcd-pos"><div><span class="k">מחיר בקופה</span><b class="num">${pos.price != null ? "₪" + (pos.price / 100).toFixed(2) : "—"}</b><span class="mut">${pos.weighable ? "לק\"ג" : "ליחידה"}</span></div>
-        <div><span class="k">שם בקופה</span><b>${esc(pos.name_short || "—")}</b><span class="mut">מהקופה – לא נערך מכאן</span></div>
-        <div><span class="k">מדבקה במשקל</span><b class="num">${esc(s.label_fmt || "—")}</b><span class="mut">${esc(fmtSrc)}</span></div></div>
+    /* ---- מלל: מה כל מכשיר מדפיס ---- */
+    const noRules = `<p class="mut pcd-note pcx-norules">מנוע הכללים (תוקף, כשרות, אחסון, אלרגנים) עוד לא מחובר – מוצג מה ששמור בכרטיס היום.</p>`;
+    const ruleSent = (R.sentences || []).length ? `<h3>משפטים על המדבקה</h3><ul class="pcx-sent">${R.sentences.map(x => `<li>${esc(x.text)} ${src(x.source === "card" ? "נבחר בכרטיס" : x.rule ? "כלל: " + x.rule : "לפי כלל", x.source === "card")}</li>`).join("")}</ul>` : "";
+    const pkTexts = pkH.map(h => { const ts = C.machineTexts(h, (dev.texts || {})[h.machine]);
+      if (!ts.length) return "";
+      return `<div class="pcx-mt"><h4>מכונה <span class="num">${esc(h.machine)}</span> · פריט <span class="num">${h.item}</span></h4><dl>${ts.map(x => `<dt>${esc(x.he)} <span class="num mut">${esc(x.no)}</span></dt><dd>${x.text == null ? `<span class="mut">הטקסט לא נקרא</span>` : esc(x.text) || `<span class="mut">ריק</span>`}</dd>`).join("")}</dl></div>`; }).join("");
+    const scTexts = groups.map(g => { const f = (((dev.snaps[g.first.machine] || {}).formats) || {})[g.first.fmt] || {};
+      const tx = Object.entries(f.texts || {}).sort((a, b) => parseInt(a[0].replace(/\D/g, "")) - parseInt(b[0].replace(/\D/g, ""))).map(([, t]) => t).filter(Boolean);
+      return tx.length ? `<div class="pcx-mt"><h4>משקל <span class="num">${esc(g.machines.join(" · "))}</span> · פורמט <span class="num">${esc(g.first.fmt)}</span>${f.name ? " · " + esc(f.name) : ""}</h4><p>${tx.map(esc).join(" · ")}</p></div>` : ""; }).join("");
+
+    /* ---- רכיבים ---- */
+    const ingTexts = pkH.map(h => { const g = C.machineTexts(h, (dev.texts || {})[h.machine]).find(x => x.k === "g");
+      return g && g.text ? `<div class="pcx-mt"><h4>רכיבים במכונה <span class="num">${esc(h.machine)}</span> · פריט <span class="num">${h.item}</span></h4><p>${esc(g.text)}</p></div>` : ""; })
+      .filter((x, i, a) => x && a.indexOf(x) === i).join("");
+    const al = R.allergens || {};
+    const ruleAl = al.text || al.base || (al.contains || []).length ? `<div class="pcx-rule"><b>לפי הכלל:</b> ${esc(al.text || [al.base, (al.contains || []).length ? "מכיל: " + al.contains.join(", ") : ""].filter(Boolean).join(" "))}</div>` : "";
+
+    /* ---- תוקף ---- */
+    const ru = R.use_by || {};
+    const cardU = (k, d) => d === undefined ? "—" : C.daysHe(d);
+    const pkU = pkH.map(h => `<span class="num">${esc(h.machine)}</span>${pkH.filter(x => x.machine === h.machine).length > 1 ? ` פריט <span class="num">${h.item}</span>` : ""}: ${C.daysHe(h.use_by)}`).join("<br>") || "—";
+    const scU = scH.map(h => `<span class="num">${esc(h.machine)}</span>: ${C.daysHe(h.use_by)}`).join("<br>") || "—";
+    const ovr = C.fieldValue(p, C.CARD_FIELDS.find(f => f.k === "use_by_override")).value;
+    const mark = (rule, card) => rule && rule.days !== undefined && card !== undefined && (rule.none ? card != null && card !== 0 : rule.days != null && +rule.days !== +(card || 0)) ? ` ${src("חריגה מהכלל")}` : "";
+    const usebyTable = `<div class="pcx-tw"><table class="pcd-wt pcx-ub"><thead><tr><th></th><th>מכונות האריזה</th><th>משקלים בחנות</th></tr></thead><tbody>
+      <tr><td>לפי הכלל</td>${rules ? `<td>${esc(C.useByText(ru.packer)) || "—"}${ru.packer && ru.packer.rule ? `<br><span class="mut">${esc(ru.packer.rule)}</span>` : ""}</td><td>${esc(C.useByText(ru.scale)) || "—"}${ru.scale && ru.scale.rule ? `<br><span class="mut">${esc(ru.scale.rule)}</span>` : ""}</td>` : `<td colspan="2" class="mut">מנוע הכללים עוד לא מחובר</td>`}</tr>
+      <tr><td>בכרטיס</td><td>${cardU("packer", s.packer_use_by)}${mark(ru.packer, s.packer_use_by)}</td><td>${cardU("scale", s.use_by)}${s.use_by_own ? ` ${src("נקבע במוצר", true)}` : s.use_by !== undefined ? ` ${src("לפי כלל הפורמט")}` : ""}${mark(ru.scale, s.use_by)}</td></tr>
+      ${ovr ? `<tr><td>חריגה בכרטיס</td><td>${ovr.packer == null ? "—" : C.ovrHe(ovr.packer)}</td><td>${ovr.scale == null ? "—" : C.ovrHe(ovr.scale)}</td></tr>` : ""}
+      <tr><td>במכשירים היום</td><td>${pkU}</td><td>${scU}</td></tr></tbody></table></div>
+      ${(R.exceptions || []).filter(Boolean).length ? `<h3>מה הכרטיס קובע במקום הכלל</h3><ul class="pcx-sent">${R.exceptions.filter(Boolean).map(x => `<li>${esc(x)} ${src("חריגה מהכלל", true)}</li>`).join("")}</ul>` : ""}`;
+
+    /* ---- מגש ---- */
+    const tray = trays.find(t => t.id === s.tray_id);
+
+    const panels = {
+      recipe: `<div id="pxRecipe"><div class="empty">טוען את המתכון…</div></div>`,
+      scale: `<div class="pcx-fmt"><span class="k">מדבקה במשקל לפי הכרטיס</span> <b class="num">${esc(s.label_fmt || "—")}</b> <span class="mut">${esc(fmtSrc)}</span></div>
+        <div class="pcd-devs">${scRows || `<p class="mut">אין משקלים מחוברים.</p>`}</div>${diffTable(scales)}${pvHtml(pvSc)}
+        ${meta.edit_mode === "report" ? `<p class="mut pcd-note">המחשב בחנות במצב בדיקה לכרטיס המוצר: אחרי אישור יחזור "מה היה משתנה", בלי לשנות כלום.</p>` : ""}`,
+      packer: `<div class="pcd-devs">${pkRows || `<p class="mut">אין מכונות אריזה מחוברות.</p>`}</div>${diffTable(packers)}${pvHtml(pvPk)}`,
+      text: `${fields("text")}${rules ? ruleSent : noRules}${pkTexts || scTexts ? `<h3>מה כל מכשיר מדפיס היום</h3><div class="pcx-mts">${pkTexts}${scTexts}</div>` : ""}
+        <p class="mut pcd-note">משפט נכתב פעם אחת בספרייה ונבחר כאן. תיקון בספרייה מתעדכן בכל המוצרים, ונשלח למכשירים דרך "מה ישתנה".</p>`,
+      ingr: `${fields("ingr")}<div id="pxIngRec"></div>${rules ? ruleAl : ""}${ingTexts ? `<h3>מה המכונה מדפיסה היום</h3><div class="pcx-mts">${ingTexts}</div>` : ""}
+        <p class="mut pcd-note">אזהרת אלרגנים בסיסית (נוסח א׳) על כל קפוא ועל כל מתובל טרי. מה שהמתכון מוסיף ("מכיל: גלוטן") – מהמתכון. ערכים תזונתיים רק למוצרים עם מתכון.</p>`,
+      variants: `<div id="pxVar"><div class="empty">טוען…</div></div>`,
+      tray: `${fields("tray")}<p class="pcx-fmt"><span class="k">משקל מגש ריק</span> <b class="num">${tray && tray.tare_g ? tray.tare_g + " ג׳" : "—"}</b> <span class="mut">נקבע פעם אחת על סוג המגש</span></p>
+        <div id="pxPack"></div>
+        <p class="mut pcd-note">הכרטיס קובע את המגש, והמכונה מקבלת ממנו. חריג: טחונים ומתובלים עם מתכון – המגש מאריזות המוצר שהוגדרו. המגש שבמכונה (שדה 51) עוד לא נשלח לענן, ולכן אין כאן השוואה למכונה.</p>`,
+      useby: `${usebyTable}${rules ? "" : noRules}${fields("useby")}`,
+      tag: tagCards ? `<div class="pcd-tags">${tagCards}</div><p class="mut pcd-note" id="pcdTagNote">${canPropose() ? "מבקש משרת התגים את התמונה האמיתית…" : "התג מצויר כאן בקירוב. התמונה האמיתית משרת התגים – לבעלים ולמנהל."}</p>` : `<p class="mut">אין תג שמציג את המוצר. שיוך – במסך "תגים" (סריקת תג ואז מוצר).</p>`,
+      history: `<div id="pxHist"><div class="empty">טוען…</div></div>`};
+
+    const tabDot = t => (t === "scale" && scales.some(nDiff)) || (t === "packer" && packers.some(nDiff)) ? `<span class="pcx-dot bad" aria-label="יש הבדלים"></span>` : "";
+    v.innerHTML = `<p class="pcx-back"><a href="#products" class="link">← כל המוצרים</a></p>
+      <form id="pcdF" class="pcx" autocomplete="off" novalidate>
+      <section class="pcx-top">
+        <div class="pcx-head"><div><h2>${esc(pname(p))}</h2>
+          <div class="pcx-codes"><span>קוד <span class="num">${esc(p.plu)}</span></span>${p.barcode && String(p.barcode) !== String(p.plu) ? `<span>ברקוד <span class="num">${esc(p.barcode)}</span></span>` : ""}${s.group != null ? `<span>קבוצה <span class="num">${esc(s.group)}</span>${(meta.groups || {})[String(s.group)] ? " · " + esc(meta.groups[String(s.group)]) : ""}</span>` : ""}<span>בקופה: ${esc(pos.name_short || "—")}</span><span id="pxVarOf"></span></div></div>
+          <div class="pcx-price"><b class="num">${pos.price != null ? "₪" + (pos.price / 100).toFixed(2) : "—"}</b><small>${pos.weighable ? "לק\"ג" : "ליחידה"} · מהקופה</small></div></div>
+        ${chips ? `<div class="pcx-chips">${chips}</div>` : ""}
+        <div class="pcx-kpis"><div><b id="pxRecName">…</b><span>מתכון</span></div><div><b>${esc(tray ? tray.name : "—")}</b><span>מגש</span></div>
+          <div><b>${C.daysHe(s.packer_use_by)} · ${C.daysHe(s.use_by)}</b><span>תוקף: מכונות · משקלים</span></div></div>
+        <div class="pcx-devs">${cells}</div>
+      </section>
+      ${blocks}${diffAlert}
       <div id="pcdPend"></div>
-      <h3>איפה המוצר</h3>
-      <div class="pcd-devs">${scRows}${pkRows}${devRow("", "תגים", tgH.length > 0, tgH.length ? `<span class="num">${tgH.length}</span> ${tgH.length === 1 ? "תג" : "תגים"}` : "אין תג שמציג את המוצר")}</div>
-      ${meta.edit_mode === "report" ? `<p class="mut pcd-note">המחשב בחנות במצב בדיקה לכרטיס המוצר: אחרי אישור יחזור "מה היה משתנה", בלי לשנות כלום.</p>` : ""}
-      <h3>מה המכשירים מקבלים</h3>
-      ${old ? `<p class="mut pcd-note">חלק מהשדות יופיעו לעריכה אחרי עדכון המחשב בחנות לגרסה 1.1.38.</p>` : ""}
-      <form id="pcdF" class="pcd-form" autocomplete="off">
-        ${C.CARD_FIELDS.map(f => { const cur = C.fieldValue(p, f);
-          if (f.optional && !cur.known) return "";
-          return `<div class="pcd-f${f.kind === "nutrition" || f.kind === "area" ? " wide" : ""}"><label>${f.he}${f.k === "use_by_days" && s.use_by != null ? ` <span class="mut">(עכשיו: ${s.use_by ? s.use_by + " ימים" : "בלי"})</span>` : ""}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}<span class="pcd-err" data-err="${f.k}"></span></div>`; }).join("")}
-        ${ro ? `<p class="mut">צפייה בלבד. שינויים – בעלים או מנהל.</p>` : `<button class="btn amber mob-big" type="submit">מה ישתנה?</button>`}
+      <section class="pcx-main"><h3>פרטים ראשיים</h3>
+        ${old ? `<p class="mut pcd-note">חלק מהשדות יופיעו לעריכה אחרי עדכון המחשב בחנות לגרסה 1.1.38.</p>` : ""}
+        ${fields("top")}
+        <details class="pcx-marks"><summary>סימונים לכללים – מופשר, גוש או קמעונאי, סוג בשר ונתח, טחון, יישון</summary>${fields("marks")}</details>
+      </section>
+      <nav class="pcx-tabs" role="tablist" aria-label="לשוניות הכרטיס">${C.TABS.map(([k, he]) => `<button type="button" role="tab" class="pcx-tab" data-t="${k}" aria-selected="${k === CARD_TAB}">${he}${tabDot(k)}<span class="pcx-dot dirty" hidden></span></button>`).join("")}</nav>
+      ${C.TABS.map(([k]) => `<section class="pcx-panel" role="tabpanel" data-t="${k}"${k === CARD_TAB ? "" : " hidden"}>${panels[k]}</section>`).join("")}
+      ${ro ? `<p class="mut pcx-ro">צפייה בלבד. שינוי בכרטיס – מנהל או הבעלים.</p>` : `<div class="pcx-save" id="pxSave" hidden><span id="pxSaveN"></span><button type="button" class="btn ghost" id="pxUndo">ביטול</button><button class="btn amber" type="submit">מה ישתנה?</button></div>`}
       </form>
-      ${pvSlots.length ? `<h3>המדבקה</h3>${canPropose() ? "" : `<p class="mut">תצוגה מקדימה – לבעלים ולמנהל.</p>`}<div class="pcd-pvs">${pvSlots.map(x => `<div class="pcd-pv" id="pv-${esc(x.id)}"><div class="pcd-pvh"><b>${esc(x.title)}</b><span class="mut num">${esc(x.sub)}</span></div><div class="pcd-pvb"><span class="mut">${canPropose() ? "מבקש מהחנות…" : ""}</span></div></div>`).join("")}</div>` : ""}
-      <h3>תג אלקטרוני</h3>
-      ${tagCards ? `<div class="pcd-tags">${tagCards}</div><p class="mut pcd-note" id="pcdTagNote">${canPropose() ? "מבקש משרת התגים את התמונה האמיתית…" : "התג מצויר כאן בקירוב. התמונה האמיתית משרת התגים – לבעלים ולמנהל."}</p>` : `<p class="mut">אין תג שמציג את המוצר. שיוך – במסך "תגים" (סריקת תג ואז מוצר).</p>`}
-      <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>${dev.tagsAt ? "תגים " + when(dev.tagsAt) : ""}</span></div>`;
+      <div class="foot"><span>עודכן מהחנות ${when(p.synced_at)}</span><span>${dev.tagsAt ? "תגים " + when(dev.tagsAt) : ""}</span>${rules ? `<span>כללים: ${rules.from === "store" ? "מהחנות" : rules.from === "web" ? "בדפדפן" : "שגיאה"}${R.version ? " · " + esc(R.version) : ""}</span>` : ""}</div>`;
 
-    $$("#pcdF .pcd-seg button").forEach(b => b.onclick = () => { qa("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b)); });
-    $("#pcdF").onsubmit = e => { e.preventDefault(); proposeFields(p, meta, {scales: scH.map(h => h.machine), packers: pkH.map(h => h.machine), tags: tgH.length, eslName: meta.esl_name}); };
-    $$("#v [data-dev]").forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev, b.dataset.item));
+    const form = $("#pcdF");
+    const dirty = () => {
+      if (ro) return;
+      const d = C.cardDiff(p, readForm(form), meta), keys = Object.keys(d.fields);
+      $("#pxSave").hidden = !d.changes.length;
+      $("#pxSaveN").innerHTML = d.changes.length ? `<b class="num">${d.changes.length}</b> ${d.changes.length === 1 ? "שינוי שלא נשמר" : "שינויים שלא נשמרו"}` : "";
+      qa(".pcx-tab", form).forEach(b => { q1(".pcx-dot.dirty", b).hidden = !keys.some(k => C.FIELD_TAB[k] === b.dataset.t); });
+      qa(".pcd-f", form).forEach(x => x.classList.toggle("changed", keys.includes(x.dataset.f)));
+    };
+    const fatSync = () => {   // סוג המוצר השתנה בטופס: רמת שומן מופיעה רק לטחון / טחון מתובל, ומתנקה כשהמוצר כבר לא טחון
+      const box = q1('[data-f="fat_level"]', form); if (!box || ro) return;
+      const on = C.fatApplies(readForm(form).prep);
+      if (!on) { qa("button", box).forEach(x => x.classList.toggle("on", x.dataset.v === "")); const w = q1(".pcx-warn-t", box); if (w) w.remove(); }
+      box.hidden = !on;
+    };
+    qa(".pcd-seg button", form).forEach(b => b.onclick = () => { qa("button", b.parentNode).forEach(x => x.classList.toggle("on", x === b)); if (b.parentNode.dataset.k === "prep") fatSync(); dirty(); });
+    form.addEventListener("input", dirty); form.addEventListener("change", dirty);
+    form.onsubmit = e => { e.preventDefault(); if (!ro) proposeFields(p, meta, {scales: scH.map(h => h.machine), packers: pkH.map(h => h.machine), tags: tgH.length, eslName: meta.esl_name}); };
+    const u = $("#pxUndo"); if (u) u.onclick = () => viewCard(`${p.plu}:${CARD_TAB}`);
+    qa("[data-take]", v).forEach(b => b.onclick = () => {
+      const k = b.dataset.take, tab = C.FIELD_TAB[k];
+      if (!setForm(form, k, b.dataset.val)) return toast("השדה הזה נעול לעריכה");
+      dirty(); toast("מולא בכרטיס – לשמור דרך \"מה ישתנה\"");
+      if (tab && tab !== "top" && tab !== "marks") show(tab);
+      const el = q1(`[data-f="${k}"]`, form); if (el) el.scrollIntoView({block: "center", behavior: "smooth"});
+    });
+    qa("[data-dev]", v).forEach(b => b.onclick = () => proposeDevice(p, b.dataset.dev, b.dataset.op, dev, b.dataset.item));
+    const opened = new Set();
+    const show = t => {
+      CARD_TAB = t;
+      qa(".pcx-tab", form).forEach(b => b.setAttribute("aria-selected", String(b.dataset.t === t)));
+      qa(".pcx-panel", form).forEach(x => { x.hidden = x.dataset.t !== t; });
+      try { history.replaceState(null, "", `#products:${p.plu}:${t}`); } catch (e) { /* בלי היסטוריה (קובץ מקומי) */ }
+      if (opened.has(t)) return; opened.add(t);
+      if (t === "scale" && canPropose()) pvSc.forEach(x => loadPreview(p, x));
+      if (t === "packer" && canPropose()) pvPk.forEach(x => loadPreview(p, x));
+      if (t === "tag" && canPropose() && tgH.length) loadTagPreview(p, tgH.map(x => x.tag));
+      if (t === "variants") loadVariants(p, meta);
+      if (t === "history") loadHistory(p, meta);
+    };
+    qa("[data-tab]", v).forEach(b => b.onclick = () => { show(b.dataset.tab); q1(".pcx-tabs", form).scrollIntoView({block: "start", behavior: "smooth"}); });
+    qa(".pcx-tab", form).forEach(b => b.onclick = () => show(b.dataset.t));
+    qa(".pcx-tab", form).forEach(b => b.onkeydown = e => {          // חצים בין הלשוניות (RTL: ימינה = הקודמת)
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const bs = qa(".pcx-tab", form), i = bs.indexOf(b), j = (i + (e.key === "ArrowLeft" ? 1 : -1) + bs.length) % bs.length;
+      bs[j].focus(); show(bs[j].dataset.t);
+    });
     loadPending(p);
-    if (canPropose()) pvSlots.forEach(x => loadPreview(p, x));
-    if (canPropose() && tgH.length) loadTagPreview(p, tgH.map(t => t.tag));
+    show(CARD_TAB);
+    loadRecipe(p).then(r => drawRecipe(p, r, meta)).catch(e => { const b = $("#pxRecipe"); if (b) b.innerHTML = `<p class="mut">המתכון לא נטען: ${esc(e.message || e)}</p>`; });
+  }
+
+  function devRow(name, kind, on, detail, act, nd) {
+    return `<div class="pcd-dev ${on ? "on" : "off"}${nd ? " diff" : ""}"><span class="pcd-dot" aria-hidden="true"></span>
+      <span class="pcd-dn"><b>${kind} ${esc(name)}</b><span class="mut">${detail}</span>${nd ? `<span class="pcx-bad pcd-h">${nd} ${nd === 1 ? "שדה שונה" : "שדות שונים"} מהכרטיס</span>` : ""}</span>${act || ""}</div>`;
+  }
+
+  /* ---------- מתכון, אריזות ווריאציות ייצור (מהענן, קריאה בלבד) ---------- */
+  async function loadRecipe(p) {
+    if (RC[p.plu]) return RC[p.plu];
+    const T = STORE.tenant_id, out = {recipe: null, lines: [], family: [], packs: [], via: ""};
+    const {data: vs} = await sb.from("recipe_variants").select("family_id,plu,name,shape,portion_g,units_per_pack,packaging,tray_net_kg").eq("tenant_id", T).eq("plu", p.plu);
+    const fam = vs && vs[0] && vs[0].family_id;
+    let q = sb.from("recipes").select("id,family_id,plu,name,version,status,base_kg,yield_pct,tray_net_kg,mix_minutes,notes,approved_at,updated_at").eq("tenant_id", T).neq("status", "retired");
+    q = fam ? q.eq("family_id", fam) : q.eq("plu", p.plu);
+    const {data: rs, error} = await q;
+    if (error) throw error;
+    const r = (rs || []).find(x => x.status === "approved") || (rs || [])[0] || null;
+    out.recipe = r; out.via = r && String(r.plu) !== String(p.plu) ? "variant" : "";
+    out.draft = !!(rs || []).find(x => x.status === "draft") && r && r.status === "approved";
+    if (r) {
+      const {data: ls} = await sb.from("recipe_lines").select("id,pos,qty_kg,pct,station_key,notes,ingredient_id,raw_material_id").eq("recipe_id", r.id).order("pos");
+      const ings = [...new Set((ls || []).map(l => l.ingredient_id).filter(Boolean))], raws = [...new Set((ls || []).map(l => l.raw_material_id).filter(Boolean))];
+      const [a, b, st] = await Promise.all([ings.length ? sb.from("ingredients").select("id,name").in("id", ings) : {data: []}, raws.length ? sb.from("raw_materials").select("id,name").in("id", raws) : {data: []}, sb.from("stations").select("key,name").eq("tenant_id", T)]);
+      const stn = {}; ((st && st.data) || []).forEach(x => { stn[x.key] = x.name; });
+      const nm = {}; [...(a.data || []), ...(b.data || [])].forEach(x => { nm[x.id] = x.name; });
+      out.lines = (ls || []).map(l => Object.assign({}, l, {name: nm[l.raw_material_id] || nm[l.ingredient_id] || "—",
+        station: l.station_key ? stn[l.station_key] || l.station_key : "",
+        pctx: l.pct != null ? +l.pct : l.qty_kg != null && r.base_kg ? (+l.qty_kg / +r.base_kg) * 100 : null}));
+      const {data: fs} = await sb.from("recipe_variants").select("plu,name,shape,portion_g,units_per_pack,packaging,tray_net_kg").eq("tenant_id", T).eq("family_id", r.family_id);
+      out.family = fs || [];
+    }
+    const {data: pm} = await sb.from("pack_materials").select("item_id,qty_per_pack").eq("tenant_id", T).eq("plu", p.plu);
+    if ((pm || []).length) {
+      const {data: rm} = await sb.from("raw_materials").select("id,name").in("id", pm.map(x => x.item_id));
+      const nm = {}; (rm || []).forEach(x => { nm[x.id] = x.name; });
+      out.packs = pm.map(x => ({name: nm[x.item_id] || x.item_id, qty: +x.qty_per_pack}));
+    }
+    return (RC[p.plu] = out);
+  }
+  function drawRecipe(p, rc, meta) {
+    const all = PRODUCTS || [], nameOf = plu => { const x = all.find(y => String(y.plu) === String(plu)); return x ? pname(x) : ""; };
+    const r = rc.recipe, box = $("#pxRecipe"), chip = $("#pxRecName");
+    if (chip) chip.textContent = r ? r.name : "אין";
+    if (box) box.innerHTML = !r ? `<p>אין מתכון למוצר הזה.</p><p class="mut pcd-note">בשר גולמי – בלי ערכים תזונתיים (החלטת אפי: ערכים רק למוצרים עם מתכון). מתכון חדש – במסך המתכונים.</p><a class="btn ghost pcx-link" href="#recipes">למסך המתכונים</a>`
+      : `<div class="pcx-rh"><b>${esc(r.name)}</b> ${src(r.status === "approved" ? "מאושר" : "טיוטה")} <span class="mut">גרסה <span class="num">${r.version}</span>${r.approved_at ? " · אושר " + when(r.approved_at) : ""}</span>${rc.draft ? ` ${src("יש טיוטה חדשה")}` : ""}</div>
+        ${rc.via === "variant" ? `<p class="pcx-rule">המוצר הזה הוא וריאציה של המתכון של <a class="link" href="#products:${r.plu}">${esc(nameOf(r.plu) || r.name)} · <span class="num">${r.plu}</span></a>. הרכיבים והערכים – משם.</p>` : ""}
+        ${rc.lines.length ? `<div class="pcx-tw"><table class="pcd-wt"><thead><tr><th>רכיב</th><th>%</th><th>תחנה</th></tr></thead><tbody>${rc.lines.map(l => `<tr><td>${esc(l.name)}${l.notes ? `<br><span class="mut">${esc(l.notes)}</span>` : ""}</td><td class="num">${l.pctx == null ? "—" : (+l.pctx).toFixed(l.pctx < 10 ? 2 : 1)}</td><td>${esc(l.station || "")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="mut">אין שורות במתכון.</p>`}
+        <dl class="facts pcx-rf"><dt>תפוקה</dt><dd class="num">${r.yield_pct != null ? (+r.yield_pct) + "%" : "—"}</dd><dt>נטו למגש</dt><dd class="num">${r.tray_net_kg != null ? (+r.tray_net_kg).toFixed(3) + " ק\"ג" : "—"}</dd>${r.mix_minutes ? `<dt>ערבוב</dt><dd class="num">${+r.mix_minutes} דק׳</dd>` : ""}</dl>
+        ${rc.family.length > 1 ? `<h3>מוצרים מאותו מתכון</h3><div class="list">${rc.family.map(f => `<a class="row" href="#products:${f.plu}"><span>${esc(nameOf(f.plu) || f.name || "")}<br><span class="mut" style="font-size:13px"><span class="num">${f.plu}</span>${f.packaging ? " · " + esc(f.packaging) : ""}${f.portion_g ? ` · מנה <span class="num">${+f.portion_g}</span> ג׳` : ""}${f.units_per_pack ? ` · <span class="num">${f.units_per_pack}</span> במגש` : ""}${f.shape === "bulk" ? " · תפזורת" : ""}</span></span></a>`).join("")}</div>` : ""}
+        <p class="mut pcd-note">המתכון נערך במסך המתכונים. ממנו לכרטיס: רכיבים, אלרגנים, ערכים תזונתיים, ובטחונים ומתובלים – גם המגש.</p><a class="btn ghost pcx-link" href="#recipes">למסך המתכונים</a>`;
+    const ir = $("#pxIngRec");
+    if (ir && r && rc.lines.length) {
+      const names = rc.lines.slice().sort((a, b) => (b.pctx || 0) - (a.pctx || 0)).map(l => l.name);
+      ir.innerHTML = `<div class="pcx-rule"><b>מהמתכון "${esc(r.name)}" (לפי הכמות):</b> ${names.map(esc).join(", ")}</div>`;
+    }
+    const pk = $("#pxPack");
+    if (pk) pk.innerHTML = rc.packs.length ? `<h3>אריזות המוצר בענן ${src("לפי המתכון")}</h3><ul class="pcx-sent">${rc.packs.map(x => `<li>${esc(x.name)} <span class="mut num">× ${+x.qty.toFixed(3)}</span></li>`).join("")}</ul>` : `<p class="mut pcd-note">לא הוגדרו אריזות למוצר בענן.</p>`;
+  }
+
+  /* ---------- וריאציות: product_variants (מבנה הנתונים שלב 1) ---------- */
+  async function loadVariants(p, meta) {
+    const box = $("#pxVar"); if (!box) return;
+    const all = PRODUCTS || [], nameOf = plu => { const x = all.find(y => String(y.plu) === String(plu)); return x ? pname(x) : ""; };
+    const trayName = id => { const t = (meta.trays || []).find(x => x.id === id); return t ? t.name : id == null ? "" : String(id); };
+    const {data, error} = await sb.from("product_variants").select("*").eq("store_id", STORE.id).or(`parent_plu.eq.${p.plu},plu.eq.${p.plu}`);
+    const rc = await loadRecipe(p).catch(() => ({family: []}));
+    const prod = (rc.family || []).filter(f => String(f.plu) !== String(p.plu));
+    const prodHtml = prod.length ? `<h3>וריאציות ייצור מהמתכון ${src("מהמתכון")}</h3><div class="list">${prod.map(f => `<a class="row" href="#products:${f.plu}"><span>${esc(nameOf(f.plu) || f.name || "")}<br><span class="mut" style="font-size:13px"><span class="num">${f.plu}</span>${f.packaging ? " · " + esc(f.packaging) : ""}${f.portion_g ? ` · מנה <span class="num">${+f.portion_g}</span> ג׳` : ""}</span></span></a>`).join("")}</div>` : "";
+    const rule = `<p class="mut pcd-note">וריאציה = גרסת אריזה בתוך הכרטיס. הכול זהה לראשי (שם, רכיבים, אלרגנים, כשרות, ערכים) חוץ מצורת האריזה, המגש, גודל המנה ומספר המנות – ומה שכתוב בווריאציה גובר. המוצר הראשי בסדרה 7290003, הווריאציות ב־7280003 (כשאפשר – אותו מספר רץ). בכל מכשיר וריאציה היא פריט רגיל עם הברקוד שלה.</p>`;
+    if (error) {
+      box.innerHTML = `<div class="pcx-alert soft"><b>טבלת הווריאציות עוד לא קיימת בענן.</b><span>היא תיפתח עם המיגרציה של מבנה הנתונים (שלב 1, באישור אפי), ותתמלא מהדוח "מה ישתנה" (שלב 2).</span></div>${prodHtml}${rule}`;
+      return;
+    }
+    const me = (data || []).find(x => String(x.plu) === String(p.plu));
+    const kids = (data || []).filter(x => String(x.parent_plu) === String(p.plu));
+    const of = $("#pxVarOf");
+    if (me && of) of.innerHTML = `וריאציה של <a class="link" href="#products:${me.parent_plu}">${esc(nameOf(me.parent_plu))} · <span class="num">${me.parent_plu}</span></a>`;
+    box.innerHTML = `${me ? `<p class="pcx-rule">המוצר הזה הוא וריאציה של <a class="link" href="#products:${me.parent_plu}">${esc(nameOf(me.parent_plu) || "")} · <span class="num">${me.parent_plu}</span></a>.</p>` : ""}
+      ${kids.length ? `<div class="pcx-tw"><table class="pcd-wt"><thead><tr><th>וריאציה</th><th>ברקוד</th><th>טרי / קפוא</th><th>מגש</th><th>מנה</th><th></th></tr></thead><tbody>${kids.map(x => `<tr${x.active === false ? ' class="pcx-off"' : ""}>
+        <td><a class="link" href="#products:${x.plu}">${esc(nameOf(x.plu) || x.kind || "")}</a><br><span class="mut"><span class="num">${x.plu}</span>${x.kind ? " · " + esc(x.kind) : ""}</span></td>
+        <td class="num">${esc(x.barcode || "")}</td><td>${esc(x.storage || "כמו הראשי")}</td><td>${esc(trayName(x.tray_id) || "כמו הראשי")}</td>
+        <td>${x.portion_g ? `<span class="num">${+x.portion_g}</span> ג׳` : ""}${x.units_per_pack ? ` × <span class="num">${x.units_per_pack}</span>` : ""}</td><td>${x.active === false ? "לא פעיל" : ""}</td></tr>`).join("")}</tbody></table></div>`
+        : me ? "" : `<p class="mut">אין וריאציות למוצר הזה.</p>`}
+      ${prodHtml}${rule}
+      ${canPropose() && !me ? `<button type="button" class="btn ghost" disabled title="ייפתח עם שלב 7">הוספת וריאציה – בקרוב</button>` : ""}`;
+  }
+
+  /* ---------- היסטוריה: product_history (כל שמירה = גרסה, "חזור לגרסה הזו"); עד שהיא קיימת – השינויים דרך האישורים ---------- */
+  async function loadHistory(p, meta) {
+    const box = $("#pxHist"); if (!box) return;
+    const F = {}; C.CARD_FIELDS.forEach(f => { F[f.k] = f; });
+    const {data, error} = await sb.from("product_history").select("*").eq("store_id", STORE.id).eq("plu", p.plu).order("at", {ascending: false}).limit(60);
+    if (!error) {
+      const rows = data || [];
+      box.innerHTML = !rows.length ? `<p class="mut">עוד לא נשמרו גרסאות למוצר הזה. כל שמירה מעכשיו נרשמת כאן – מי, מתי ומה.</p>`
+        : `<ol class="pcx-hist">${rows.map(h => { const b = parseJson(h.before) || {}, a = parseJson(h.after) || {};
+          const ks = [...new Set(Object.keys(a).concat(Object.keys(b)))];
+          const canRev = canPropose() && ks.some(k => F[k] && C.fieldValue(p, F[k]).known);
+          return `<li><div class="pcx-hh"><b class="num">${when(h.at)}</b><span>${esc(h.who || "")}</span>${src(SRC_HE[h.source] || h.source || "")}</div>
+            <ul>${ks.map(k => { const f = F[k]; return `<li>${esc(f ? f.he : k)}: ${esc(f ? C.showVal(f, b[k], meta) : String(b[k] ?? "ריק"))} ← <b>${esc(f ? C.showVal(f, a[k], meta) : String(a[k] ?? "ריק"))}</b></li>`; }).join("")}</ul>
+            ${canRev ? `<button type="button" class="btn ghost" data-rev="${esc(h.id)}">חזור לגרסה שלפני השינוי</button>` : ""}</li>`; }).join("")}</ol>`;
+      qa("[data-rev]", box).forEach(btn => btn.onclick = () => {
+        const h = rows.find(x => String(x.id) === btn.dataset.rev); if (!h) return;
+        const b = parseJson(h.before) || {};
+        const form = {}; Object.entries(b).forEach(([k, val]) => { if (F[k]) form[k] = F[k].kind === "nutrition" || F[k].kind === "override" ? val || {} : F[k].kind === "bool" ? !!val : val == null ? "" : val; });
+        const d = C.cardDiff(p, form, meta);
+        if (!d.changes.length) return toast("הכרטיס כבר כמו הגרסה הזו");
+        whatChanges(p, {plu: p.plu, fields: d.fields, revert_of: h.id}, d.changes, C.cardEffects(d.fields, {}, meta), `${pname(p)}: חזרה לגרסה מ־${when(h.at)}`);
+      });
+      return;
+    }
+    const {data: fa} = await sb.from("friend_actions").select("id,title,changes,status,created_at").eq("store_id", STORE.id)
+      .eq("kind", "product_edit").eq("payload->>plu", String(p.plu)).order("created_at", {ascending: false}).limit(30);
+    const ST = {pending: "ממתין לאישור", applied: "אושר", rejected: "נדחה", failed: "נכשל", expired: "פג"};
+    box.innerHTML = `<div class="pcx-alert soft"><b>שמירת הגרסאות בכרטיס עוד לא פועלת בענן.</b><span>היא תיפתח עם המיגרציה של מבנה הנתונים (שלב 1, באישור אפי). עד אז – השינויים שנשלחו דרך הכרטיס, בלי "חזור לגרסה".</span></div>
+      ${(fa || []).length ? `<ol class="pcx-hist">${fa.map(a => `<li><div class="pcx-hh"><b class="num">${when(a.created_at)}</b>${src(ST[a.status] || a.status)}</div><span>${esc(a.title || "")}</span>
+        ${(a.changes || []).length ? `<ul>${a.changes.map(c => `<li>${esc(c.field || "")}: ${esc(c.from ?? "")} ← <b>${esc(c.to ?? "")}</b></li>`).join("")}</ul>` : ""}</li>`).join("")}</ol>` : `<p class="mut">לא נשלחו שינויים למוצר הזה.</p>`}`;
   }
 
   /* ---------- התג כמו שהוא באמת: משימת esl_preview – שרת התגים מצייר (סוג התג, העיצוב שנבחר, נתוני המוצר) ---------- */
@@ -836,7 +1270,13 @@
   function proposeFields(p, meta, where) {
     $$("#pcdF [data-err]").forEach(e => { e.textContent = ""; });
     const d = C.cardDiff(p, readForm($("#pcdF")), meta);
-    if (Object.keys(d.errors).length) { Object.entries(d.errors).forEach(([k, m]) => { const e = $(`#pcdF [data-err="${k}"]`); if (e) e.textContent = m; }); return; }
+    if (Object.keys(d.errors).length) {
+      Object.entries(d.errors).forEach(([k, m]) => { const e = $(`#pcdF [data-err="${k}"]`); if (e) e.textContent = m; });
+      const k0 = Object.keys(d.errors)[0], t = C.FIELD_TAB[k0], tb = t && $(`#pcdF .pcx-tab[data-t="${t}"]`);   // השגיאה בלשונית אחרת → פותחים אותה
+      if (tb) tb.click();
+      const el = $(`#pcdF [data-f="${k0}"]`); if (el) el.scrollIntoView({block: "center"});
+      return toast("יש שדה לא תקין – מסומן באדום");
+    }
     if (!d.changes.length) return toast("לא שונה כלום");
     whatChanges(p, {plu: p.plu, fields: d.fields}, d.changes, C.cardEffects(d.fields, where, meta), `${pname(p)}: ${d.changes.map(c => c.field).join(", ")}`);
   }
@@ -878,17 +1318,37 @@
       <div class="what"><table class="pcd-wt"><thead><tr><th>איפה</th><th>מה</th><th>היום</th><th>אחרי</th></tr></thead><tbody>
         ${changes.map(c => `<tr><td>${esc(c.where)}</td><td>${esc(c.field)}</td><td>${esc(c.from)}</td><td><b>${esc(c.to)}</b></td></tr>`).join("")}</tbody></table></div>
       ${effects.length ? `<h3>במכשירים</h3><ul class="pcd-eff">${effects.map(e => `<li><b>${esc(e.where)}</b> – ${esc(e.what)}</li>`).join("")}</ul>` : ""}
-      <p class="mut">${own ? "באישור – נשלח למחשב בחנות: גיבוי, כתיבה, קריאה חוזרת ואימות." : "נשלח לאישור הבעלים. עד שהבעלים מאשר – לא משתנה כלום."}</p>
+      <p class="mut">${own ? "באישור – נשלח למחשב בחנות: גיבוי, כתיבה, קריאה חוזרת ואימות. נשמר כגרסה, ואפשר לחזור אליה." : "מנהל שומר, והבעלים מקבל התראה על השינוי (החלטת אפי). אם השמירה הישירה עוד לא פתוחה בענן – זה נשלח לאישור הבעלים, ועד שהבעלים מאשר לא משתנה כלום."}</p>
       <div class="pcd-res" id="pcdRes" hidden></div>
-      <button class="btn amber mob-big" id="pcdOk" type="button">${own ? "אשר ושלח לחנות" : "שלח לאישור הבעלים"}</button>`);
+      <button class="btn amber mob-big" id="pcdOk" type="button">${own ? "אשר ושלח לחנות" : "שמירה"}</button>`);
     $("[data-close]").onclick = closeSheet;
     $("#pcdOk").onclick = async () => {
       const b = $("#pcdOk"); b.disabled = true; b.textContent = "שולח…";
-      const {data, error} = await sb.rpc("product_card_propose", {p_store: STORE.id, p_payload: payload, p_title: title.slice(0, 200), p_changes: changes.map(({where, field, from, to}) => ({where, field, from, to}))});
-      if (error) { b.disabled = false; b.textContent = own ? "אשר ושלח לחנות" : "שלח לאישור הבעלים"; return toast("לא נשלח: " + error.message); }
+      const {data, error, via} = await sendCard(payload, title, changes, isPosOnly(p));
+      if (error) { b.disabled = false; b.textContent = own ? "אשר ושלח לחנות" : "שמירה"; return toast("לא נשלח: " + error.message); }
+      if (via === "save" && data && data.mode === "direct") {          // נשמר מיד (בעלים / מנהל) – הבעלים מקבל התראה בשרת
+        b.remove(); toast(own ? "נשמר" : "נשמר. הבעלים קיבל התראה");
+        const box = $("#pcdRes"); box.hidden = false; box.className = "pcd-res wait"; box.textContent = "נשלח למחשב בחנות – מחכה לתשובה…";
+        return showResult(box, await waitTask(data.task_id, 120));
+      }
       if (!own) { closeSheet(); toast("נשלח לאישור הבעלים"); return loadPending(p); }
       await decide(data.action_id, true, $("#pcdRes"), b);
     };
+  }
+  /** שמירה מהכרטיס. product_card_save (0385): בעלים ומנהל שומרים ישר, השרת רושם גרסה ב-product_history
+      ושולח התראה לבעלים כשמנהל שמר. מחזיר {mode: "direct", task_id, history_id}.
+      → product_card_propose (מנהל = אישור הבעלים) כשהמוצר קיים רק בקופה (השרת דוחה אותו ב-save), או כשהפונקציה חסרה בענן.
+      propose לא מכיר revert_of – יורד ממנה. */
+  async function sendCard(payload, title, changes, posOnly) {
+    const args = {p_store: STORE.id, p_payload: payload, p_title: String(title).slice(0, 200), p_changes: changes.map(({where, field, from, to}) => ({where, field, from, to}))};
+    if (!posOnly) {
+      const r = await sb.rpc("product_card_save", args);
+      const msg = r.error ? `${r.error.code || ""} ${r.error.message || ""}` : "";
+      const back = r.error && (/PGRST202|42883|Could not find the function/i.test(msg) || /קיים רק בקופה/.test(msg));
+      if (!back) return Object.assign({via: "save"}, r);
+    }
+    const pa = Object.assign({}, args, {p_payload: Object.assign({}, payload)}); delete pa.p_payload.revert_of;
+    return Object.assign({via: "propose"}, await sb.rpc("product_card_propose", pa));
   }
   async function decide(aid, yes, box, btn) {
     const {data, error} = await sb.rpc("friend_decide", {p_action: aid, p_approve: yes});
