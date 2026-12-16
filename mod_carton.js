@@ -743,7 +743,8 @@ if (typeof registerModule === "function") (() => {
   async function products() {
     if (PROD) return PROD;
     try {
-      const p = (await loadProducts()).map(x => ({plu: +x.plu, name: pname(x), barcode: x.barcode}));
+      // meat: לא "רק מהקופה" (אפי 16/12 – בלי בילי בי חרדל וכו' בחיפוש בעמדה); מוצרי המשקלים/המכונות והפנימיים (source internal) – כן
+      const p = (await loadProducts()).map(x => ({plu: +x.plu, name: pname(x), barcode: x.barcode, meat: !(x.store && x.store.source === "pos")}));
       // אותו מוצר פעמיים (אפי 15/12): הקופה מייצאת גם ברקוד קבוע (7290003702459) כמוצר נפרד מהקוד (702459) – מציגים רק את הקוד
       const codes = new Set(p.map(x => x.plu));
       PROD = p.filter(x => { const s = String(x.plu); return !(s.length === 13 && s.startsWith("72") && codes.has(+s.slice(7))); });
@@ -865,8 +866,8 @@ if (typeof registerModule === "function") (() => {
         <div class="num crt-big" id="crt-net">—</div>
         <div class="crt-ws"><span id="crt-st" class="crt-dot"></span><span id="crt-stt"></span><span class="mut" id="crt-gr"></span></div></div>
       <div class="crt-cell"><div class="k">${esc(T("תחתית הקרטון (טרה)"))}</div>
-        <div class="crt-cv"><b class="num" id="crt-bot">—</b><button class="btn amber" id="crt-tare">${esc(T("טרה"))}</button></div></div>
-      ${trays ? `<div class="crt-cell"><div class="k">${esc(T("מגשים"))} <span id="crt-trp"></span></div>
+        <div class="crt-cv"><b class="num" id="crt-bot">—</b><button class="btn amber" id="crt-tare" data-key="0">${esc(T("טרה"))}</button></div></div>
+      ${trays ? `<div class="crt-cell"><div class="k">${esc(T("מגשים"))} <span id="crt-trp"></span> <kbd class="crt-kbd">+/−</kbd></div>
         <div class="crt-cv crt-trays-row"><button class="btn ghost sq" id="crt-tm">−</button><b class="num crt-n" id="crt-trn">—</b><button class="btn ghost sq" id="crt-tp">+</button></div>
         <div id="crt-alt"></div></div>` : ""}
       ${prod && F.had ? `<div class="crt-cell crt-fc"><div class="k">${esc(T("צפי לאריזה"))}</div><div id="crt-fc" class="crt-fcv"></div></div>` : ""}
@@ -973,7 +974,7 @@ if (typeof registerModule === "function") (() => {
         <div class="crt-date ${d.expires ? "" : "need"}" data-k="expires"><div class="mut">${esc(T("לשימוש עד"))}</div><div class="num crt-dv">${dmy(d.expires)}</div>
           <div class="mut sm">${esc(d.expires ? srcText(d.src.expires) : T("חובה – אין ימי תוקף בכרטיס המוצר"))}</div></div>
       </div>
-      <button class="btn amber huge" id="crt-print-b" disabled>${esc(T("הדפס מדבקה"))}</button>
+      <button class="btn amber huge" id="crt-print-b" data-key="Enter" disabled>${esc(T("הדפס מדבקה"))}</button>
       <div class="crt-hint mut" id="crt-ph"></div></div></div>`;
     box.querySelectorAll(".crt-date").forEach(b => b.onclick = () => pickDate(b.dataset.k));
     const nt = $("#crt-nt"); if (nt) nt.onclick = () => { F.no_trays = true; F.tray_n = null; F.tray_src = "none"; drawTop(); drawMain(); tick(); };
@@ -1041,7 +1042,7 @@ if (typeof registerModule === "function") (() => {
     const hit = (name, plu, spec) => words.every(w => (name || "").includes(w) || (spec || "").includes(w) || String(plu).startsWith(w));
     // קודם מה שיוצר ומחכה לקרטונים (עם הווריאציה), אחר כך כל המוצרים
     const made = (HOME && HOME.produced || []).filter(p => hit(p.name, p.plu, p.spec));
-    const hits = list.filter(p => hit(p.name, p.plu)).slice(0, 12);
+    const hits = list.filter(p => p.meat !== false && hit(p.name, p.plu)).slice(0, 12);
     res.innerHTML = made.length || hits.length
       ? `${made.length ? `<div class="crt-tiles">${made.map(prodTile).join("")}</div>` : ""}
          ${hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}" data-say-plu="${p.plu}" data-say-name="${esc(p.name || "")}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b>${sayHtml(p.plu, p.name)}<span class="num mut">${p.plu}</span></button>`).join("")}</div>` : ""}`
@@ -1556,9 +1557,9 @@ if (typeof registerModule === "function") (() => {
         <span class="mut">${r.carton_kg ? esc(T("קרטון")) + ` <span class="num">${(+r.carton_kg).toFixed(2)}</span> ` + esc(T("ק\"ג")) : ""}</span></div>
       <p class="mut">${esc(T("שמים על ראש השקילה את מה שהוצא מהקרטון"))}</p>
       ${scaleHtml(true)}
-      <div class="crt-row"><button class="btn" id="crt-thtare">${esc(T("טרה (כלי ריק)"))}</button>
+      <div class="crt-row"><button class="btn" id="crt-thtare" data-key="0">${esc(T("טרה (כלי ריק)"))}</button>
         <input id="crt-thman" class="num crt-kg" inputmode="decimal" placeholder="${esc(T("או להקליד ק\"ג"))}"></div>
-      <div class="crt-obtns"><button class="btn amber huge" id="crt-thws" disabled>${esc(T("שמור"))}</button><button class="btn ghost" id="crt-thwx">${esc(T("ביטול"))}</button></div></div>`;
+      <div class="crt-obtns"><button class="btn amber huge" id="crt-thws" data-key="Enter" disabled>${esc(T("שמור"))}</button><button class="btn ghost" id="crt-thwx">${esc(T("ביטול"))}</button></div></div>`;
     const net = g => Math.max(0, g - TH.tare);
     const btn = $("#crt-thws"), man = $("#crt-thman");
     const state = () => { const mv = parseFloat((man.value || "").replace(",", "."));
@@ -1593,6 +1594,37 @@ if (typeof registerModule === "function") (() => {
     if (a.startsWith("close=")) return closeProductView(a.slice(6));
     return stationView(null);
   }
-  if (window.CTN_TEST) window.CTN_TEST = {labelCanvas, longCode, qrMatrix, canvasZpl, localBarcode, printLabel, bulkCopies, setHome: h => { HOME = h; }};   // לבדיקות בלבד
+  /* ---------- קיצורי מקלדת נומרית (אפי 16/12): 0 = טרה, Enter = הדפסה/שמירה, + / − = מגשים ----------
+     רק במקלדת הנומרית (e.code), לא כשמקלידים בשדה, צליל קצר כשהפעולה בוצעה. */
+  let KEY_LAST_GO = 0;
+  function keyBeep(hz) {
+    try { const A = keyBeep.a || (keyBeep.a = new (window.AudioContext || window.webkitAudioContext)());
+      const o = A.createOscillator(), g = A.createGain(); o.frequency.value = hz; g.gain.value = 0.08;
+      o.connect(g); g.connect(A.destination); o.start(); o.stop(A.currentTime + 0.09); } catch (e) {}
+  }
+  function keyPress(id) {
+    const b = document.getElementById(id);
+    if (!b || b.disabled || !b.offsetParent) return false;
+    b.click(); return true;
+  }
+  function onStationKey(e) {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!/^Numpad(0|Enter|Add|Subtract)$/.test(e.code)) return;
+    if (!document.getElementById("crt-top") && !document.getElementById("crt-thws")) return;
+    const t = e.target, tag = t && t.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    const thaw = !!document.getElementById("crt-thws");
+    let done = false;
+    if (e.code === "Numpad0") done = keyPress(thaw ? "crt-thtare" : "crt-tare") && (keyBeep(660), true);
+    else if (e.code === "NumpadEnter") {
+      if (Date.now() - KEY_LAST_GO < 2000) { e.preventDefault(); return; }   // לחיצה כפולה לא מדפיסה פעמיים
+      done = keyPress(thaw ? "crt-thws" : "crt-print-b");
+      if (done) { KEY_LAST_GO = Date.now(); keyBeep(990); }
+    } else if (!thaw) done = keyPress(e.code === "NumpadAdd" ? "crt-tp" : "crt-tm") && (keyBeep(520), true);
+    if (done || e.code === "NumpadEnter") e.preventDefault();
+  }
+  if (!window.__crtKeys) { window.__crtKeys = true; document.addEventListener("keydown", onStationKey); }
+
+  if (window.CTN_TEST) window.CTN_TEST = {labelCanvas, longCode, qrMatrix, canvasZpl, localBarcode, printLabel, bulkCopies, onStationKey, resetKeys: () => { KEY_LAST_GO = 0; }, setHome: h => { HOME = h; }};   // לבדיקות בלבד
   registerModule({key: "carton", title: "עמדת קרטונים", desc: "שקילת קרטונים, מדבקה ויציאה מהמלאי", view});
 })();
