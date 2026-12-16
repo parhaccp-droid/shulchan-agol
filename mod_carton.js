@@ -1279,7 +1279,19 @@ if (typeof registerModule === "function") (() => {
     v.innerHTML = `<p class="state wait">${esc(T("טוען…"))}</p>`;
     let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
     const p = info.pending, trays = p.mode === "trays";
-    const A = [["shop", T("שארית לחנות")], ["keep", T("נשאר במחסן להמשך")], ["waste", T("פסולת")], ["unknown", T("לא ידוע")]];
+    /* אין יתרה (אפי 16/12, 702459 המבורגר אנגוס: "יתרה 0.000 · 0 מגשים" והמסך דרש לחלק): אין מה לחלק – האריזה נסגרה.
+       כמה שנארז מעבר לייצור – רק לידיעה. אין רישום: הריבוע "יוצר ומחכה" יורד לבד כשנארז 95% ומעלה. */
+    if (!(+p.n > 0) && !(+p.kg > 0) && !p.labels) {
+      const pl = info.plan || {}, over = +pl.made_kg > 0 && +pl.packed_kg > +pl.made_kg ? +pl.packed_kg - +pl.made_kg : 0;
+      v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a>
+          <h2 data-noi18n>${esc(info.name)}</h2><span class="num mut">${plu}</span></div>
+        <p class="state ok crt-lg">${esc(T("אין יתרה – האריזה של המוצר הסתיימה"))}</p>
+        ${over > 0.0005 ? `<p class="mut">${esc(T("נארז {0} ק\"ג יותר ממה שיוצר", [kg3(over * 1000)]))}</p>` : ""}
+        <button class="btn amber huge" id="crt-cls">${esc(T("סגור"))}</button></div>`;
+      $("#crt-cls").onclick = () => { if (F && +F.plu === +plu) F = null; location.hash = "#carton"; };
+      return;
+    }
+    const A =[["shop", T("שארית לחנות")], ["keep", T("נשאר במחסן להמשך")], ["waste", T("פסולת")], ["unknown", T("לא ידוע")]];
     const parts = {shop: 0, keep: 0, waste: 0, unknown: 0};
     v.innerHTML = `<div class="crt"><div class="crt-prod"><a class="link" href="#carton:p=${plu}${F && F.plan && +F.plu === +plu ? "&plan=" + F.plan : ""}">${esc(T("← חזרה"))}</a>
         <h2 data-noi18n>${esc(info.name)}</h2><span class="num mut">${plu}</span></div>
