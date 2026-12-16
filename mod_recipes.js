@@ -488,13 +488,13 @@ if (typeof registerModule === "function") (function () {
       <thead><tr><th>רכיב</th><th>ק"ג</th><th>שלב שילוב בייצור</th>${own ? `<th>עלות</th>` : ""}<th></th></tr></thead><tbody>
       ${c.lines.map((l, i) => {
         const x = S.ing[l.id], q = pmN(l.q);
-        const pct = x && q > 0 && w ? (noW(x) ? "לא במשקל" : fN(q / w * 100, 1) + "%") : "";
+        const pct = x && q > 0 && w ? (noW(x) ? "לא במשקל" : fN(q / w * 100, q / w < 0.001 ? 3 : q / w < 0.01 ? 2 : 1) + "%") : "";
         const st = noStage(x) ? `<span class="mut">—</span>` : `<select class="rc2-st" data-ls="${i}" aria-label="שלב שילוב בייצור">${l.id ? "" : `<option value=""></option>`}
             ${STAGES.map(([k, n]) => `<option value="${k}"${(l.stage || stDefault(x)) === k ? " selected" : ""}>${n}</option>`).join("")}</select>
             ${x && x.kind === "spice" ? `<div class="rc2-pct">בשקית התבלינים</div>` : ""}`;
         return `<tr><td><div class="rc2-pick" data-li="${i}" tabindex="0" role="button">${x ? esc(x.name) : `<span class="mut">בחר רכיב…</span>`}</div>
             <div class="rc2-pct">${x ? esc(KIND[x.kind] || x.kind) : ""}${x && x.status === "setup" ? ` <span class="rc2-draft">בהקמה</span>` : ""}</div></td>
-          <td><input class="rc2-n num" inputmode="decimal" data-lq="${i}" value="${esc(l.q == null || l.q === "" ? "" : +(+l.q).toFixed(3))}" aria-label="כמות בק״ג">${pct ? `<div class="rc2-pct">${pct}</div>` : ""}</td>
+          <td><input class="rc2-n num" inputmode="decimal" data-lq="${i}" value="${esc(l.q == null || l.q === "" ? "" : +(+l.q).toFixed(4))}" aria-label="כמות בק״ג">${pct ? `<div class="rc2-pct">${pct}</div>` : ""}</td>
           <td>${x ? st : ""}</td>
           ${own ? `<td class="num">${x && x.cost != null && q ? `<b>${fN(q * x.cost, 2)}</b><div class="rc2-pct">${fN(x.cost, 2)} לק"ג</div>` : ""}</td>` : ""}
           <td><button class="rc2-x" data-ld="${i}" aria-label="מחיקת שורה">✕</button></td></tr>`;
@@ -565,6 +565,17 @@ if (typeof registerModule === "function") (function () {
         : "לערכה הזו עוד אין משקל – \"עריכת הערכה\" כדי להוסיף"}</span>`;
   }
 
+  /* רכיב עם ערכים אבל בלי ערך מסוים (למשל שומן לייה בלי נתרן) – בחישוב נספר 0. מציגים לפני האישור (מנהל הכרטיס 16/12) */
+  const PART_KEYS = [["energy_kcal", "אנרגיה"], ["fat_g", "שומנים"], ["sat_fat_g", "רוויות"], ["trans_fat_g", "טראנס"], ["cholesterol_mg", "כולסטרול"],
+    ["sodium_mg", "נתרן"], ["carbs_g", "פחמימות"], ["sugars_g", "סוכרים"], ["protein_g", "חלבונים"]];
+  function partNote(inW) {
+    const has = (o, k) => o && o[k] != null && o[k] !== "" && !isNaN(+o[k]);
+    const out = PART_KEYS.map(([k, he]) => {
+      const who = [...new Set(inW.filter(x => x.nutrition && Object.keys(x.nutrition).length && !has(x.nutrition, k)).map(x => x.name))];
+      return who.length ? `${he}: ${who.map(esc).join(", ")}` : "";
+    }).filter(Boolean);
+    return out.length ? `<div class="rc2-warn rc2-part">ערך חסר ברכיב – בחישוב נספר כ־0 (להשלים במסך הרכיבים): ${out.join(" · ")}</div>` : "";
+  }
   /* ערכים תזונתיים ל-100 גרם – לפי תקנות הסימון התזונתי (עיגול, כפיות סוכר, סמל אדום) */
   function nutBox(c) {
     const lines = c.lines.filter(l => S.ing[l.id] && pmN(l.q) > 0).map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q)}));
@@ -589,6 +600,7 @@ if (typeof registerModule === "function") (function () {
       <table>${rows.map(r => `<tr${r[2] ? ` class="sub"` : ""}><td>${r[0]}</td><td class="${typeof r[1] === "number" ? "num" : ""}">${esc(typeof r[1] === "number" ? fN(r[1], 2) : r[1] == null ? "" : String(r[1]).replace("מ-", "מ־"))}</td></tr>`).join("")}</table>
       <div class="rc2-alg"><b>אלרגנים:</b> ${Object.keys(alg).length ? esc(Object.keys(alg).join(", ")) : "לא צוינו"}</div>
       ${n.missing.length ? `<div class="rc2-warn">חלקי – אין ערכים תזונתיים ל: ${esc(n.missing.join(", "))}. עד שישלימו – הערכים לא נכתבים לדף המוצר.</div>` : ""}
+      ${partNote(inW)}
       <details class="rc2-rules"><summary>לפי מה מחושב</summary><ul>
         <li>תקנות הגנה על בריאות הציבור (מזון) (סימון תזונתי), התשע"ז-2017. ערכים ל-100 גרם מוצר.</li>
         <li>חלבונים, פחמימות, סוכרים ושומנים מתחת ל-0.5 גרם – 0. רווי עד 0.1 – "פחות מ-0.1". טראנס עד 0.5 – "פחות מ-0.5". כולסטרול עד 2.5 מ"ג – 0. נתרן מתחת ל-5 מ"ג – 0.</li>
