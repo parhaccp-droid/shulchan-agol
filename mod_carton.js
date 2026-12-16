@@ -1153,7 +1153,7 @@ if (typeof registerModule === "function") (() => {
                    notes: info.notes || [], name2: info.name2 || "", red: (info.red && info.red.red) || [],
                    spec: (info.spec && info.spec.name) || null, spec_type: info.spec ? specTypeHe(info.spec) : "", plan_id: (info.plan && info.plan.plan_id) || null};
     if (pk) { label.packer_id = pk.id; label.packer_name = pk.name; }
-    const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n,
+    const json = {client_id: F.client_id, plu: F.plu, name: info.name, net_g: net, tray_n: F.no_trays ? null : F.tray_n, no_trays: !!F.no_trays,
                   tray_n_source: F.no_trays ? "none" : (F.tray_src || "none"), bottom_g: b && b.g, tray_tare_g: F.no_trays ? null : trayG(),
                   produced_on: d.produced, expires_on: d.expires, dates_source: d.src, dates_confirmed: true,
                   batch_id: info.batch && info.batch.id, station: station(), label};
