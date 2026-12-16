@@ -197,7 +197,7 @@
   // מה מוצג באתר מול מה שיש במלאי; הצגה / הסתרה ידנית; התראה מרוכזת מפנה לכאן.
   const SITE_ST = {active: ["מוצג באתר", "ok"], draft: ["מוסתר", ""], out_of_stock: ["אזל באתר", "wait"],
                    discontinued: ["הופסק", ""], archived: ["בארכיון", ""]};
-  const ISSUE = {empty: ["מוצג באתר ואין מלאי", "bad"], has: ["מוסתר ויש מלאי", "wait"], unmatched: ["לא מוכר בחנות", "bad"]};
+  const ISSUE = {empty: ["מוצג באתר ואין מלאי", "bad"], has: ["מוסתר ויש מלאי", "wait"], packed: ["נארז השבוע ומוסתר באתר", "wait"], unmatched: ["לא מוכר בחנות", "bad"]};
   const P = {data: null, filter: "todo", q: "", sel: new Set()};
   const stPill = s => { const x = SITE_ST[s] || [s || T("לא ידוע"), ""]; return `<span class="pill st-p ${x[1]}">${esc(T(x[0]))}</span>`; };
   function haveTxt(r) {
@@ -246,7 +246,7 @@
           : !rows.length ? `<span>${esc(T("הקטלוג מהאתר עוד לא נמשך – זה קורה לבד כל 10 דקות."))}</span>`
           : `<span>${esc(T("הקטלוג מהאתר עודכן"))} <span class="num">${esc(last)}</span> · <span class="num">${rows.length}</span> ${esc(T("מוצרים"))}</span>`}
         ${x.last_error ? `<span class="st-unk">${esc(T("השליפה האחרונה נכשלה"))} (${esc(x.last_error.http)})</span>` : ""}
-        <span class="mut">${esc(T("המלאי = מגשים (מה יש לי) + מחסן. מוצר שהמלאי שלו לא ידוע, או בקבוצה שעוד בונים לה מלאי (עופות טריים) – רק ידני, בלי התראה."))}</span>
+        <span class="mut">${esc(T("המלאי = מגשים (מה יש לי) + מחסן. מוצר שהמלאי שלו לא ידוע – בלי התראה. עופות טריים – המלצה בלבד."))}</span>
         ${x.write === "on" ? `<span>${esc(T("שליחה לאתר: פעילה – הצגה/הסתרה מגיעה לאתר תוך דקה."))}</span>`
           : `<span class="st-unk">${esc(T("שליחה לאתר: כבויה – מה שתסמן כאן יחכה עד שהבעלים ידליק."))}</span>`}
       </p>
@@ -259,6 +259,9 @@
       ${P.filter === "todo" && (emptyIds.length || hasIds.length) ? `<div class="st-act">
           ${emptyIds.length ? `<button class="btn amber" type="button" data-bulk="draft" data-list="empty">${esc(T("להסתיר את כל"))} <span class="num">${emptyIds.length}</span> ${esc(T("שאין להם מלאי"))}</button>` : ""}
           ${hasIds.length ? `<button class="btn" type="button" data-bulk="active" data-list="has">${esc(T("להציג את כל"))} <span class="num">${hasIds.length}</span> ${esc(T("שיש להם מלאי"))}</button>` : ""}</div>` : ""}
+      ${P.filter === "todo" && (x.missing || []).length ? `<div class="st-miss"><b>${esc(T("נארזו השבוע ולא קיימים באתר"))} (<span class="num">${x.missing.length}</span>)</b>
+          <span class="mut">${esc(T("מוסיפים אותם במסך הניהול של האתר; אחרי השליפה הבאה הם יופיעו כאן."))}</span>
+          <ul>${x.missing.map(m => `<li><span class="num">${esc(m.plu)}</span> ${esc(m.name || "")} · ${esc(T("במלאי"))} <span class="num">${esc(m.have)}</span></li>`).join("")}</ul></div>` : ""}
       <div class="st-bulk" ${P.sel.size ? "" : "hidden"}><b class="num">${P.sel.size}</b> ${esc(T("מסומנים"))}
         <button class="btn" type="button" data-bulk="active">${esc(T("להציג"))}</button><button class="btn" type="button" data-bulk="draft">${esc(T("להסתיר"))}</button>
         <button class="btn" type="button" data-clear="1">${esc(T("ניקוי"))}</button></div>
@@ -267,7 +270,7 @@
           ${r.image ? `<img class="st-img" src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="st-img st-noimg" aria-hidden="true"></span>`}
           <div class="st-pn"><b>${r.plu != null ? `<span class="num">${esc(r.plu)}</span> ` : `<span class="num mut">${esc(r.sku)}</span> `}${esc(r.name || r.site_name || "")}</b>
             ${r.site_name && r.name && r.site_name !== r.name ? `<div class="mut">${esc(T("באתר:"))} ${esc(r.site_name)}</div>` : ""}
-            <div>${stPill(r.status)} ${haveTxt(r)}${r.issue ? ` <span class="st-iss ${ISSUE[r.issue][1]}">${esc(T(ISSUE[r.issue][0]))}</span>` : ""}</div>
+            <div>${stPill(r.status)} ${haveTxt(r)}${r.issue ? ` <span class="st-iss ${ISSUE[r.issue][1]}">${esc(T(ISSUE[r.issue][0]))}${r.manual ? ` (${esc(T("המלצה"))})` : ""}</span>` : ""}</div>
             ${taskTxt(r.task, x.write)}</div>
           <div class="st-pb">${r.status === "active"
               ? `<button class="btn" type="button" data-one="draft" data-s="${esc(r.sku)}">${esc(T("להסתיר"))}</button>`
