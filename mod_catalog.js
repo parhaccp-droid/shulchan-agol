@@ -1066,7 +1066,8 @@
     v.innerHTML = `<p class="pcx-back"><a href="#products" class="link">← כל המוצרים</a></p>
       <form id="pcdF" class="pcx" autocomplete="off" novalidate>
       <section class="pcx-top">
-        <div class="pcx-head"><div><h2>${esc(pname(p))}</h2>
+        <div class="pcx-head"><div class="pcx-pic"><figure class="pcx-photo" id="pxPhoto"><span class="mut">אין תמונה</span></figure>
+          ${isOwner() ? `<button type="button" class="btn ghost" id="pxPhotoBtn" hidden>צלם תמונה אחידה</button>` : ""}</div><div><h2>${esc(pname(p))}</h2>
           <div class="pcx-codes"><span>קוד <span class="num">${esc(p.plu)}</span></span>${p.barcode && String(p.barcode) !== String(p.plu) ? `<span>ברקוד <span class="num">${esc(p.barcode)}</span></span>` : ""}${s.group != null ? `<span>קבוצה <span class="num">${esc(s.group)}</span>${(meta.groups || {})[String(s.group)] ? " · " + esc(meta.groups[String(s.group)]) : ""}</span>` : ""}<span>בקופה: ${esc(pos.name_short || "—")}</span><span id="pxVarOf"></span></div></div>
           <div class="pcx-price"><b class="num">${pos.price != null ? "₪" + (pos.price / 100).toFixed(2) : "—"}</b><small>${pos.weighable ? "לק\"ג" : "ליחידה"} · מהקופה</small></div></div>
         ${chips ? `<div class="pcx-chips">${chips}</div>` : ""}
@@ -1136,7 +1137,7 @@
       bs[j].focus(); show(bs[j].dataset.t);
     });
     loadPending(p);
-    loadSite(p);
+    loadPhoto(p); loadSite(p);
     show(CARD_TAB);
     loadRecipe(p).then(r => drawRecipe(p, r, meta)).catch(e => { const b = $("#pxRecipe"); if (b) b.innerHTML = `<p class="mut">המתכון לא נטען: ${esc(e.message || e)}</p>`; });
   }
@@ -1227,6 +1228,48 @@
       ${canPropose() && !me ? `<button type="button" class="btn ghost" disabled title="ייפתח עם שלב 7">הוספת וריאציה – בקרוב</button>` : ""}`;
   }
 
+  /* ---------- תמונה בראש הכרטיס: catalog_items.image_url (סניף + קוד), אחרת תמונת האתר.
+     "צלם תמונה אחידה" (בעלים) – product_photo.js של סשן התמונות, נטען רק בלחיצה ---------- */
+  let PHOTO = {main: null};
+  function photoShow(url, from) {
+    const f = $("#pxPhoto"); if (!f) return;
+    f.innerHTML = url ? `<img src="${esc(url)}" alt="" loading="lazy">${from ? `<figcaption class="mut">${esc(from)}</figcaption>` : ""}` : `<span class="mut">אין תמונה</span>`;
+  }
+  let photoJs = null;
+  const photoLib = () => photoJs || (photoJs = new Promise((ok, no) => {
+    if (window.ProductPhoto) return ok(window.ProductPhoto);
+    const v = encodeURIComponent(window.SA_VERSION || String(Date.now() >> 22));
+    const s = document.createElement("script"); s.src = `product_photo.js?v=${v}`;
+    s.onload = () => window.ProductPhoto ? ok(window.ProductPhoto) : no(new Error("no ProductPhoto"));
+    s.onerror = () => no(new Error("load failed"));
+    document.head.appendChild(s);
+  }).catch(e => { photoJs = null; throw e; }));
+  let photoOk = null;
+  const PHOTO_BTN = true;   // אפי 16/12 לילה "2": דלוק לבעלים (בלי מפתח Gemini "צור תמונה" מחזיר הודעה שהמפתח חסר)
+  const photoReady = () => !PHOTO_BTN && !window.ProductPhotoTest ? Promise.resolve(false) : window.ProductPhoto ? Promise.resolve(true) : photoOk || (photoOk =
+    fetch(`product_photo.js?v=${encodeURIComponent(window.SA_VERSION || "")}`, {method: "HEAD", cache: "no-store"}).then(r => r.ok, () => { photoOk = null; return false; }));
+  async function loadPhoto(p) {
+    PHOTO = {main: null};
+    const mine = PHOTO, cloudImg = (p.cloud || {}).image_url || null;
+    if (cloudImg) { mine.main = cloudImg; photoShow(cloudImg); }
+    try {
+      const {data} = await sb.from("catalog_items").select("image_url").eq("store_id", STORE.id).eq("plu", p.plu).maybeSingle();
+      if (mine !== PHOTO) return;   // עברו לכרטיס אחר
+      if (data && data.image_url) { mine.main = data.image_url; photoShow(data.image_url); }
+    } catch (e) { /* בלי קטלוג – נשארת תמונת האתר אם יש */ }
+    const b = $("#pxPhotoBtn");
+    if (b && (await photoReady()) && mine === PHOTO) b.hidden = false;   // מסך הצילום עוד לא עלה לאתר – בלי כפתור; כשיעלה – יופיע לבד
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const PP = await photoLib();
+        PP.open({store: STORE.id, tenant: STORE.tenant_id, plu: p.plu, name: pname(p), image_url: mine.main,
+          onDone(url) { if (mine !== PHOTO) return; mine.main = url || null; photoShow(url || null); }});   // null = התמונה הוסרה ("לחזור לתמונה הקודמת"); ההודעה – במסך הצילום
+      } catch (e) { toast("מסך הצילום לא נטען. לרענן ולנסות שוב."); }
+      b.disabled = false;
+    };
+  }
+
   /* ---------- באתר: site_product_get / site_product_set_status (סשן הזמנות האתר, 0391). בלי הפונקציה – השורה לא מוצגת ---------- */
   async function loadSite(p, again) {
     const box = $("#pxSite"); if (!box) return;
@@ -1238,14 +1281,14 @@
     } catch (e) { box.hidden = true; return; }   // הפונקציה עוד לא בענן / אין גישה – בלי שורה
     const s = C.siteView(r);
     if (!s || !s.on) { box.hidden = true; return; }   // מוצר שלא באתר – בלי שורה (רוב מוצרי הקופה)
-    const noImg = !(p.cloud || {}).image_url && !(p.store || {}).image;
+    if (s.img && !PHOTO.main) photoShow(s.img, "מהאתר");   // אין תמונה בקטלוג – תמונת האתר בתיבה שבראש הכרטיס
     box.innerHTML = `<div class="pcx-sr"><span class="pcx-sd ${s.state}" aria-hidden="true"></span><b>${esc(s.text)}</b>
         ${s.sku && s.sku.replace(/^0+/, "") !== String(p.plu) ? `<span class="mut">מק״ט באתר <span class="num">${esc(s.sku)}</span></span>` : ""}
         ${s.known && s.have != null ? `<span class="mut">מלאי <span class="num">${esc(String(+(+s.have).toFixed(3)))}</span>${(p.pos || {}).weighable ? " ק״ג" : ""}</span>` : ""}
         ${s.btn ? `<button type="button" class="btn ghost" id="pxSiteBtn" data-to="${s.btn.to}">${s.btn.he}</button>` : ""}</div>
       ${s.hint ? `<div class="pcx-sh${s.issue ? " bad" : ""}">${esc(s.hint)}</div>` : ""}
       ${s.task ? `<div class="mut pcx-st${s.taskState === "error" ? " pcx-bad" : ""}">${esc(s.task)}${s.taskAt ? ` · <span class="num">${when(s.taskAt)}</span>` : ""}</div>` : ""}
-      ${noImg && s.img ? `<figure class="pcx-simg"><img src="${esc(s.img)}" alt="" loading="lazy"><figcaption class="mut">תמונה מהאתר</figcaption></figure>` : ""}`;
+`;
     box.hidden = false;
     const b = $("#pxSiteBtn");
     if (b) b.onclick = async () => {
