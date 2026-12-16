@@ -144,3 +144,110 @@
 .pcd-warn{justify-self:stretch;padding:6px 8px;border-inline-start:3px solid var(--amber);background:var(--card)}
 .pcd-mk{justify-self:stretch;min-height:44px}
 .pcd-pvb img{max-height:min(70vh,640px);width:auto;object-fit:contain}
+
+/* ---------- כרטיס מוצר אחד עם לשוניות (16/12, pcx-) – שפת "תווית": כרטיס עליון כמדבקה שנקרעה, ענבר רק למה שפעיל ---------- */
+.pcx-back{margin:0 0 6px}
+.pcx{display:block}
+.pcx .btn{width:auto}
+.pcx-top{position:relative;background:var(--card);border:1.5px solid var(--ink);border-radius:var(--r);padding:14px 16px 0;margin-bottom:16px}
+.pcx-top::after{content:"";position:absolute;inset-inline:0;bottom:-8px;height:7px;
+  background:linear-gradient(-45deg,transparent 5px,var(--card) 0) 0 0/10px 7px repeat-x,linear-gradient(45deg,transparent 5px,var(--card) 0) 0 0/10px 7px repeat-x}
+.pcx-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;align-items:start}
+.pcx-head h2{margin:0 0 4px;overflow-wrap:anywhere}
+.pcx-codes{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--ink-2)}
+.pcx-codes .num{color:var(--ink)}
+.pcx-price{text-align:end;display:grid;gap:0}
+.pcx-price b{font:600 26px/1.1 var(--f-n)}
+.pcx-price small{font-size:12px;color:var(--ink-2)}
+.pcx-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
+.pcx-chip{border:1.5px solid var(--ink);border-radius:var(--r);padding:1px 10px;font-weight:600;font-size:13px}
+.pcx-chip.soft{border-color:var(--rule);color:var(--ink-2);font-weight:500}
+.pcx-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 18px;padding:10px 0;border-bottom:1px solid var(--rule);font-size:12px;color:var(--ink-2)}
+.pcx-kpis>div{display:grid;gap:0}
+.pcx-kpis b{color:var(--ink);font-size:15px;font-weight:600;order:-1}
+.pcx-devs{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));margin:0 -16px}
+.pcx-dev{display:grid;justify-items:center;gap:1px;padding:9px 6px 11px;background:none;border:0;border-inline-start:1px solid var(--rule);font:inherit;color:inherit;cursor:pointer;min-height:56px;text-align:center}
+.pcx-dev:first-child{border-inline-start:0}
+.pcx-dev b{font-size:13px;font-weight:600;display:flex;gap:4px;align-items:center}
+.pcx-dev small{font-size:11.5px;color:var(--ink-2);line-height:1.2}
+.pcx-dev i{width:10px;height:10px;border-radius:50%;background:var(--ok)}
+.pcx-dev.bad i{background:var(--bad)}.pcx-dev.bad small{color:var(--bad);font-weight:600}
+.pcx-dev.off i{background:transparent;border:1.5px solid var(--ink-2)}.pcx-dev.off{color:var(--ink-2)}
+.pcx-dev:hover{background:var(--rule-2)}
+.pcx-dev:focus-visible,.pcx-tab:focus-visible{outline:3px solid var(--amber);outline-offset:-3px}
+.pcx-alert{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 10px;padding:10px 12px;border:1.5px solid var(--amber);border-radius:var(--r);background:color-mix(in srgb,var(--amber) 12%,var(--card))}
+.pcx-alert>b{flex:1 1 240px;font-weight:600}
+.pcx-alert>span{flex:1 1 100%;font-size:13px;color:var(--ink-2)}
+.pcx-alert.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 9%,var(--card))}
+.pcx-alert.soft{border-style:dashed;border-color:var(--rule);background:var(--card)}
+.pcx-alert .btn{min-height:40px;padding:0 14px;font-size:14px}
+.pcx-main{margin:6px 0 0}
+.pcx-main>h3{margin-top:8px}
+.pcx-marks{margin:10px 0 0;border:1px dashed var(--rule);border-radius:var(--r);padding:0 12px;background:var(--card)}
+.pcx-marks summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px}
+.pcx-marks[open]{padding-bottom:12px}
+.pcd-f.locked>label{color:var(--ink-2)}
+.pcx-lock{font-size:12px}
+.pcd-f.changed{box-shadow:inset 3px 0 0 var(--amber);padding-inline-start:8px;margin-inline-start:-8px}
+.pcd-ovr{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 10px}
+.pcd-ovr label{display:grid;gap:2px;font-size:12px;color:var(--ink-2)}
+.pcd-ovr input{font-family:var(--f-n)}
+.pcd-sen{display:grid;gap:8px}
+.pcd-sen fieldset{border:1px solid var(--rule);border-radius:var(--r);padding:4px 10px 8px;margin:0}
+.pcd-sen legend{font-size:12px;color:var(--ink-2);padding:0 4px}
+.pcx-tabs{display:flex;margin:22px 0 0;border-bottom:2px solid var(--ink);overflow-x:auto;scrollbar-width:none;position:sticky;top:56px;z-index:3;background:var(--paper)}
+.pcx-tabs::-webkit-scrollbar{display:none}
+.pcx-tab{flex:none;font:inherit;font-weight:600;font-size:15px;background:none;border:0;padding:10px 14px;min-height:46px;cursor:pointer;color:var(--ink-2);white-space:nowrap;border-radius:var(--r) var(--r) 0 0;display:inline-flex;align-items:center;gap:6px}
+.pcx-tab[aria-selected="true"]{background:var(--amber);color:var(--amber-ink)}
+.pcx-dot{width:7px;height:7px;border-radius:50%;background:var(--bad);display:inline-block}
+.pcx-dot.dirty{background:var(--ink);box-shadow:0 0 0 2px var(--amber)}
+.pcx-tab[aria-selected="true"] .pcx-dot.dirty{box-shadow:0 0 0 2px var(--card)}
+.pcx-panel{background:var(--card);border:1px solid var(--rule);border-top:0;border-radius:0 0 var(--r) var(--r);padding:14px 16px 16px;margin-bottom:12px}
+.pcx-panel>h3:first-child,.pcx-panel>.pcd-form:first-child{margin-top:0}
+.pcx-panel .pcd-dev{background:var(--paper)}
+.pcd-dev.diff{border-color:var(--bad)}
+.pcd-dev.diff .pcd-dot{background:var(--bad)}
+.pcx-bad{color:var(--bad);font-weight:600}
+td.pcx-bad{background:color-mix(in srgb,var(--bad) 8%,transparent);text-decoration:underline wavy var(--bad);text-decoration-thickness:1px;text-underline-offset:3px}
+.pcx-tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.pcx-diff td .link{padding:4px 0;white-space:nowrap}
+.pcx-fmt{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin:0 0 10px}
+.pcx-fmt .k{font-size:13px;color:var(--ink-2)}
+.pcx-fmt b{font:600 18px var(--f-n)}
+.pcx-src{display:inline-block;font-size:11px;font-weight:500;padding:0 6px;border:1px solid var(--rule);border-radius:var(--r);color:var(--ink-2);white-space:nowrap;vertical-align:1px}
+.pcx-src.own{border-color:var(--ink);color:var(--ink)}
+.pcx-sent{margin:0;padding-inline-start:18px;display:grid;gap:4px}
+.pcx-rule{margin:10px 0;padding:8px 10px;border-inline-start:3px solid var(--ink);background:var(--paper);font-size:14px}
+.pcx-norules{border:1px dashed var(--rule);padding:8px 10px;border-radius:var(--r)}
+.pcx-mts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+.pcx-mt{border:1px solid var(--rule);border-radius:var(--r);padding:8px 10px;background:var(--paper);font-size:14px}
+.pcx-mt h4{margin:0 0 6px;font-size:13px;font-weight:600}
+.pcx-mt dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0}
+.pcx-mt dt{color:var(--ink-2);font-size:12px}
+.pcx-mt dd{margin:0}
+.pcx-mt p{margin:0}
+.pcx-ub td:first-child{color:var(--ink-2);white-space:nowrap}
+.pcx-rh{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:8px}
+.pcx-rh b{font-size:18px}
+.pcx-rf{margin:10px 0}
+.pcx-link{display:inline-grid;place-items:center;text-decoration:none;min-height:44px;margin-top:4px}
+.pcx-off td{color:var(--ink-2)}
+.pcx-hist{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.pcx-hist>li{border:1px solid var(--rule);border-inline-start:3px solid var(--ink);border-radius:var(--r);padding:8px 10px;background:var(--paper);display:grid;gap:4px}
+.pcx-hh{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.pcx-hist ul{margin:0;padding-inline-start:18px;font-size:14px}
+.pcx-hist .btn{justify-self:start;min-height:40px;font-size:14px}
+.pcx-save{position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));z-index:4;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;background:var(--card);border:1.5px solid var(--ink);border-top:4px solid var(--amber);border-radius:var(--r)}
+.pcx-save>span{flex:1 1 160px}
+.pcx-save .btn{min-height:48px}
+.pcx-ro{margin:10px 0}
+@media (max-width:600px){
+  .pcx-head{grid-template-columns:1fr}.pcx-price{text-align:start}
+  .pcx-devs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pcx-dev:nth-child(3n+1){border-inline-start:0}.pcx-dev:nth-child(n+4){border-top:1px solid var(--rule)}
+  .pcx-panel{padding:12px 10px}
+  .pcx-save .btn{flex:1}
+}
+
+/* רמת שומן על מוצר שאינו טחון (אפי 16/12) */
+.pcx-warn-t{display:block;color:#D22F27;font-size:13px;margin:0 0 4px}
