@@ -454,7 +454,8 @@ if (typeof registerModule === "function") (function () {
     const c = S.cur, own = S.own;
     let h = `<div class="rc2-card rc2-search">
         <input id="rcsearch" type="search" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" value="${c && !c.isNew ? esc(c.name) : ""}">
-        <button class="btn ghost" id="rcnew">+ מתכון חדש</button></div><div id="rcbody">`;
+        <button class="btn ghost" id="rcnew">+ מתכון חדש</button>
+        ${canEdit() ? `<button class="btn ghost" id="rcing">רכיבים וערכים תזונתיים</button>` : ""}</div><div id="rcbody">`;
     if (!c) { v.innerHTML = h + `<div class="empty">בחר מוצר או צור מתכון חדש</div></div>`; bindTop(); return; }
 
     // חישובים – כמו rcRender
@@ -656,6 +657,8 @@ if (typeof registerModule === "function") (function () {
       if (leaveOk()) { S.dirty = false; openFam(p.id, p.label); } else s.value = S.cur && !S.cur.isNew ? S.cur.name : "";
     });
     s.dataset.back = s.value;
+    const ib = $("#rcing");
+    if (ib) ib.onclick = () => { location.hash = "#recipes:ing"; };   // מתכון שלא נשמר נשאר פתוח כשחוזרים (main)
     $("#rcnew").onclick = () => {
       if (!leaveOk()) return;
       S.cur = blank(); S.dirty = true; render(); $("#rcname").focus();
@@ -1034,14 +1037,52 @@ if (typeof registerModule === "function") (function () {
   function show1(v) { return v == null || v === "" ? "—" : Array.isArray(v) ? v.join(", ") || "—" : String(v); }
 
   /* ---------- רכיבים ---------- */
+  /* חיפוש גמיש (כמו בחבר): בלי ניקוד/גרשיים/רישיות, כל מילה – חלק ממילה, בלי ה/ו/ב/ל/מ/ש בהתחלה ובלי ים/ות/יות בסוף (עצם/עצמות, מח/מוח) */
+  const fz = s => String(s || "").replace(/[֑-ׇ]/g, "").replace(/[״"'׳\-–()]/g, " ").toLowerCase()
+    .replace(/[םןץףך]/g, c => ({"ם": "מ", "ן": "נ", "ץ": "צ", "ף": "פ", "ך": "כ"}[c])).replace(/יי/g, "י").replace(/\s+/g, " ").trim();
+  const stem = w => w.replace(/^[הובלמש](?=...)/, "").replace(/(יות|ימ|ות)$/, "").replace(/ו/g, "");
+  function fuzzyHit(text, q) {
+    const t = fz(text), ws = fz(q).split(" ").filter(Boolean);
+    if (!ws.length) return true;
+    const tw = t.split(" ").map(stem).join(" ");
+    return ws.every(w => t.includes(w) || tw.includes(stem(w)));
+  }
+  /* מחירים במסך הרכיבים (באג אפי 16/12: "המחיר לא נשמר"): השדה תמיד היה ריק, ותעודה של חומר גלם מקושר גוברת על המחיר הידני (rc_ing_cost).
+     מציגים: המחיר הידני האחרון, המחיר שהמתכונים מחשבים היום ומאיפה, וחומר הגלם המקושר. */
+  let IPX = null;
+  async function ingPrices() {
+    const x = {manual: {}, cost: {}, rm: {}};
+    if (!(isOwner() || ROLE === "manager")) return (IPX = x);
+    const [p, m, r] = await Promise.all([
+      sb.from("ingredient_prices").select("ingredient_id,price_per_kg,source,at").eq("tenant_id", STORE.tenant_id).order("at", {ascending: false}),
+      rpc("recipe_meta", {p_tenant: STORE.tenant_id}).catch(() => null),
+      sb.from("raw_materials").select("id,name,code").eq("tenant_id", STORE.tenant_id)]);
+    ((p && p.data) || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))
+      .forEach(y => { if (!x.manual[y.ingredient_id]) x.manual[y.ingredient_id] = y; });
+    ((m && m.ingredients) || []).forEach(y => { if (y.cost != null && y.cost !== "") x.cost[y.id] = +y.cost; });
+    ((r && r.data) || []).forEach(y => { x.rm[y.id] = y; });
+    return (IPX = x);
+  }
+  const ymd = t => { const d = new Date(t); return isNaN(d) ? "" : d.toLocaleDateString("he-IL", {day: "2-digit", month: "2-digit", year: "2-digit"}); };
+  function priceBox(i) {
+    const P = IPX || {manual: {}, cost: {}, rm: {}}, man = i.id && P.manual[i.id], cost = i.id ? P.cost[i.id] : undefined, rm = i.raw_material_id && P.rm[i.raw_material_id];
+    const fromDoc = cost != null && (!man || Math.abs(cost - +man.price_per_kg) > 0.005);
+    let h = `<fieldset class="rc-fs rc-price"><legend>מחיר לק"ג</legend>`;
+    if (i.raw_material_id) h += `<p class="mut">חומר גלם מקושר: <b>${rm ? esc(rm.name) + (rm.code ? ` <span class="num">#${esc(rm.code)}</span>` : "") : "—"}</b></p>`;
+    if (cost != null) h += `<p>במתכונים מחושב היום: <b class="num">${money(cost)}</b> – ${fromDoc ? "מהתעודה האחרונה של חומר הגלם" : "המחיר הידני"}</p>`;
+    if (fromDoc && man) h += `<p class="tag-err">כל עוד יש מחיר מתעודה לחומר הגלם, המחיר הידני לא נכנס לחישוב. אם חומר הגלם המקושר לא נכון – זו הסיבה.</p>`;
+    h += `<label>מחיר ידני לק"ג (נכנס לחישוב רק כשאין מחיר מתעודה)<input name="price" class="num" inputmode="decimal" value="${man ? esc(+man.price_per_kg) : ""}"></label>`;
+    if (man) h += `<p class="mut">נשמר לאחרונה: <span class="num">${money(+man.price_per_kg)}</span> ב־<span class="num">${ymd(man.at)}</span>${man.source && man.source !== "manual" ? " (" + esc(man.source) + ")" : ""}</p>`;
+    return h + `</fieldset>`;
+  }
   async function ingScreen() {
-    const ings = await ingredients(true);
-    $("#v").innerHTML = `<div class="rc"><p><a class="link" href="#recipes">← מתכונים</a></p><h2>רכיבים</h2>
-      <input type="search" id="iq" placeholder="חיפוש רכיב"><button class="btn amber" id="inew">רכיב חדש</button>
+    const [ings] = await Promise.all([ingredients(true), ingPrices().catch(() => null)]);
+    $("#v").innerHTML = `<div class="rc"><p><a class="link" href="#recipes">← מתכונים</a></p><h2>רכיבים וערכים תזונתיים</h2>
+      <input type="search" id="iq" placeholder="חיפוש רכיב, קוד או אלרגן"><button class="btn amber" id="inew">רכיב חדש</button>
       <div class="list" id="il"></div></div>`;
     const draw = () => {
       const q = $("#iq").value.trim();
-      $("#il").innerHTML = ings.filter(i => !q || i.name.includes(q)).map(i => {
+      $("#il").innerHTML = ings.filter(i => !q || fuzzyHit([i.name, i.label_text, i.code, (i.allergens || []).join(" ")].join(" "), q)).map(i => {
         const has = i.no_nutrition || (i.nutrition && Object.keys(i.nutrition).length);
         return `<button class="row" data-i="${i.id}"><span><b>${esc(i.name)}</b><br>${(i.allergens || []).map(a => `<span class="tag warn">${esc(a)}</span>`).join("")}</span>
           <span class="pill ${has ? "" : "st-draft"}">${has ? "ערכים מלאים" : "חסרים ערכים"}</span></button>`;
@@ -1064,7 +1105,7 @@ if (typeof registerModule === "function") (function () {
       <fieldset class="rc-fs"><legend>ערכים ל־100 גרם</legend><div class="rc-nutin">${RC.NUT.map(([k, nm, u]) => `<label>${nm} <span class="mut">(${u})</span><input name="n_${k}" class="num" inputmode="decimal" value="${n[k] ?? ""}"></label>`).join("")}</div></fieldset>
       <fieldset class="rc-fs"><legend>מכיל</legend><div class="rc-alg">${chk("alg", i.allergens)}</div></fieldset>
       <fieldset class="rc-fs"><legend>עלול להכיל</legend><div class="rc-alg">${chk("may", i.may_contain)}</div></fieldset>
-      ${isOwner() || ROLE === "manager" ? `<label>מחיר ידני לק"ג (רק כשאין קליטה מתעודה)<input name="price" class="num" inputmode="decimal"></label>` : ""}
+      ${isOwner() || ROLE === "manager" ? priceBox(i) : ""}
       <button class="btn primary mob-big">שמירה</button><p class="tag-err" id="ie"></p></form>`);
     $("#if").onsubmit = async e => {
       e.preventDefault();
@@ -1079,8 +1120,14 @@ if (typeof registerModule === "function") (function () {
         if (id) { const {error} = await sb.from("ingredients").update(row).eq("id", id); if (error) throw error; }
         else { const {data, error} = await sb.from("ingredients").insert(row).select("id").single(); if (error) throw error; id = data.id; }
         const price = String(fd.get("price") || "").replace(",", ".").trim();
-        if (price) { const {error} = await sb.from("ingredient_prices").insert({tenant_id: STORE.tenant_id, ingredient_id: id, price_per_kg: +price}); if (error) throw error; }
-        ING = null; closeSheet(); ingScreen();
+        const man = IPX && i.id && IPX.manual[i.id];
+        let msg = "הרכיב נשמר";
+        if (price && !(+price > 0)) throw new Error("מחיר לא תקין: " + price);
+        if (price && !(man && Math.abs(+man.price_per_kg - +price) < 0.005)) {
+          const {error} = await sb.from("ingredient_prices").insert({tenant_id: STORE.tenant_id, ingredient_id: id, price_per_kg: +price}); if (error) throw error;
+          msg = "נשמר. מחיר ידני: " + money(+price) + " לק\"ג";
+        }
+        ING = null; closeSheet(); await ingScreen(); toast(msg);
       } catch (err) { $("#ie").textContent = err.message; }
     };
   }
