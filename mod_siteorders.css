@@ -91,3 +91,5 @@
 .st-kv span:nth-child(odd){color:var(--ink-2)}
 .st-dlv{font-size:.9em}
 .st-dlv.pp{color:var(--amber-ink,#8a5a00);font-weight:600}
+
+.st-miss{border:1px solid var(--line,#ccc);border-radius:2px;padding:8px 10px;margin:8px 0}.st-miss ul{margin:6px 0 0;padding-inline-start:18px}.st-miss li{margin:2px 0}
