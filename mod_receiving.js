@@ -1267,23 +1267,47 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   const rawPool = () => (D.raw || []).filter(r => r.category !== "resale");       // הצעה = חומר גלם, לא מוצר שנמכר כמו שהוא
   const linkArgs = (l, raw) => ({p_store: STORE.id, p_supplier: F.sup.id, p_item: l.supplier_item_id || null, p_code: l.code || null, p_name: l.name || null, p_raw: raw});
   /* 0134d (אפי 07/12): מוצר שנמכר בחנות כמו שהוא – מקושר למוצר בקופה (PLU), לא לחומר גלם */
-  let PRODS = null, prodsBusy = false;
-  async function prods() {
-    if (PRODS) return PRODS;
+  let PRODS = null, prodsBusy = false, prodsAt = 0;
+  const AUTO_TRIED = new Set();                     // 0134t: פריטים שכבר ניסינו לחבר לבד לקופה (לא לנסות שוב בלולאה)
+  /* 0134t (אפי 16/12): fresh = לקרוא שוב את מוצרי הקופה (מוצר שהוקם בקופה אחרי שהמסך נפתח) – לא יותר מפעם בדקה */
+  async function prods(fresh) {
+    if (PRODS && !(fresh && Date.now() - prodsAt > (fresh === "now" ? 0 : 60000))) return PRODS;
+    if (fresh && typeof PRODUCTS !== "undefined") PRODUCTS = null;
     const data = await loadProducts();              // בדפים של 1000 – עם מוצרי הקופה (1.1.69) יש יותר מ-4000
-    PRODS = (data || []).map(p => ({plu: p.plu, bc: p.barcode, name: (p.store && p.store.name) || (p.pos && p.pos.name_short) || String(p.plu),
-      w: !!(p.pos && (p.pos.weighable === true || p.pos.weighable === "true"))})).sort((a, b) => a.name.localeCompare(b.name, "he"));
+    PRODS = (data || []).map(p => { const name = (p.store && p.store.name) || (p.pos && p.pos.name_short) || String(p.plu);
+      return {plu: p.plu, bc: p.barcode, name, lc: name.toLowerCase(), w: !!(p.pos && (p.pos.weighable === true || p.pos.weighable === "true"))}; })
+      .sort((a, b) => a.name.localeCompare(b.name, "he"));
+    prodsAt = Date.now();
     return PRODS;
   }
   /* בלי חיפוש: קודם המוצר שהברקוד שלו בשורה, אחר כך לפי מילים משותפות עם השם בתעודה ("מטבוחה **גביע 250 גרם**" → "מונטה קרלו- מטבוחה") */
-  const NOISE = new Set(["גביע", "גרם", "דלי", "ק\"ג", "קג", "יח'", "ליטר", "מ\"ל"]);
-  const words = s => String(s || "").replace(/[*"'׳״\-–,.()]/g, " ").split(/\s+/).filter(w => w.length >= 2 && !/^\d+$/.test(w) && !NOISE.has(w));
+  const NOISE = new Set(["גביע", "גרם", "דלי", "ק\"ג", "קג", "יח'", "ליטר", "מ\"ל", "מבית", "מאת", "סדרת", "מסדרת", "חדש", "סמ", "ס\"מ"]);
+  const words = s => String(s || "").toLowerCase().replace(/[*"'׳״\-–,.()]/g, " ").split(/\s+/).filter(w => w.length >= 2 && !/^\d+$/.test(w) && !NOISE.has(w));
+  const posScore = (p, ws) => ws.reduce((n, w) => n + ((p.lc || p.name).includes(w) ? (w.length >= 4 ? 2 : 1) : 0), 0);
   function rankProds(all, line, title) {
     const pm = line ? posMatch(line) : null, ws = words(line ? line.name : title);
-    const sc = p => ws.reduce((n, w) => n + (p.name.includes(w) ? (w.length >= 4 ? 2 : 1) : 0), 0);
-    const top = all.map(p => ({p, s: sc(p)})).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 30).map(x => x.p);
+    const top = all.map(p => ({p, s: posScore(p, ws)})).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 30).map(x => x.p);
     return pm ? [pm, ...top.filter(p => p !== pm)] : top;
   }
+  /* 0134t: מוצר שהוקם בקופה בברקוד אחר (או שבתעודה אין ברקוד) – הצעה לפי השם: לפחות 2 מילים משותפות וציון 5 ומעלה.
+     "מברשת מיני צבעוני Roso Toolz" ← "מברשת מיני צבעונית ROSO TOOLZ" */
+  function posByName(name, n = 2) {
+    if (!PRODS) return [];
+    const ws = words(name); if (ws.length < 2) return [];
+    // מידה במספר ("מחבת 20 ס"מ") – נספרת כמילה רק כשהיא מספר שלם בשם בקופה (20 ≠ 200)
+    const ns = [...new Set((String(name).match(/\d{2,3}/g) || []))].map(x => new RegExp(`(^|\\D)${x}(\\D|$)`));
+    return PRODS.map(p => { const nk = ns.filter(r => r.test(p.name)).length;
+      return {p, s: posScore(p, ws) + 2 * nk, k: ws.filter(w => (p.lc || p.name).includes(w)).length + nk}; })
+      .filter(x => x.k >= 2 && x.s >= 5).sort((a, b) => b.s - a.s).slice(0, n).map(x => x.p);
+  }
+  /* 0134t: התאמה בטוחה לקופה = עמודת "ברקוד" בתעודה (8+ ספרות) שווה לברקוד/קוד של מוצר בקופה – מתחבר לבד.
+     רק עמודת הברקוד, לא קוד הפריט של הספק: קוד של ספק יכול להיות במקרה ברקוד של מוצר אחר
+     (פלדמן "גידי רגל חלק" בקוד 7290001319406 = "שומן ואגיו" בקופה) – שם נשאר כפתור לאישור */
+  const posExact = i => {
+    if (!PRODS) return null;
+    const d = String(i.barcode || "").replace(/\D/g, "");
+    return d.length >= 8 ? PRODS.find(p => String(p.plu) === d || String(p.bc || "") === d || String(p.plu) === d.replace(/^0+/, "")) || null : null;
+  };
   function saleSheet(title, done, line) {
     const lc = line && (line.barcode || line.code);
     openSheet(`<b>נמכר בחנות כמו שהוא: "${esc(title)}"</b>${lc ? `<span class="num">${String(lc).replace(/\D/g, "").length >= 8 ? "ברקוד" : "קוד"} בתעודה: ${esc(lc)}</span>` : ""}<span class="mut rf-sm">בוחרים את המוצר בקופה – הכמות נכנסת למלאי שלו, והמכירות בקופה מורידות ממנו</span>
@@ -1291,11 +1315,12 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       <label>כמה יחידות בקופה בכל יחידה בתעודה<input id="psp" inputmode="decimal" class="num" dir="ltr" placeholder="1"></label>
       <div class="mob-list" id="psl"><div class="empty">טוען…</div></div><button class="btn ghost" type="button" id="psx">סגירה</button>`);
     $("#psx").onclick = () => closeSheet();
-    prods().then(all => {
+    prods(true).then(all => {
       const draw = () => {
         const q = $("#psq") ? $("#psq").value.trim() : ""; if (!$("#psl")) return;
         const ranked = q ? [] : rankProds(all, line, title);
-        const rows = (q ? all.filter(p => p.name.includes(q) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : ranked.length ? ranked : all).slice(0, 60);
+        const ql = q.toLowerCase(), qw = words(q);     // כל מילה בחיפוש – בכל סדר ("מקלף רקס")
+        const rows = (q ? all.filter(p => p.lc.includes(ql) || (qw.length > 1 && qw.every(w => p.lc.includes(w))) || String(p.plu).startsWith(q) || (/^\d{4,}$/.test(q) && String(p.bc || "").includes(q))) : ranked.length ? ranked : all).slice(0, 60);
         $("#psl").innerHTML = rows.map(p => `<button class="mcard" type="button" data-pp="${p.plu}"><b>${esc(p.name)}</b><span class="mut num">${p.plu}${p.bc && String(p.bc) !== String(p.plu) ? ` · ברקוד ${esc(p.bc)}` : ""}${p.w ? " · שקיל" : ""}</span></button>`).join("")
           || `<div class="empty">לא נמצא בקופה</div>`;
         $$("#psl [data-pp]").forEach(x => x.onclick = async () => {
@@ -1395,8 +1420,10 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
       const i = +b.dataset.rawq, l = lines[i];
       openSheet(`<b>חומר גלם ל"${esc(l.name || l.code)}"</b><input type="search" id="rsq" placeholder="חיפוש – שם או קוד" autocomplete="off" aria-label="חיפוש חומר גלם">
         <div class="mob-list" id="rsl"></div><button class="btn ghost" type="button" id="rsx">סגירה</button>`);
-      const list = () => { const hits = RCV.rawSearch($("#rsq").value, rawPool()).slice(0, 60);
-        $("#rsl").innerHTML = hits.map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b><span class="mut">${r.code != null ? `<span class="num">${esc(r.code)}</span> · ` : ""}${esc(RCV.CATS[r.category] || "")}</span></button>`).join("")
+      // 0134t: בלי חיפוש – רק ההצעות לפי השם (לא כל הרשימה הארוכה); מקלידים → מסתנן
+      const list = () => { const q = $("#rsq").value.trim();
+        const hits = q ? RCV.rawSearch(q, rawPool()).slice(0, 40) : RCV.rankRaw(l.name, l.code, F.sup.id, rawPool(), D.items, 8).map(s => s.raw);
+        $("#rsl").innerHTML = (q ? "" : `<p class="mut rf-sm" style="margin:0">${hits.length ? "הצעות לפי השם. לא כאן? " : ""}מקלידים כמה אותיות – והרשימה מסתננת</p>`) + hits.map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b><span class="mut">${r.code != null ? `<span class="num">${esc(r.code)}</span> · ` : ""}${esc(RCV.CATS[r.category] || "")}</span></button>`).join("")
           || `<div class="empty">לא נמצא. אפשר "חדש – עוד לא קיים" או "לא יודע"</div>`;
         $$("#rsl [data-rs]").forEach(x => x.onclick = () => pick(i, x.dataset.rs)); };
       $("#rsq").oninput = list; list(); $("#rsx").onclick = () => closeSheet(); setTimeout(() => $("#rsq").focus(), 50);
@@ -2000,7 +2027,7 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
   /* "מה נכנס היום" (אפי 07/12 – סדר במסכים): מסך אחד במקום שלושה – הסחורה שהתקבלה ביום (0131), בדיקת סוף יום ו"לא נכנס למלאי" (0128).
      שורה שלא קושרה מתקנים במקום (חומר גלם / נמכר בחנות / פיקדון / חדש). למטה – מה חסר: קרטונים בלי תעודה, טיוטות, חשבוניות.
      עובד עם הרשאת "הסחורה שהתקבלה היום" בלבד – רואה רק את הקבלות (בלי תיקון ובלי "מה חסר"). focus="link" – גלילה לתיקון הראשון (קישורים ישנים / התראה) */
-  async function todayView(box, day, focus) {
+  async function todayView(box, day, focus, refreshPos) {
     const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const shift = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return iso(d); };
     const todayIso = iso(new Date()), d0 = /^\d{4}-\d{2}-\d{2}$/.test(day || "") ? day : todayIso;
@@ -2016,7 +2043,21 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     } catch (e) { box.innerHTML = `<h2>${TITLE}</h2><p class="mob-note">${/הרשאה/.test(e.message || "") ? "אין לך הרשאה למסך הזה. הבעלים יכול להוסיף אותה במסך ההרשאות (\"הסחורה שהתקבלה היום\")." : esc(e.message || "")}</p>`; return; }
     const rs = res.receipts || [], d = res.day || d0, isToday = d === todayIso;
     unl = unl || [];
-    if (unl.length && !PRODS) await prods().catch(() => null);     // כדי להציע ישר "נמכר בחנות: <המוצר>" לפי הברקוד של הפריט
+    // כדי להציע ישר "נמכר בחנות: <המוצר>" לפי הברקוד של הפריט. 0134t: בכל כניסה – קריאה מחדש של מוצרי הקופה (מוצר שהוקם בינתיים)
+    if (unl.length) await prods(refreshPos ? "now" : true).catch(() => null);
+    // 0134t (אפי 16/12): פריט שהברקוד שלו כבר בקופה – מתחבר לבד (הכמות נכנסת למלאי של המוצר בקופה). פעם אחת לפריט בכל פתיחה של האפליקציה
+    if (adm && unl.length && PRODS) {
+      const auto = unl.filter(i => !AUTO_TRIED.has(i.id) && !(i.ask && i.ask.kind === "new_raw")).map(i => ({i, p: posExact(i)})).filter(x => x.p);
+      if (auto.length) {
+        const ok = [];
+        for (const {i, p} of auto) {
+          AUTO_TRIED.add(i.id);
+          try { await rpc("receiving_link_sale", {p_store: STORE.id, p_supplier: i.supplier_id, p_item: i.id, p_code: null, p_name: null, p_plu: p.plu, p_per: null}); ok.push(p.name); }
+          catch (e) { /* נשאר ברשימה עם הכפתור */ }
+        }
+        if (ok.length) { toast(`התחברו לבד לקופה לפי הברקוד: ${ok.length} – ${ok.slice(0, 3).join(", ")}${ok.length > 3 ? "…" : ""}`); await load(true); return todayView(box, day, focus); }
+      }
+    }
     const unlById = {}; unl.forEach(i => { unlById[i.id] = i; });
     // לכל שורה – פריט הספק (לפי סדר השורות בקבלה), כדי לתקן במקום
     if (adm && rs.length && unl.length) {
@@ -2085,8 +2126,10 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     box.innerHTML = `${D.me.can ? back() : ""}<h2>${TITLE}</h2>
       <div class="rt-day"><button class="btn ghost" type="button" id="rtp">→ יום קודם</button><b>${isToday ? "היום, " : ""}${esc(dayHe)}</b>
         ${isToday ? `<span></span>` : `<button class="btn ghost" type="button" id="rtn">יום הבא ←</button>`}</div>
+      ${adm && unl.length && !older.length ? `<p class="mut rf-sm" style="margin:0">יש פריטים שלא במלאי. פריט שהברקוד שלו כבר בקופה מתחבר לבד. הקמתם עכשיו מוצר בקופה? <button class="link" type="button" id="rtpos">בדיקה מול הקופה</button></p>` : ""}
       ${older.length ? `<h3 class="rt-h-warn">לא נכנס למלאי – מימים קודמים <span class="num">(${older.length})</span></h3>
         <p class="mut rf-sm" style="margin:0">הסחורה נקלטה, אבל עוד לא ידוע מה היא. בוחרים – והכמות נכנסת למלאי מיד. פעם אחת לכל פריט.</p>
+        <p class="mut rf-sm" style="margin:0">פריט שהברקוד שלו כבר בקופה מתחבר לבד בכל כניסה למסך. הקמתם עכשיו מוצר בקופה? <button class="link" type="button" id="rtpos">בדיקה מול הקופה</button></p>
         <div class="mob-list">${older.map(i => `<div class="mcard rt-fixme"><span class="pc-h"><b>${esc(i.doc_name)}</b><span class="num">${esc(i.code || "")}</span></span>
           <span class="mut">${esc(supName(i.supplier_id))} · <span class="num">${i.lines}</span> שורות${i.qty_kg != null ? ` · <span class="num">${qn(i.qty_kg)}</span> ק"ג` : ""}${i.units != null ? ` · <span class="num">${qn(i.units)}</span> יח'` : ""}</span>
           ${fixHtml(i)}</div>`).join("")}</div>` : ""}
@@ -2102,6 +2145,8 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     $("#rtp").onclick = () => { location.hash = "#receiving:today~" + shift(d, -1); };
     const nx = $("#rtn"); if (nx) nx.onclick = () => { const n = shift(d, 1); location.hash = n === todayIso ? "#receiving:today" : "#receiving:today~" + n; };
     const redo = async () => { await load(true); todayView(box, d === todayIso ? null : d); };
+    const rp = $("#rtpos");
+    if (rp) rp.onclick = () => { rp.disabled = true; rp.textContent = "בודק…"; AUTO_TRIED.clear(); todayView(box, d === todayIso ? null : d, null, true); };
     const s = $("#sync");
     if (s) s.onclick = async () => { try { const r = await rpc("receiving_sync_stock_moves", {p_store_id: STORE.id}); toast(`נכנסו ${r.moved} · נשארו ${r.left}`); redo(); } catch (e) { fail(e); } };
     if (adm) { wireFix(box, redo); recentLinks(redo); }
@@ -2113,10 +2158,12 @@ if (typeof window !== "undefined" && typeof registerModule === "function") (func
     const sale = i.ask && i.ask.kind === "new_sale";
     const pm = !sale ? posMatch({code: i.code, barcode: i.barcode}) : null;
     const bcNo = !sale && !pm && PRODS && String(i.barcode || "").replace(/\D/g, "").length >= 8 ? String(i.barcode).replace(/\D/g, "") : "";
-    const tag = !!(pm || bcNo);       // נראה כמו מוצר למכירה – הצעות חומר הגלם משניות
+    const byName = !sale && !pm ? posByName(i.doc_name) : [];     // 0134t: בקופה בברקוד אחר / בלי ברקוד בתעודה – לפי השם, באישור
+    const tag = !!(pm || bcNo || byName.length);       // נראה כמו מוצר למכירה – הצעות חומר הגלם משניות
     return `${inLine ? `<span class="rt-warn">לא במלאי – מה זה?${i.code ? ` <span class="num">${String(i.code).replace(/\D/g, "").length >= 8 ? "ברקוד" : "קוד"} ${esc(i.code)}</span>` : ""}</span>` : ""}
       ${pm ? `<button class="btn amber" type="button" data-posl="${pm.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">נמכר בחנות: ${esc(pm.name)} <span class="num">${esc(pm.bc || pm.plu)}</span></button>` : ""}
-      ${bcNo ? `<span class="rf-sm"><b>ברקוד <span class="num">${esc(bcNo)}</span> – עוד לא בקופה.</b> אחרי שמקימים אותו בקופה (ומתעדכן כאן) יופיע כפתור "נמכר בחנות"</span>` : ""}
+      ${bcNo ? `<span class="rf-sm"><b>ברקוד <span class="num">${esc(bcNo)}</span> – לא נמצא בקופה.</b>${byName.length ? " אולי הוקם בקופה בברקוד אחר:" : ` אחרי שמקימים אותו בקופה (ומתעדכן כאן) הוא יתחבר לבד`}</span>` : ""}
+      ${byName.length ? `<div class="rf-sug">${byName.map(p => `<button class="btn ghost" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">בקופה – זה? ${esc(p.name)} <span class="num">${esc(p.bc || p.plu)}</span></button>`).join("")}</div>` : ""}
       ${i.ask ? `<span class="rf-sm"><b>${esc(i.ask.by || "העובד")}:</b> ${i.ask.kind === "new_sale" ? `מוצר חדש למכירה – "${esc(i.ask.new_name || "")}"` : i.ask.kind === "new_raw" ? `חומר גלם חדש – "${esc(i.ask.new_name || "")}"` : "לא ידע"}</span>` : ""}
       ${i.ask && i.ask.kind === "new_sale" ? `<div class="rf-sug">${(i.pos || []).map(p => `<button class="btn amber" type="button" data-posl="${p.plu}" data-i2="${i.id}" data-sup="${i.supplier_id}">הוקם בקופה: ${esc(p.name)} <span class="num">${p.plu}</span></button>`).join("")
           || `<span class="mut rf-sm">עוד לא הוקם בקופה – כשיוקם יופיע כאן (ותגיע הודעה)</span>`}</div>` : ""}
@@ -2287,7 +2334,7 @@ function dailyInvoices() {
         openSheet(`<b>חומר הגלם הנכון ל"${esc(b.dataset.nm)}"</b><span class="mut rf-sm">הכמות שכבר נכנסה למלאי עוברת אליו</span>
           <input type="search" id="rsq" placeholder="חיפוש – שם או קוד" autocomplete="off" aria-label="חיפוש חומר גלם"><div class="mob-list" id="rsl"></div>
           <button class="btn ghost" type="button" id="rsx">סגירה</button>`);
-        const list = () => { $("#rsl").innerHTML = RCV.rawSearch($("#rsq").value, D.raw).slice(0, 60).map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b></button>`).join("") || `<div class="empty">לא נמצא</div>`;
+        const list = () => { $("#rsl").innerHTML = !$("#rsq").value.trim() ? `<p class="mut rf-sm" style="margin:0">מקלידים כמה אותיות – והרשימה מסתננת</p>` : RCV.rawSearch($("#rsq").value, D.raw).slice(0, 40).map(r => `<button class="mcard" type="button" data-rs="${r.id}"><b>${esc(r.name)}</b></button>`).join("") || `<div class="empty">לא נמצא</div>`;
           $$("#rsl [data-rs]").forEach(x => x.onclick = async () => {
             try { const res = await rpc("receiving_relink", {p_item: item, p_raw: x.dataset.rs}); closeSheet(); toast(`תוקן${res.lines ? ` – ${res.lines} שורות עברו` : ""}`); redo(); } catch (e) { fail(e); }
           }); };
@@ -2299,13 +2346,24 @@ function dailyInvoices() {
     const i = itemOf(id);
     openSheet(`<h2>${esc(i.doc_name)}</h2><p class="mut num" style="margin:0">${esc(supName(i.supplier_id))}${i.code ? " · מק\"ט " + esc(i.code) : ""}${i.barcode ? " · " + esc(i.barcode) : ""}</p>
       <h3>חומר הגלם</h3><div id="eis" class="mob-list"><div class="empty">מחפש הצעות…</div></div>
-      <label>או לבחור מהרשימה<select id="eir"><option value="">—</option>${D.raw.filter(r => r.active).map(r => `<option value="${r.id}" ${r.id === i.raw_material_id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+      ${(() => { const cur = i.raw_material_id && D.raw.find(r => r.id === i.raw_material_id); return cur ? `<p class="rf-sm" style="margin:0">היום: <b>${esc(cur.name)}</b></p>` : ""; })()}
+      <input type="hidden" id="eir" value="${esc(i.raw_material_id || "")}">
+      <input type="search" id="eiq" placeholder="חיפוש חומר גלם – שם או קוד" autocomplete="off" aria-label="חיפוש חומר גלם">
+      <div id="eil" class="mob-list"></div>
       <button class="btn ghost" type="button" id="einew">+ חומר גלם חדש בשם הזה</button>
       <form id="ei" class="rcv-form"><div class="rcv-2"><label>מק"ט<input id="eic" value="${esc(i.code || "")}" class="num"></label><label>ברקוד<input id="eib" value="${esc(i.barcode || "")}" class="num" inputmode="numeric"></label></div>
         <div class="rcv-2"><label>ארץ<input id="eico" value="${esc(i.country || "")}"></label><label>בית מטבחיים / יצרן<input id="eish" value="${esc(i.slaughterhouse || "")}"></label></div>
         <label>כשרות<input id="eik" value="${esc(i.kosher || "")}"></label>
         <label class="rcv-chk"><input type="checkbox" id="eia" ${i.active ? "checked" : ""}> פעיל</label>
         <button class="btn amber mob-big" type="submit">שמירה</button></form>`);
+    // 0134t (אפי 16/12): במקום רשימה נפתחת ארוכה – שורת חיפוש, והרשימה מסתננת תוך כדי הקלדה (חיפוש גמיש כמו בשאר המערכת)
+    const eiList = () => { const q = $("#eiq").value.trim(), el = $("#eil"); if (!el) return;
+      if (!q) { el.innerHTML = `<p class="mut rf-sm" style="margin:0">מקלידים כמה אותיות – והרשימה מסתננת</p>`; return; }
+      const hits = RCV.rawSearch(q, D.raw).slice(0, 30);
+      el.innerHTML = hits.map(r => `<button class="mcard" type="button" data-er="${r.id}"><b>${esc(r.name)}</b><span class="mut">${r.code != null ? `<span class="num">${esc(r.code)}</span> · ` : ""}${esc(RCV.CATS[r.category] || "")}</span></button>`).join("")
+        || `<div class="empty">לא נמצא – אפשר "+ חומר גלם חדש בשם הזה"</div>`;
+      $$("#eil [data-er]").forEach(b => b.onclick = () => { b.disabled = true; upsert("supplier_items", i.id, {raw_material_id: b.dataset.er}, done); }); };
+    $("#eiq").oninput = eiList; eiList();
     $("#einew").onclick = () => editRaw(null, async () => { await load(true); const r = D.raw.find(x => x.name === i.doc_name); if (r) await upsert("supplier_items", i.id, {raw_material_id: r.id}, done); else done(); }, {name: i.doc_name});
     $("#ei").onsubmit = e => { e.preventDefault(); upsert("supplier_items", i.id, {raw_material_id: $("#eir").value || null, code: $("#eic").value.trim() || null, barcode: $("#eib").value.replace(/\D/g, "") || null,
       country: $("#eico").value || null, slaughterhouse: $("#eish").value || null, kosher: $("#eik").value || null, active: $("#eia").checked}, done); };
