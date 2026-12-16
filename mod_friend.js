@@ -132,7 +132,8 @@
   const view = (arg) => mount($("#v"), { thread: arg || null });
   async function mount(host, opt = {}) {
     S.embedded = !!opt.embedded; S.host = host; S.opt = opt;
-    S.thread = S.embedded ? (S.homeThread || null) : (opt.thread || null);
+    S.thread = S.embedded ? (S.homeThread || recall()) : (opt.thread || recall());
+    if (!S.embedded && !opt.thread && S.thread) history.replaceState(null, "", "#friend:" + S.thread);   // 16/12 (אפי) – חזרה למסך = השיחה הפעילה
     host.innerHTML = `<div class="fr${S.embedded ? " fr-emb" : ""}">
       <div class="fr-head">${S.embedded ? `<h3 class="fr-title">החבר</h3>` : `<h2>החבר</h2>`}
         <div class="fr-hb"><button class="btn" id="frV2" type="button" hidden>${S.v2 ? "לחבר הרגיל" : "חבר חדש (ניסוי)"}</button><button class="btn" id="frList" type="button">שיחות</button><button class="btn" id="frNew" type="button">שיחה חדשה</button></div></div>
@@ -146,7 +147,7 @@
         <textarea id="frText" rows="1" placeholder="כתוב לחבר…" aria-label="הודעה לחבר" enterkeyhint="send"></textarea>
         <button class="btn amber" id="frSend" type="submit" aria-label="שלח">שלח</button></form></div>`;
     screenOff(); screenOn();   // מסך חדש – מחברים מחדש את הגלילה לסוף ואת המקלדת
-    $("#frNew").onclick = () => { S.thread = null; if (S.embedded) S.homeThread = null; else history.replaceState(null, "", "#friend"); drawThread(); };
+    $("#frNew").onclick = () => { S.thread = null; S.homeThread = null; forget(); if (!S.embedded) history.replaceState(null, "", "#friend"); drawThread(); };
     $("#frList").onclick = threads;
     const ta = $("#frText");
     ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; };
@@ -327,6 +328,23 @@
     if (S.thread !== a.thread_id) return;
     send("", { followup: a.id, shown: `✓ אישרתי: ${a.title || ""}` });
   }
+
+  /* 16/12 (אפי) – "השיחה הפעילה": שלחו הודעה, עברו למסך אחר וחזרו → החבר פותח את אותה שיחה (עם התשובה, או "עדיין עובד").
+     נשמר בזיכרון ובמכשיר (גם אם האפליקציה נסגרה ברקע), לכל חנות; פעילה = הודעה ב־30 הדקות האחרונות. "שיחה חדשה" שוכח. */
+  const LAST_MIN = 30;
+  const lastKey = () => "sa_fr_last_" + (STORE && STORE.id);
+  function remember(id) {
+    if (!id) return;
+    S.homeThread = id;
+    try { localStorage.setItem(lastKey(), JSON.stringify({ id, at: Date.now() })); } catch (_) {}
+  }
+  function recall() {
+    try {
+      const r = JSON.parse(localStorage.getItem(lastKey()) || "null");
+      return r && r.id && Date.now() - r.at < LAST_MIN * 60000 ? r.id : null;
+    } catch (_) { return null; }
+  }
+  function forget() { try { localStorage.removeItem(lastKey()); } catch (_) {} }
 
   /* ---------- שיחה ---------- */
   async function drawThread() {
@@ -735,7 +753,7 @@
       <button class="btn" type="button" onclick="closeSheet()">סגור</button>`);
     // משולב (מסך הבית): השיחה נפתחת במקום, בלי לעבור למסך החבר
     if (S.embedded) document.querySelectorAll("#sheetIn [data-th]").forEach((a) => (a.onclick = (e) => {
-      e.preventDefault(); closeSheet(); S.thread = S.homeThread = a.dataset.th; S.stick = true; drawThread();
+      e.preventDefault(); closeSheet(); S.thread = S.homeThread = a.dataset.th; remember(a.dataset.th); S.stick = true; drawThread();
     }));
   }
 
@@ -779,6 +797,7 @@
     log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"><span class="fr-typing" aria-label="החבר כותב"><i></i><i></i><i></i></span></div><div class="fr-tool mut"></div></div>`);
     let cur = log.lastElementChild, buf = "", gotDone = false, gotErr = false;
     const tid = S.thread;
+    remember(tid);
     if (rs) cur.querySelector(".fr-tool").textContent = "ממשיך מאיפה שעצרתי…";
     scrollDown(true);
     const paint = () => { cur.querySelector(".fr-t").innerHTML = buf ? fmt(buf) : `<span class="fr-typing"><i></i><i></i><i></i></span>`; };
@@ -807,7 +826,14 @@
         for (const ln of lines) {
           if (!ln.trim()) continue;
           let ev; try { ev = JSON.parse(ln); } catch { continue; }
-          if (ev.t === "thread") { S.thread = ev.id; if (S.embedded) S.homeThread = ev.id; else history.replaceState(null, "", "#friend:" + ev.id); }
+          if (ev.t === "thread") {
+            remember(ev.id);
+            if (S.thread === tid) {   // לא פתחו בינתיים שיחה אחרת
+              S.thread = ev.id;
+              if (!S.embedded && /^#friend(:|$)/.test(location.hash)) history.replaceState(null, "", "#friend:" + ev.id);
+              if (!log.isConnected && $("#frLog")) drawThread();
+            }
+          }
           else if (ev.t === "text") { buf += ev.d; paint(); cur.querySelector(".fr-tool").textContent = ""; }
           else if (ev.t === "reset") { buf = ""; paint(); }
           else if (ev.t === "tool") { cur.querySelector(".fr-tool").textContent = (TOOL_HE[ev.name] || "עובד") + "…"; if (buf) { cur.classList.remove("live"); log.insertAdjacentHTML("beforeend", `<div class="fr-b him live"><div class="fr-t"></div><div class="fr-tool mut">${esc(TOOL_HE[ev.name] || "עובד")}…</div></div>`); cur = log.lastElementChild; buf = ""; paint(); } }
