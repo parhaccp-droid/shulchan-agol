@@ -195,7 +195,7 @@
   function cust(c) {
     if (!c || !(c.name || c.phone || c.email || c.address || c.note)) return "";
     const tel = c.phone ? `<a class="num" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "";
-    return `<p>${esc(T("לקוח"))}: ${[c.name ? `<b>${esc(c.name)}</b>` : "", tel, c.email ? `<span class="mut">${esc(c.email)}</span>` : ""].filter(Boolean).join(" · ")}${c.address ? `<br><span class="mut">${esc(c.address)}</span>` : ""}${c.note ? `<br><span class="mut">${esc(T("הערה"))}: ${esc(c.note)}</span>` : ""}</p>`;
+    return `<p>${esc(T("לקוח"))}: ${[c.name ? `<b>${esc(c.name)}</b>` : "", tel, c.email ? `<span class="mut">${esc(c.email)}</span>` : ""].filter(Boolean).join(" · ")}${c.tier || c.points != null || c.club ? `<br><span class="mut">${esc(T("מועדון"))}: ${esc([c.tier, c.points != null ? c.points + " " + T("נקודות") : "", c.orders ? c.orders + " " + T("הזמנות באתר") : ""].filter(Boolean).join(" · "))}</span>` : ""}${c.address ? `<br><span class="mut">${esc(c.address)}</span>` : ""}${c.note ? `<br><span class="mut">${esc(T("הערה"))}: ${esc(c.note)}</span>` : ""}</p>`;
   }
   function dlv(d) {
     if (!d || !d.type) return "";
