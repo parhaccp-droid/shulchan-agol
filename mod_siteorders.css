@@ -55,5 +55,39 @@
 .st-act .btn{min-height:48px}
 .st-tbl tr.st-short td:nth-child(4){color:var(--amber-ink,#8a5a00);font-weight:600}
 .st-tbl td.st-exp{color:var(--amber-ink,#8a5a00);font-weight:600}
+/* מוצרים באתר (0391) */
+.st-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.st-nav .btn{min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
+.st-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.st-tabs button{min-height:44px;border:1px solid var(--rule);border-radius:var(--r);background:var(--card);color:var(--ink);padding:6px 12px;font:inherit}
+.st-tabs button.on{background:var(--amber);border-color:var(--amber);color:var(--amber-ink,#111)}
+.st-q{width:100%;max-width:420px;min-height:44px;font:inherit;border:1px solid var(--rule);border-radius:var(--r);padding:8px 10px;
+  background:var(--paper);color:var(--ink);margin:0 0 10px}
+.st-bulk{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--card);
+  border:1px solid var(--ink);border-radius:var(--r);padding:8px 12px;margin:0 0 10px}
+.st-bulk[hidden]{display:none}
+.st-prods{display:grid;gap:6px}
+.st-prod{display:grid;grid-template-columns:auto 56px 1fr auto;gap:10px;align-items:center;border:1px solid var(--rule);
+  border-inline-start:6px solid var(--st,var(--rule));border-radius:var(--r);padding:8px 10px;background:var(--card)}
+.st-prod.bad{--st:var(--bad)}.st-prod.wait{--st:var(--amber)}
+.st-ck input{width:22px;height:22px}
+.st-img{width:56px;height:56px;object-fit:cover;border-radius:var(--r);border:1px solid var(--rule);background:var(--paper)}
+.st-noimg{display:block}
+.st-pn{display:grid;gap:3px;min-width:0}
+.st-pb{display:grid;gap:4px;justify-items:end}
+.st-pb .btn{min-height:44px}
+.st-iss{font-size:13px;font-weight:600}
+.st-iss.bad{color:var(--bad)}.st-iss.wait{color:var(--amber-ink,#8a5a00)}
+.st-task{font-size:13px}
+.st-task.wait{color:var(--amber-ink,#8a5a00)}.st-task.bad{color:var(--bad)}.st-task.ok{color:var(--ok)}
+.linkbtn{background:none;border:0;padding:4px 0;color:var(--ink-2);text-decoration:underline;font:inherit;font-size:13px;cursor:pointer;min-height:32px}
+@media (max-width:560px){
+  .st-prod{grid-template-columns:auto 48px 1fr}
+  .st-img{width:48px;height:48px}
+  .st-pb{grid-column:1/-1;display:flex;justify-content:flex-end;gap:10px;align-items:center}
+}
+/* כרטיס חבר מועדון */
+.st-kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px;margin:4px 0 8px}
+.st-kv span:nth-child(odd){color:var(--ink-2)}
 .st-dlv{font-size:.9em}
 .st-dlv.pp{color:var(--amber-ink,#8a5a00);font-weight:600}
