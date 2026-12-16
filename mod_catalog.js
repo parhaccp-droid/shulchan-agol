@@ -472,10 +472,28 @@
       tag, sent: (t.esl_sent || {})[String(plu)] || null, promo: (t.links || {})[tag] || null, locked: (t.locked || {})[tag] || null}));
   }
 
+  /** שורת "באתר" בכרטיס – מתוך site_product_get (סשן הזמנות האתר). מחזיר מה להציג, בלי HTML.
+      null = אין מה להציג (הפונקציה לא קיימת עדיין / לא באתר ואין מה לעשות). */
+  const SITE_STATE = {new: "ממתין לשליחה לאתר", error: "השליחה לאתר נכשלה", done: "עודכן באתר"};
+  function siteView(r) {
+    if (!r || typeof r !== "object") return null;
+    if (!r.on_site) return {on: false, text: "לא באתר", state: "off", btn: null, hint: "", task: "", img: ""};
+    const st = r.status || "";
+    const text = r.status_he || {active: "מוצג באתר", draft: "מוסתר באתר", out_of_stock: "אזל באתר", discontinued: "הופסק באתר", archived: "בארכיון באתר"}[st] || st;
+    const btn = !r.can_edit ? null : st === "active" ? {to: "draft", he: "להסתיר"} : st === "draft" || st === "out_of_stock" ? {to: "active", he: "להציג"} : null;
+    const hint = r.manual ? "מנוהל ידנית באתר – בלי התראות"
+      : r.issue === "empty" ? "מוצג באתר ואין מלאי"
+      : r.issue === "has" ? "מוסתר באתר ויש מלאי"
+      : r.known === false ? "המלאי לא ידוע" : "";
+    const t = r.task, task = !t ? "" : (SITE_STATE[t.state] || t.state || "") + (t.want ? ` (${t.want === "active" ? "להציג" : t.want === "draft" ? "להסתיר" : t.want})` : "") + (t.state === "error" && t.error ? ": " + t.error : "");
+    return {on: true, text, state: r.issue && !r.manual ? "bad" : st === "active" ? "ok" : "off", btn, hint, issue: r.issue || null, task, taskState: t ? t.state : "", taskAt: t ? t.at : null,
+      sku: r.sku || "", img: r.image_url || "", have: r.have, known: r.known !== false};
+  }
+
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
     card: {NUTRITION, GROUND_PREP, fatApplies, ovrHe, normRules, CARD_FIELDS, FIELD_TAB, TABS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal,
-      machineTexts, deviceDiffs, rulesOf, useByText, daysHe}};
+      machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -1055,6 +1073,7 @@
         <div class="pcx-kpis"><div><b id="pxRecName">…</b><span>מתכון</span></div><div><b>${esc(tray ? tray.name : "—")}</b><span>מגש</span></div>
           <div><b>${C.daysHe(s.packer_use_by)} · ${C.daysHe(s.use_by)}</b><span>תוקף: מכונות · משקלים</span></div></div>
         <div class="pcx-devs">${cells}</div>
+        <div class="pcx-site" id="pxSite" hidden></div>
       </section>
       ${blocks}${diffAlert}
       <div id="pcdPend"></div>
@@ -1117,6 +1136,7 @@
       bs[j].focus(); show(bs[j].dataset.t);
     });
     loadPending(p);
+    loadSite(p);
     show(CARD_TAB);
     loadRecipe(p).then(r => drawRecipe(p, r, meta)).catch(e => { const b = $("#pxRecipe"); if (b) b.innerHTML = `<p class="mut">המתכון לא נטען: ${esc(e.message || e)}</p>`; });
   }
@@ -1205,6 +1225,38 @@
         : me ? "" : `<p class="mut">אין וריאציות למוצר הזה.</p>`}
       ${prodHtml}${rule}
       ${canPropose() && !me ? `<button type="button" class="btn ghost" disabled title="ייפתח עם שלב 7">הוספת וריאציה – בקרוב</button>` : ""}`;
+  }
+
+  /* ---------- באתר: site_product_get / site_product_set_status (סשן הזמנות האתר, 0391). בלי הפונקציה – השורה לא מוצגת ---------- */
+  async function loadSite(p, again) {
+    const box = $("#pxSite"); if (!box) return;
+    let r;
+    try {
+      const {data, error} = await sb.rpc("site_product_get", {p_store: STORE.id, p_plu: Number(p.plu)});
+      if (error) throw error;
+      r = data;
+    } catch (e) { box.hidden = true; return; }   // הפונקציה עוד לא בענן / אין גישה – בלי שורה
+    const s = C.siteView(r);
+    if (!s || !s.on) { box.hidden = true; return; }   // מוצר שלא באתר – בלי שורה (רוב מוצרי הקופה)
+    const noImg = !(p.cloud || {}).image_url && !(p.store || {}).image;
+    box.innerHTML = `<div class="pcx-sr"><span class="pcx-sd ${s.state}" aria-hidden="true"></span><b>${esc(s.text)}</b>
+        ${s.sku && s.sku.replace(/^0+/, "") !== String(p.plu) ? `<span class="mut">מק״ט באתר <span class="num">${esc(s.sku)}</span></span>` : ""}
+        ${s.known && s.have != null ? `<span class="mut">מלאי <span class="num">${esc(String(+(+s.have).toFixed(3)))}</span>${(p.pos || {}).weighable ? " ק״ג" : ""}</span>` : ""}
+        ${s.btn ? `<button type="button" class="btn ghost" id="pxSiteBtn" data-to="${s.btn.to}">${s.btn.he}</button>` : ""}</div>
+      ${s.hint ? `<div class="pcx-sh${s.issue ? " bad" : ""}">${esc(s.hint)}</div>` : ""}
+      ${s.task ? `<div class="mut pcx-st${s.taskState === "error" ? " pcx-bad" : ""}">${esc(s.task)}${s.taskAt ? ` · <span class="num">${when(s.taskAt)}</span>` : ""}</div>` : ""}
+      ${noImg && s.img ? `<figure class="pcx-simg"><img src="${esc(s.img)}" alt="" loading="lazy"><figcaption class="mut">תמונה מהאתר</figcaption></figure>` : ""}`;
+    box.hidden = false;
+    const b = $("#pxSiteBtn");
+    if (b) b.onclick = async () => {
+      const show = b.dataset.to === "active";
+      if (!confirm(show ? `להציג את "${pname(p)}" באתר?` : `להסתיר את "${pname(p)}" באתר? לקוחות לא יוכלו להזמין אותו.`)) return;
+      b.disabled = true;
+      const {data, error} = await sb.rpc("site_product_set_status", {p_store: STORE.id, p_plu: Number(p.plu), p_status: b.dataset.to});
+      if (error) { b.disabled = false; return toast(error.code === "42501" ? "רק בעלים או מנהל יכולים לשנות את האתר" : error.message || "השינוי לא נשלח"); }
+      toast(data && data.write === "off" ? "ממתין: השליחה לאתר כבויה" : show ? "נשלח לאתר: להציג" : "נשלח לאתר: להסתיר");
+      loadSite(p, true);
+    };
   }
 
   /* ---------- היסטוריה: product_history (כל שמירה = גרסה, "חזור לגרסה הזו"); עד שהיא קיימת – השינויים דרך האישורים ---------- */
