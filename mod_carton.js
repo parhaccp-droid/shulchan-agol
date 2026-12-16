@@ -1607,12 +1607,52 @@ if (typeof registerModule === "function") (() => {
     if (!b || b.disabled || !b.offsetParent) return false;
     b.click(); return true;
   }
+  // ניווט בחצים של המקלדת הנומרית (אפי 16/12): 8/2/4/6 = למעלה/למטה/שמאל/ימין בין הכפתורים והאריחים במסך,
+  // Enter = לחיצה על מה שמסומן (במסך השקילה Enter נשאר הדפסה), נקודה = חזרה למסך הראשי של העמדה.
+  const NAV = {Numpad8: [0, -1], Numpad2: [0, 1], Numpad4: [-1, 0], Numpad6: [1, 0]};
+  function navItems() {
+    const v = document.getElementById("v"); if (!v) return [];
+    return [...v.querySelectorAll("button:not([disabled]), a[href], .crt-tile")].filter(x => {
+      const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !x.closest("[hidden]");
+    });
+  }
+  function navMove(dx, dy) {
+    const all = navItems(); if (!all.length) return false;
+    const cur = document.activeElement && all.includes(document.activeElement) ? document.activeElement : null;
+    if (!cur) { all[0].focus(); all[0].scrollIntoView({block: "nearest"}); return true; }
+    const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+    let best = null, bd = Infinity;
+    for (const x of all) {
+      if (x === cur) continue;
+      const r = x.getBoundingClientRect(), px = r.left + r.width / 2 - cx, py = r.top + r.height / 2 - cy;
+      const along = px * dx + py * dy; if (along <= 4) continue;              // רק בכיוון המבוקש
+      const side = Math.abs(dx ? py : px), d = along + side * 2;
+      if (d < bd) { bd = d; best = x; }
+    }
+    if (best) { best.focus(); best.scrollIntoView({block: "nearest", behavior: "smooth"}); }
+    return !!best;
+  }
   function onStationKey(e) {
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (!/^Numpad(0|Enter|Add|Subtract)$/.test(e.code)) return;
-    if (!document.getElementById("crt-top") && !document.getElementById("crt-thws")) return;
+    if (!/^Numpad(\d|Enter|Add|Subtract|Decimal)$/.test(e.code)) return;
+    if (!location.hash.startsWith("#carton") && !document.getElementById("crt-top") && !document.getElementById("crt-thws")) return;
     const t = e.target, tag = t && t.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable);
+    // חצים: מחוץ לשדה – תמיד; בתוך שדה – רק כש-NumLock כבוי (אז המקש שולח חץ ולא ספרה)
+    if (NAV[e.code] && (!typing || /^Arrow/.test(e.key))) {
+      if (navMove(...NAV[e.code])) { e.preventDefault(); keyBeep(440); }
+      return;
+    }
+    if (typing) return;
+    const weigh = document.getElementById("crt-print-b") || document.getElementById("crt-thws");
+    if (e.code === "NumpadDecimal") { if (location.hash !== "#carton") { e.preventDefault(); location.hash = "#carton"; } return; }
+    if (e.code === "NumpadEnter" && !weigh) {
+      const a = document.activeElement, v = document.getElementById("v");
+      if (a && v && v.contains(a) && a !== v) { e.preventDefault(); a.click(); keyBeep(990); }
+      return;
+    }
+    if (!document.getElementById("crt-top") && !document.getElementById("crt-thws")) return;
+    if (!/^Numpad(0|Enter|Add|Subtract)$/.test(e.code)) return;
     const thaw = !!document.getElementById("crt-thws");
     let done = false;
     if (e.code === "Numpad0") done = keyPress(thaw ? "crt-thtare" : "crt-tare") && (keyBeep(660), true);
