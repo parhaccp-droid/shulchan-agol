@@ -114,7 +114,7 @@
         <div class="st-orders">${x.orders.map(o => `<a class="st-ord ${o.cancelled ? "" : o.paid_at ? "ok" : o.picked ? "wait" : ""}" href="#siteorders:o-${oid(o.order_id)}">
           <b class="num">${esc(o.order_id)}</b>
           <span${o.paid_at && !o.cancelled && (o.channel || "unknown") === "unknown" ? ' class="st-unk"' : ""}>${esc(T(o.cancelled ? "בוטלה" : o.paid_at ? CH[o.channel || "unknown"] : o.picked ? "בליקוט" : "חדשה"))}${o.paid_at ? ` <span class="num">${esc(hm(o.paid_at))}</span>` : ""}</span>
-          ${dlv(o.delivery)}
+          ${dlv(o.delivery)}${o.customer && (o.customer.name || o.customer.phone) ? `<span>${esc([o.customer.name, o.customer.phone].filter(Boolean).join(" "))}</span>` : ""}
           <span class="mut num">${o.lines} ${esc(T("שורות"))}${o.missing ? ` · ${o.missing} ${esc(T("חסר"))}` : ""}</span>
           ${owner && o.total_paid != null ? `<span class="num">${esc(money(o.total_paid))}</span>` : ""}</a>`).join("")}</div></section>` : ""}`;
     v.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { const el = document.getElementById(b.dataset.go); if (el) el.scrollIntoView({behavior: "smooth", block: "start"}); });
@@ -191,6 +191,12 @@
 
   const PICK = {pending: "ממתין", picked: "נלקט", missing: "לא היה", replaced: "הוחלף"};
   // משלוח / איסוף מהאתר: "נקודת איסוף באר שבע · 16/12 19:00 - 20:00"
+  // פרטי הלקוח מהאתר (אם נשלחו): שם, טלפון לחיוג, מייל, כתובת, הערה
+  function cust(c) {
+    if (!c || !(c.name || c.phone || c.email || c.address || c.note)) return "";
+    const tel = c.phone ? `<a class="num" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "";
+    return `<p>${esc(T("לקוח"))}: ${[c.name ? `<b>${esc(c.name)}</b>` : "", tel, c.email ? `<span class="mut">${esc(c.email)}</span>` : ""].filter(Boolean).join(" · ")}${c.address ? `<br><span class="mut">${esc(c.address)}</span>` : ""}${c.note ? `<br><span class="mut">${esc(T("הערה"))}: ${esc(c.note)}</span>` : ""}</p>`;
+  }
   function dlv(d) {
     if (!d || !d.type) return "";
     const w = d.type === "pickup_point" ? T("נקודת איסוף") + " " + (d.point || d.city || "") : d.type === "pickup" ? T("איסוף מהחנות") : d.type === "delivery" ? T("משלוח") : d.type;
@@ -207,6 +213,7 @@
     v.innerHTML = `<p><a href="${back}">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
       <h2>${esc(T("הזמנה"))} <span class="num">${esc(o.order_id)}</span></h2>
       ${o.delivery && o.delivery.type ? `<p>${dlv(o.delivery)}${o.delivery.address ? ` <span class="mut">${esc(o.delivery.address)}${o.delivery.city && o.delivery.city !== o.delivery.point ? ", " + esc(o.delivery.city) : ""}</span>` : ""}</p>` : ""}
+      ${cust(o.customer)}
       <p class="mut">${esc(o.status || "")}${o.paid_at ? ` · ${esc(T(CH[o.channel || "unknown"]))}${o.pos_ref ? ` (${esc(T("עסקה"))} <span class="num">${esc(o.pos_ref)}</span>)` : ""} <span class="num">${esc(new Date(o.paid_at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem"}))}</span>` : ""}
         ${o.money && o.total_paid != null ? ` · <b class="num">${esc(money(o.total_paid))}</b>` : ""}
         ${o.money && Number(o.refunded_total) ? ` · ${esc(T("זוכה"))} <span class="num">${esc(money(o.refunded_total))}</span>` : ""}
