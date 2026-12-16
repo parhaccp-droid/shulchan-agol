@@ -210,3 +210,7 @@
 .crt-thwc{border:1.5px solid var(--ink);border-inline-start:8px solid var(--amber)}
 .crt-thwc .crt-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .crt-thaw .crt-obtns small{font-weight:400;font-size:13px}
+
+/* קיצורי מקלדת נומרית (16/12) */
+.btn[data-key]::after{content:attr(data-key);font-family:'IBM Plex Mono',monospace;font-size:.6em;font-weight:400;margin-inline-start:.6em;padding:0 .35em;border:1px solid currentColor;border-radius:2px;opacity:.55;vertical-align:middle}
+.crt-kbd{font-family:'IBM Plex Mono',monospace;font-size:.75em;padding:0 .3em;border:1px solid var(--line,#ccc);border-radius:2px;opacity:.6}
