@@ -837,6 +837,7 @@ if (typeof registerModule === "function") (() => {
       <div class="crt-top" id="crt-top"></div>
       <div id="crt-main" class="crt-main"></div>
       <div class="crt-foot">
+        <a class="btn ghost" href="#carton:thaw">${esc(T("הוצאה להפשרה"))}</a>
         <a class="btn ghost" href="#carton:out">${esc(T("יציאת קרטון"))}</a>
         <a class="btn ghost" href="#carton:day">${esc(T("קרטוני היום / הדפס שוב"))}</a>
         ${F && F.had ? `<a class="btn ghost" href="#carton:close=${F.plu}">${esc(T("סיום אריזה של המוצר"))}</a>` : ""}
@@ -1401,12 +1402,173 @@ if (typeof registerModule === "function") (() => {
   }
 
   /* =================================================================================
+     הוצאה להפשרה (0218, אפי 16/12): קרטון שלם → סורקים. חלק מקרטון → סורקים (גם בטלפון, ליד המקפיא),
+     והקרטון "ממתין לשקילה"; בעמדה נוגעים בו ושוקלים את מה שהוצא. "סיום ההוצאה" מנפיק את טופס ההפשרה.
+     אותו טופס יומי ואותן שורות כמו "הוצאת בשר לייצור" במסך הייצור (mout_rows / mout_thaw).
+     זיהוי המדבקה – אותו זיהוי של מסך הייצור (PX מ-mod_production.js), עם הנתונים מ-carton_thaw_cfg.
+     ================================================================================= */
+  const TH = {cfg: null, list: null, cur: null, w: null, tare: 0, off: null};
+  async function thawCfg(force) {
+    if (TH.cfg && !force && Date.now() - TH.cfg._at < 600000) return TH.cfg;
+    try { const c = await rpc("carton_thaw_cfg", {p_store: S()}); c._at = Date.now(); TH.cfg = c; LS.set("thawcfg", c); }
+    catch (e) { TH.cfg = TH.cfg || LS.get("thawcfg", null); if (!TH.cfg) throw e; }
+    return TH.cfg;
+  }
+  const thMat = id => ((TH.cfg && TH.cfg.mats) || []).find(m => m.id === id);
+  const thClean = s => String(s || "").replace(/[^֐-׿a-zA-Z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  async function thawView() {
+    const v = $("#v");
+    if (TH.off) { TH.off(); TH.off = null; }
+    v.innerHTML = `<div class="crt crt-thaw"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a><h2>${esc(T("הוצאה להפשרה"))}</h2>
+        <span class="mut" id="crt-thd"></span></div>
+      <div id="crt-thscan"></div><div id="crt-thcard"></div>
+      <div id="crt-thw"></div>
+      <div id="crt-thwait"></div><div id="crt-throws"></div><div id="crt-thfin"></div></div>`;
+    const host = $("#crt-thscan");
+    if (typeof camBox === "function") camBox(host, code => thawScan(code), T("ברקוד הקרטון בתוך המסגרת"));
+    else { host.innerHTML = `<form id="crt-thf" class="crt-search"><input id="crt-thq" autocomplete="off" placeholder="${esc(T("סרוק את מדבקת הקרטון"))}"><button class="btn">${esc(T("הוספה"))}</button></form>`;
+      const inp = $("#crt-thq"); setTimeout(() => inp.focus(), 50); $("#crt-thf").onsubmit = e => { e.preventDefault(); thawScan(inp.value); inp.value = ""; }; }
+    thawCfg().catch(e => say(e.message));
+    await thawLoad();
+  }
+  async function thawLoad() {
+    try { TH.list = await rpc("carton_thaw_list", {p_store: S()}); } catch (e) { const b = $("#crt-thwait"); if (b) b.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+    thawDraw();
+  }
+  function thawDraw() {
+    const L = TH.list; if (!L || !$("#crt-thd")) return;
+    $("#crt-thd").innerHTML = `${esc(T("לייצור של"))} <b class="num">${dmy(L.date)}</b>${L.thaw && L.thaw.number ? ` · ${esc(T("טופס הפשרה"))} <b class="num">${esc(L.thaw.number)}</b>` : ""}`;
+    const W = L.waiting || [];
+    $("#crt-thwait").innerHTML = W.length ? `<h3>${esc(T("ממתינים לשקילה"))} (<span class="num">${W.length}</span>)</h3>
+      <p class="mut">${esc(T("נוגעים בקרטון, שמים על ראש השקילה את מה שהוצא ממנו, ושומרים"))}</p>
+      <div class="crt-thtiles">${W.map(r => `<button class="crt-thtile ${TH.w && TH.w.id === r.id ? "on" : ""}" data-w="${r.id}">
+        <b data-noi18n>${esc(r.name || r.material)}</b><span data-noi18n>${esc(r.material)}${r.supplier ? " · " + esc(r.supplier) : ""}</span>
+        <span class="mut">${r.carton_kg ? esc(T("קרטון")) + ` <span class="num">${(+r.carton_kg).toFixed(2)}</span> ` + esc(T("ק\"ג")) + " · " : ""}${esc(r.part ? T("חלק מהקרטון") : T("קרטון שלם בלי משקל"))}</span>
+        <span class="mut sm">${esc(r.at)} · ${esc(r.worker || "")}${r.prod_date !== L.date ? " · " + esc(T("לייצור של")) + " " + dmy(r.prod_date) : ""}</span></button>`).join("")}</div>` : "";
+    $$("#crt-thwait [data-w]").forEach(b => b.onclick = () => thawWeigh(W.find(r => r.id === b.dataset.w)));
+    const R = L.rows || [], tot = R.reduce((s, r) => s + (+r.kg || 0), 0), locked = L.thaw && L.thaw.state === "approved";
+    $("#crt-throws").innerHTML = R.length ? `<h3>${esc(T("מה יצא להפשרה"))}</h3><table class="crt-tbl">${R.map(r => `<tr>
+        <td data-noi18n>${esc(r.material)}${r.name && r.name !== r.material ? `<br><span class="mut sm">${esc(r.name)}</span>` : ""}</td>
+        <td class="num">${r.kg != null ? (+r.kg).toFixed(2) : "—"}</td><td>${esc(r.wait ? T("ממתין לשקילה") : r.part ? T("חלק") : T("שלם"))}</td>
+        <td class="mut sm">${esc(r.at)} · ${esc(r.worker || "")}</td>
+        <td>${!locked && (r.mine || L.admin) ? `<button class="btn ghost" data-thx="${r.id}">${esc(T("מחיקה"))}</button>` : ""}${!locked && !r.wait && r.src === "station" ? `<button class="btn ghost" data-thk="${r.id}">${esc(T("משקל"))}</button>` : ""}</td></tr>`).join("")}
+        <tr class="tot"><td>${esc(T("סה\"כ"))} <span class="num">${R.length}</span></td><td class="num">${tot.toFixed(2)}</td><td></td><td></td><td></td></tr></table>`
+      : `<p class="mut">${esc(T("עוד לא יצא כלום להפשרה ליום הזה"))}</p>`;
+    $$("#crt-throws [data-thx]").forEach(b => b.onclick = async () => { if (!confirm(T("למחוק את הקרטון מההוצאה?"))) return;
+      try { await rpc("carton_thaw_delete", {p_store: S(), p_id: b.dataset.thx}); thawLoad(); } catch (e) { say(e.message); } });
+    $$("#crt-throws [data-thk]").forEach(b => b.onclick = () => thawWeigh(R.find(r => r.id === b.dataset.thk)));
+    const waitHere = W.filter(r => r.prod_date === L.date).length;
+    const open = (L.open || []).filter(x => x.state !== "approved");
+    $("#crt-thfin").innerHTML = (R.length && !locked ? `<button class="btn amber huge" id="crt-thok" ${waitHere ? "disabled" : ""}>${esc(T("סיום ההוצאה – הנפקת טופס"))}</button>
+        ${waitHere ? `<p class="mut">${esc(T("קודם לשקול את {0} הקרטונים שממתינים", [waitHere]))}</p>` : ""}` : "")
+      + open.map(x => `<p class="state wait">${esc(T("טופס הפשרה פתוח לייצור של"))} <b class="num">${dmy(x.date)}</b>${x.number ? " (" + esc(x.number) + ")" : ""}
+          <button class="btn" data-thfd="${x.date}">${esc(T("סיום ההוצאה"))}</button></p>`).join("");
+    const fin = async d => {
+      if (!confirm(T("לסיים את ההוצאה להפשרה ולהנפיק את הטופס? אחרי זה אי אפשר להוסיף לטופס הזה"))) return;
+      try { const r = await rpc("carton_thaw_finish", {p_store: S(), p_date: d}); say(T("טופס הפשרה {0} הונפק", [r.number || ""])); TH.w = null; thawLoad(); }
+      catch (e) { say(e.message); }
+    };
+    const ok = $("#crt-thok"); if (ok) ok.onclick = () => fin(L.date);
+    $$("#crt-thfin [data-thfd]").forEach(b => b.onclick = () => fin(b.dataset.thfd));
+  }
+
+  // ---------- סריקה ----------
+  async function thawScan(raw) {
+    raw = String(raw || "").trim(); const box = $("#crt-thcard"); if (!raw || !box) return;
+    box.innerHTML = `<p class="state wait">${esc(T("מחפש…"))}</p>`;
+    let C = null; try { C = await thawCfg(); } catch (e) { /* בלי זיהוי מדבקות – רק מהקבלה */ }
+    let rec = null;
+    if (C && typeof PX !== "undefined") { try { const p = PX.parseLabel(C, raw); if (p && p.kind !== "unknown") rec = PX.record(C, p); } catch (e) { /* */ } }
+    let lk = {recv: {}, taken: {n: 0}}; try { lk = await rpc("carton_thaw_lookup", {p_store: S(), p_barcode: raw}); } catch (e) { box.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+    const rv = lk.recv || {}, tk = lk.taken || {n: 0};
+    if (tk.full) { box.innerHTML = `<div class="card bad"><b>${esc(T("הקרטון הזה כבר יצא שלם להפשרה"))}</b><p class="mut">${esc(tk.last || "")}</p></div>`; return; }
+    const name = (rec && rec.name) || rv.item || "", sup = (rec && rec.sup) || rv.supplier || "";
+    const kg = (rec && +rec.kg > 0 ? +rec.kg : null) || (+rv.kg > 0 ? +rv.kg : null) || (+tk.carton_kg > 0 ? +tk.carton_kg : null);
+    const exp = (rec && rec.expiry) || rv.expires_on || "", lot = (rec && rec.lot) || rv.lot || "";
+    const info = [rec && rec.slaughter ? T("שחיטה") + " " + dmy(rec.slaughter) : "", exp ? T("תוקף") + " " + dmy(exp) : "", lot ? T("אצווה") + " " + lot : ""].filter(Boolean).join(" · ");
+    const key = (rec && rec.code) || thClean(name);
+    const map = (C && C.map) || {};
+    let mat = (rv.raw_material_id && C && C.rm && C.rm[rv.raw_material_id]) || (rec && rec.code && map[rec.code]) || (name && map[thClean(name)]) || "";
+    TH.cur = {raw, name, sup, kg, exp, info, key, mat, tk};
+    thawCard();
+  }
+  function thawCard() {
+    const c = TH.cur, box = $("#crt-thcard"); if (!c || !box) return;
+    const left = c.tk.n && c.kg ? Math.max(0, c.kg - (+c.tk.kg || 0)) : null;
+    const m = thMat(c.mat);
+    box.innerHTML = `<div class="card ${c.name ? "ok" : "wait"} crt-ocard">
+      <div class="crt-oh"><b data-noi18n>${esc(c.name || T("מדבקה לא מוכרת"))}</b><span class="num mut" dir="ltr">${esc(c.raw)}</span></div>
+      <div class="crt-ofacts">${c.sup ? `<span data-noi18n>${esc(c.sup)}</span>` : ""}
+        <span>${esc(T("משקל הקרטון"))} <b class="num">${c.kg ? c.kg.toFixed(2) : "—"}</b></span>${c.info ? `<span>${esc(c.info)}</span>` : ""}</div>
+      ${c.tk.n ? `<p class="state wait">${esc(T("כבר יצא מהקרטון הזה"))}: <b class="num">${(+c.tk.kg || 0).toFixed(2)}</b> ${esc(T("ק\"ג"))}${+c.tk.wait ? " + " + esc(T("{0} ממתינים לשקילה", [c.tk.wait])) : ""}${left != null ? ` · ${esc(T("נשאר בערך"))} <b class="num">${left.toFixed(2)}</b>` : ""}</p>` : ""}
+      <div class="crt-thmat">${esc(T("איזה בשר"))}: ${m ? `<b data-noi18n>${esc(m.name)}</b> <button class="btn ghost" id="crt-thmc">${esc(T("שינוי"))}</button>` : `<button class="btn amber" id="crt-thmc">${esc(T("לבחור איזה בשר"))}</button>`}</div>
+      <div class="crt-obtns"><button class="btn amber crt-lg" id="crt-thall" ${m ? "" : "disabled"}>${esc(c.tk.n ? T("כל מה שנשאר בקרטון") : T("כל הקרטון"))}${!(c.tk.n ? left != null && !+c.tk.wait : c.kg) ? "<br><small>" + esc(T("נשקל אחר כך בעמדה")) + "</small>" : ""}</button>
+        <button class="btn crt-lg" id="crt-thpart" ${m ? "" : "disabled"}>${esc(T("חלק – לשקול אחר כך"))}</button></div></div>`;
+    $("#crt-thmc").onclick = thawPickMat;
+    $("#crt-thall").onclick = () => thawSave(false);
+    $("#crt-thpart").onclick = () => thawSave(true);
+  }
+  function thawPickMat() {
+    const box = $("#crt-thcard"), mats = (TH.cfg && TH.cfg.mats) || [];
+    box.insertAdjacentHTML("beforeend", `<div class="card crt-thpick"><input id="crt-thmq" placeholder="${esc(T("חיפוש"))}" autocomplete="off"><div id="crt-thml" class="crt-thml"></div></div>`);
+    const draw = () => { const q = $("#crt-thmq").value.trim();
+      $("#crt-thml").innerHTML = mats.filter(x => !q || x.name.includes(q)).map(x => `<button class="btn ghost" data-m="${x.id}" data-noi18n>${esc(x.name)}</button>`).join("") || `<p class="mut">${esc(T("אין"))}</p>`;
+      $$("#crt-thml [data-m]").forEach(b => b.onclick = () => { TH.cur.mat = b.dataset.m; TH.cur.picked = true; thawCard(); }); };
+    $("#crt-thmq").oninput = draw; draw(); $("#crt-thmq").focus();
+  }
+  async function thawSave(part) {
+    const c = TH.cur; if (!c || !c.mat) return;
+    const row = {client_id: uuid(), barcode: c.raw, part, kg: c.kg, ingredient_id: c.mat, supplier: c.sup, carton_name: c.name, info: c.info, expiry: c.exp || null,
+                 key: c.picked && c.key ? c.key : ""};
+    try {
+      const r = await rpc("carton_thaw_scan", {p_store: S(), p_row: row});
+      $("#crt-thcard").innerHTML = `<p class="state ok">${esc(r.row.wait ? T("נרשם – ממתין לשקילה בעמדה: {0}", [c.name || r.row.material]) : T("נרשם: {0} – {1} ק\"ג", [c.name || r.row.material, (+r.row.kg).toFixed(2)]))}</p>`;
+      TH.cur = null; if (TH.cfg && row.key) TH.cfg.map[row.key] = c.mat;
+      thawLoad();
+    } catch (e) { say(e.message); }
+  }
+
+  // ---------- שקילה של מה שהוצא ----------
+  function thawWeigh(r) {
+    if (!r) return; TH.w = r; thawDraw();
+    const box = $("#crt-thw"); if (!box) return;
+    if (TH.off) { TH.off(); TH.off = null; }
+    TH.tare = 0;
+    box.innerHTML = `<div class="card crt-thwc"><div class="crt-oh"><b data-noi18n>${esc(r.name || r.material)}</b>
+        <span class="mut">${r.carton_kg ? esc(T("קרטון")) + ` <span class="num">${(+r.carton_kg).toFixed(2)}</span> ` + esc(T("ק\"ג")) : ""}</span></div>
+      <p class="mut">${esc(T("שמים על ראש השקילה את מה שהוצא מהקרטון"))}</p>
+      ${scaleHtml(true)}
+      <div class="crt-row"><button class="btn" id="crt-thtare">${esc(T("טרה (כלי ריק)"))}</button>
+        <input id="crt-thman" class="num crt-kg" inputmode="decimal" placeholder="${esc(T("או להקליד ק\"ג"))}"></div>
+      <div class="crt-obtns"><button class="btn amber huge" id="crt-thws" disabled>${esc(T("שמור"))}</button><button class="btn ghost" id="crt-thwx">${esc(T("ביטול"))}</button></div></div>`;
+    const net = g => Math.max(0, g - TH.tare);
+    const btn = $("#crt-thws"), man = $("#crt-thman");
+    const state = () => { const mv = parseFloat((man.value || "").replace(",", "."));
+      btn.disabled = !(mv > 0 || (SC.live() && SC.stable && net(SC.g) > 0)); };
+    TH.off = bindScale(box, net, state);
+    man.oninput = state;
+    $("#crt-thtare").onclick = () => { if (!SC.live() || !SC.stable) return say(T("צריך משקל יציב")); TH.tare = SC.g; state(); };
+    $("#crt-thwx").onclick = () => { if (TH.off) { TH.off(); TH.off = null; } TH.w = null; box.innerHTML = ""; thawDraw(); };
+    btn.onclick = async () => {
+      const mv = parseFloat((man.value || "").replace(",", "."));
+      const kg = mv > 0 ? mv : Math.round(net(SC.g)) / 1000;
+      if (!(kg > 0)) return;
+      if (r.carton_kg && kg > +r.carton_kg * 1.05 && !confirm(T("{0} ק\"ג – יותר ממשקל הקרטון ({1}). בטוח?", [kg.toFixed(2), (+r.carton_kg).toFixed(2)]))) return;
+      try { await rpc("carton_thaw_weigh", {p_store: S(), p_id: r.id, p_kg: kg}); say(T("נשמר: {0} ק\"ג", [kg.toFixed(2)]));
+        if (TH.off) { TH.off(); TH.off = null; } TH.w = null; box.innerHTML = ""; thawLoad(); }
+      catch (e) { say(e.message); }
+    };
+    box.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+
+  /* =================================================================================
      ניתוב
      ================================================================================= */
   function view(arg) {
     if (typeof camStop === "function") camStop();
     const a = arg || "";
     if (a === "out") return outView();
+    if (a === "thaw") return thawView();
     if (a === "day") return dayView();
     if (a === "set") return setView();
     if (a.startsWith("p=")) { const [p, pl] = a.slice(2).split("&plan="); return stationView(p, pl || null); }
