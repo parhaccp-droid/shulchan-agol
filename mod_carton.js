@@ -952,8 +952,8 @@ if (typeof registerModule === "function") (() => {
     const trayLine = F.no_trays
       ? `<span>${esc(T("בלי מגשים (תפזורת)"))}</span> <button class="btn ghost" id="crt-wt">${esc(T("עם מגשים"))}</button>`
       : tr.g != null
-        ? `<span>${esc(T("מגש"))}${tr.tray_name ? `: <b data-noi18n>${esc(tr.tray_name)}</b>` : ""} · <span class="num">${+tr.g}</span> ${esc(T("ג'"))}</span>
-           <span class="mut">${esc(tr.source === "catalog" ? T("מכרטיס המוצר") : T("נשקל בעמדה"))}</span>
+        ? `<span>${esc(T("מגש"))}${tr.tray_name ? `: <b data-noi18n>${esc(tr.tray_name)}</b>` : ""} · ${+tr.g ? `<span class="num">${+tr.g}</span> ${esc(T("ג'"))}` : esc(T("בלי הורדת טרה"))}</span>
+           <span class="mut">${esc(tr.variant ? T("מהווריאציה במתכון") : tr.source === "catalog" ? T("מכרטיס המוצר") : T("נשקל בעמדה"))}</span>
            ${tr.source === "station" && HOME.admin ? `<button class="btn ghost" id="crt-tw">${esc(T("שקול שוב"))}</button>` : ""}
            <button class="btn ghost" id="crt-nt">${esc(T("בלי מגשים"))}</button>`
         : `<span class="bad-t">${esc(T("משקל מגש ריק לא ידוע"))}${tr.tray_name ? ` (<span data-noi18n>${esc(tr.tray_name)}</span>)` : ""} – ${esc(T("הנטו כולל את המגשים"))}</span>
