@@ -198,3 +198,15 @@
 .crt-say{display:block;font-size:16px;font-weight:500;color:var(--ink2,#62625E);margin:1px 0 4px}
 .crt-prod .crt-mean{font-size:26px;width:100%}
 .crt-prod .crt-say{font-size:20px;width:100%}
+/* הוצאה להפשרה (0218) */
+.crt-thaw h3{margin:18px 0 6px}
+.crt-thtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.crt-thtile{display:grid;gap:4px;text-align:start;padding:12px;min-height:96px;background:var(--card);color:var(--ink);border:1.5px solid var(--amber);border-inline-start:8px solid var(--amber);border-radius:var(--r);font:inherit;cursor:pointer}
+.crt-thtile b{font-size:19px}
+.crt-thtile.on{background:var(--amber);color:var(--amber-ink)}
+.crt-thmat{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:18px}
+.crt-thml{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:320px;overflow:auto}
+.crt-thml .btn{width:auto}
+.crt-thwc{border:1.5px solid var(--ink);border-inline-start:8px solid var(--amber)}
+.crt-thwc .crt-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.crt-thaw .crt-obtns small{font-weight:400;font-size:13px}
