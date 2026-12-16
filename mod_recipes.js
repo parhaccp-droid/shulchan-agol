@@ -252,6 +252,82 @@ if (typeof registerModule === "function") (function () {
     m.ingredients.forEach(x => { S.ing[x.id] = x; });
     m.packs.forEach(x => { S.pk[x.id] = x; });
     m.kits.forEach(k => { S.kits[k.name] = k; });
+    await Promise.all([needL1145(), loadStyle()]);
+  }
+
+  /* ---------- נוסח הרכיבים במדבקה לפי ת״י 1145 (אפי 16/12, 0390) ----------
+     הנוסח מחושב כאן מאותו קוד שהכלים בחנות מריצים (label_1145.js), עם הגדרת הסימון של העסק (label_styles).
+     מתכון חדש של מוצר – הבעלים מאשר את הנוסח לפני השמירה; רק נוסח מאושר נכתב לרכיבים בכרטיס (recipe_label_approve). */
+  let L1145P = null;
+  function needL1145() {
+    if (window.Label1145) return Promise.resolve(window.Label1145);
+    return L1145P || (L1145P = new Promise(res => {
+      const s = document.createElement("script");
+      s.src = "label_1145.js?v=" + encodeURIComponent(window.SA_VERSION || "1");
+      s.onload = () => res(window.Label1145 || null); s.onerror = () => res(null);
+      document.body.appendChild(s);
+    }));
+  }
+  async function loadStyle() {
+    if (S.style !== undefined) return;
+    try {
+      const {data, error} = await sb.from("label_styles").select("style").eq("tenant_id", STORE.tenant_id).maybeSingle();
+      S.style = error ? null : (data ? data.style : null); S.styleIn = !error && !!data;
+    } catch (_) { S.style = null; S.styleIn = false; }
+  }
+  async function loadLbl(c) {
+    c.lbl = {approved: null, card: null, cardName: ""};
+    if (c.family_id) {
+      try { const {data} = await sb.from("recipe_label_texts").select("text,auto_text,approved_by_name,approved_at").eq("family_id", c.family_id).maybeSingle(); c.lbl.approved = data || null; } catch (_) { /* לפני 0390 */ }
+    }
+    if (c.plu) {
+      try {
+        let q = sb.from("product_copy").select("cloud,store,pos").eq("plu", c.plu).eq("removed", false);
+        if (STORE.id) q = q.eq("store_id", STORE.id);
+        const {data} = await q.limit(1); const p = (data || [])[0];
+        if (p) { c.lbl.card = (p.cloud || {}).ingredients || (p.store || {}).ingredients || null; c.lbl.cardName = (p.store || {}).name || (p.pos || {}).name_short || ""; }
+      } catch (_) { /* אין כרטיס */ }
+    }
+  }
+  function lblCalc(c) {
+    if (!window.Label1145) return null;
+    const lines = c.lines.filter(l => S.ing[l.id] && pmN(l.q) > 0).map(l => { const x = S.ing[l.id];
+      return {name: x.name, kind: x.kind, qty_kg: pmN(l.q), in_weight: x.in_weight !== false, on_label: x.on_label !== false,
+        label_text: x.label_text, allergens: x.allergens || []}; });
+    const input = {plu: c.plu, name: c.name, product_name: (c.lbl || {}).cardName || "", lines};
+    const r = window.Label1145.fromRecipe(input, S.style || null);
+    if (r) r.input = input;
+    return r;
+  }
+  const dmy = t => { const d = new Date(t); return isNaN(d) ? "" : String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0"); };
+  function lblBox(c) {
+    const head = `<div class="rc2-card rc2-l45" id="rclbl"><div class="rc2-sec rc2-sec-in"><span>נוסח הרכיבים במדבקה</span></div>`;
+    if (!window.Label1145) return head + `<p class="mut">החישוב לא נטען – אפשר לרענן את הדף.</p></div>`;
+    const r = lblCalc(c);
+    if (!r) return "";
+    const L = c.lbl || {}, ap = L.approved;
+    if (c.lblAuto !== r.text) { c.lblAuto = r.text; c.lblText = r.text; c.lblOk = false; }      // המתכון השתנה → לאשר מחדש
+    const same = (a, b) => window.Label1145.same(a, b);
+    const st = [];
+    if (ap) st.push(same(ap.text, r.text) ? `<div class="rc2-l45-ok">✓ אושר${ap.approved_at ? " ב-<span class=\"num\">" + dmy(ap.approved_at) + "</span>" : ""}${ap.approved_by_name ? " – " + esc(ap.approved_by_name) : ""}</div>`
+      : `<div class="rc2-warn">המתכון השתנה מאז האישור. הנוסח שאושר: ${esc(ap.text)}</div>`);
+    if (L.card && !same(L.card, r.text) && !(ap && same(L.card, ap.text))) st.push(`<div class="mut">בכרטיס היום: ${esc(L.card)}</div>`);
+    const settled = ap && same(ap.text, r.text) && same(ap.text, c.lblText);
+    // אזהרות לפני האישור (אלרגן שלא כתוב, תערובת בלי אלרגנים, מילוי בשם בלי רכיב) – על הנוסח שיאושר
+    const warns = window.Label1145.warnings(r.input, S.style || null, settled ? ap.text : c.lblText);
+    if (warns.length) st.push(`<div class="rc2-warn rc2-l45-w"><b>לבדוק לפני האישור:</b><ul>${warns.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>`);
+    let act = "";
+    if (S.own && !settled) {
+      act = `<label class="rc2-l45-ed">אפשר לתקן לפני האישור<textarea id="rclbltxt" rows="3">${esc(c.lblText)}</textarea></label>
+        <label class="rc2-chk rc2-l45-chk"><input type="checkbox" id="rclblok"${c.lblOk ? " checked" : ""}> ${c.isNew ? "אישרתי את נוסח הרכיבים (חובה לפני שמירה)" : "לעדכן בכרטיס את הנוסח הזה בשמירה"}</label>`;
+    } else if (!S.own && !settled) {
+      act = `<p class="mut rc2-hint">${c.isNew ? "הבעלים יאשר את נוסח הרכיבים – עד אז הוא לא נכתב לכרטיס." : "שינוי בנוסח – רק באישור הבעלים."}</p>`;
+    }
+    return head + `<div class="rc2-l45-txt">${esc(settled ? ap.text : r.text)}</div>${st.join("")}${act}
+      <details class="rc2-rules"><summary>איך חושב</summary><ul>
+        <li>ת״י 1145: לפי סדר המשקל במתכון; אחוז לרכיב שמופיע בשם המוצר; "תבלינים" – לתבלינים יבשים בלבד.</li>
+        <li>${S.styleIn ? "הגדרות הסימון של העסק גוברות על ברירת המחדל של התקן." : "הגדרות הסימון של העסק עוד לא בענן – כל רכיב בשמו, לפי התקן."}</li>
+        ${r.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></details></div>`;
   }
   function fromLoad(r) {
     return {isNew: false, family_id: r.family_id, recipe_id: r.recipe_id, name: r.name, plu: r.plu, also: (r.also_plu || []).map(Number), ver: r.version,
@@ -360,7 +436,7 @@ if (typeof registerModule === "function") (function () {
   async function openFam(fid, name) {
     const b = $("#rcbody");
     if (b) b.innerHTML = `<div class="empty">פותח את ${esc(name || "")}…</div>`;
-    try { S.cur = fromLoad(await rpc("recipe_load", {p_family: fid})); S.dirty = false; }
+    try { S.cur = fromLoad(await rpc("recipe_load", {p_family: fid})); S.dirty = false; await loadLbl(S.cur); }
     catch (e) { toast(e.message); }
     render();
   }
@@ -457,12 +533,15 @@ if (typeof registerModule === "function") (function () {
     // ערכים תזונתיים ל-100 גרם
     h += nutBox(c);
 
+    // נוסח הרכיבים במדבקה (ת״י 1145) – הבעלים מאשר
+    h += lblBox(c);
+
     // הוראות ייצור
     h += prodBox(c);
 
     // כפתורים
     h += `<div class="rc2-bar"><button class="btn amber" id="rcsave">שמירה</button>${c.isNew ? "" : `<button class="btn ghost" id="rcdup">שכפול כבסיס למתכון חדש</button>`}</div>
-      <p class="mut rc2-hint">בשמירה הערכים התזונתיים, הרכיבים והאלרגנים מתעדכנים לבד בדף המוצר. למשקל ולמכונה הם יורדים רק אחרי אישור הבעלים.</p>
+      <p class="mut rc2-hint">בשמירה הערכים התזונתיים והאלרגנים מתעדכנים לבד בדף המוצר, ונוסח הרכיבים – רק אחרי שהבעלים אישר אותו. למשקל ולמכונה הם יורדים רק אחרי אישור הבעלים.</p>
       ${!c.isNew && own ? `<div class="rc2-bar"><button class="btn ghost" id="rcapply">מה יש היום בדף המוצר</button></div>` : ""}
       <div class="rc2-bar">${c.isNew ? `<button class="btn ghost" id="rccancel">ביטול</button>` : `<button class="btn ghost rc2-del" id="rcdel">מחיקת המתכון</button>`}</div></div>`;
     v.innerHTML = h;
@@ -643,10 +722,14 @@ if (typeof registerModule === "function") (function () {
     $("#rcnewpk").onclick = packForm;
     $("#rcnewkit").onclick = () => kitForm(null);
     $("#rcsave").onclick = e => save(e.target);
+    const lt = $("#rclbltxt"), lk = $("#rclblok");
+    if (lt) lt.onchange = () => { c.lblText = lt.value.trim(); c.lblOk = false; touch(); };
+    if (lk) lk.onchange = () => { if (lt) c.lblText = lt.value.trim(); c.lblOk = lk.checked; S.dirty = true; };
     on("#rcdup", () => {
       const nm = prompt("שם למתכון החדש:", c.name + " (עותק)"); if (!nm || !nm.trim()) return;
       if (S.m.products.some(p => p.name === nm.trim())) { toast("כבר קיים מוצר בשם הזה"); return; }
-      S.cur = Object.assign(JSON.parse(JSON.stringify(c)), {isNew: true, from: c.name, name: nm.trim(), ver: 1, variants: [], family_id: null, recipe_id: null, prep: null});
+      S.cur = Object.assign(JSON.parse(JSON.stringify(c)), {isNew: true, from: c.name, name: nm.trim(), ver: 1, variants: [], family_id: null, recipe_id: null, prep: null,
+        lbl: {}, lblAuto: null, lblText: "", lblOk: false});
       S.dirty = true; render();
     });
     on("#rccancel", () => { S.cur = null; S.dirty = false; render(); });
@@ -686,6 +769,13 @@ if (typeof registerModule === "function") (function () {
     const inMix = l => !noStage(S.ing[l.id]) && (l.stage || stDefault(S.ing[l.id])) === "mix";
     const late = lines.find(l => inMix(l) && l.at !== "" && l.at != null && (c.ms === "" || +l.at > +c.ms));
     if (late) { toast(c.ms === "" ? "יש זמן הוספה – חסר טיימר לערבול" : `${S.ing[late.id].name}: אחרי סוף הערבול (${mmss(c.ms)})`); return; }
+    // נוסח הרכיבים: מתכון חדש של הבעלים – רק אחרי אישור (אפי 16/12)
+    const lr = lblCalc(c), lblGo = S.own && !!lr && !!c.lblOk && !!c.lblText && c.lblAuto === lr.text;
+    if (c.isNew && S.own && lr && !lblGo) {
+      toast("לפני השמירה – לאשר את נוסח הרכיבים במדבקה");
+      const k = document.getElementById("rclbl"); if (k) k.scrollIntoView({block: "center"});
+      return;
+    }
     b.disabled = true; b.textContent = "שומר…";
     try {
       const r = await rpc("recipe_save", {p: {mode: c.isNew ? "new" : "save", tenant_id: STORE.tenant_id, family_id: c.family_id || null,
@@ -699,10 +789,16 @@ if (typeof registerModule === "function") (function () {
         diameter_mm: pmN(c.diam), tolerance_g: pmN(c.tol), mix_machine: c.mm, mix_seconds: pmN(c.ms),
         pack_machine: c.pm, pack_program: c.pp, pack_params: /סקין/.test(c.pm || "") ? c.ppar : {}}});
       S.dirty = false;
+      let lmsg = "";
+      if (lblGo) {
+        try { const a = await rpc("recipe_label_approve", {p_family: r.family_id, p_text: c.lblText, p_auto: c.lblAuto}); lmsg = " · נוסח הרכיבים אושר" + (a && a.applied ? ` ונכתב לכרטיס (${a.applied})` : ""); }
+        catch (er) { lmsg = " · ⚠ נוסח הרכיבים לא נשמר: " + er.message; }
+      }
       await loadMeta();
       S.cur = fromLoad(await rpc("recipe_load", {p_family: r.family_id}));
+      await loadLbl(S.cur);
       render();
-      toast("המתכון נשמר – גרסה " + r.version + (r.applied ? ` · דף המוצר עודכן (${r.applied})` : ""));
+      toast("המתכון נשמר – גרסה " + r.version + (r.applied ? ` · דף המוצר עודכן (${r.applied})` : "") + lmsg);
     } catch (e) { b.disabled = false; b.textContent = "שמירה"; toast(e.message); }
   }
 
