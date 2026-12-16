@@ -601,25 +601,31 @@ if (typeof registerModule === "function") (() => {
       return true;
     }
   };
-  async function printLabel(L) {
-    const c = PR.cfg();
+  /* copies – כמה עותקים זהים (אפי 16/12: בתפזורת המדבקה יוצאת פעמיים). ZPL: ^PQn (זברה ישירות ודרך החנות);
+     חלון הדפסה: n עמודים באותה הדפסה. */
+  const zplCopies = (zpl, n) => n > 1 ? zpl.replace(/\^PQ\d+(?=\^XZ$)/, "^PQ" + n) : zpl;
+  const pages = (html, n) => n > 1 ? Array.from({length: n}, (_, i) => `<div style="${i < n - 1 ? "break-after:page;page-break-after:always" : ""}">${html}</div>`).join("") : html;
+  async function printLabel(L, copies = 1) {
+    const c = PR.cfg(), n = Math.max(1, Math.min(9, Math.round(+copies) || 1));
     if (c.mode === "zebra") {
-      try { return await ZB.write(canvasZpl(await labelImage(L))); } catch (e) { return e.name === "AbortError" ? T("תוכנת זברה לא ענתה בזמן") : e.message; }
+      try { return await ZB.write(zplCopies(canvasZpl(await labelImage(L)), n)); } catch (e) { return e.name === "AbortError" ? T("תוכנת זברה לא ענתה בזמן") : e.message; }
     }
     if (c.mode === "net") {
       try {
-        const zpl = canvasZpl(await labelImage(L));
+        const zpl = zplCopies(canvasZpl(await labelImage(L)), n);
         await SC.netCall("/station/print", {body: {printer: SC.netCfg().printer || null, zpl}, timeout: 15000});
         return true;
       } catch (e) { return e.message; }
     }
     if (c.size === "100x150" && !c.rotate)
-      return printFrame(labelHtml(L), LABEL_CSS), true;
+      return printFrame(pages(labelHtml(L), n), LABEL_CSS), true;
     const [w, h] = SIZES[c.size] || SIZES["99x80"], [pw, ph] = c.rotate === 90 || c.rotate === 270 ? [h, w] : [w, h];
     const src = (await labelImage(Object.assign({}, L, {bwr: 1}))).toDataURL("image/png");
-    printFrame(`<img src="${src}" alt="">`, `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
+    printFrame(pages(`<img src="${src}" alt="">`, n), `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
     return true;
   }
+  // תפזורת (קרטון בלי מגשים) – כמה עותקים: הגדרה ללקוח carton_station.bulk_copies (ברירת מחדל 1)
+  const bulkCopies = () => Math.max(1, Math.min(9, Math.round(+(HOME && HOME.cfg && HOME.cfg.bulk_copies)) || 1));
   const SAMPLE = () => ({store: STORE.name || "החנות", kosher: "כשר", name: "חזה עוף טרי – הדפסת ניסיון", plu: 123, batch: "A17",
     produced_on: iso(new Date()), expires_on: addDays(iso(new Date()), 5), net_g: 12345, tray_n: 12, serial: 1,
     maker: "יצרן: " + (STORE.name || "החנות"), barcode: localBarcode(null, 123, iso(new Date()), addDays(iso(new Date()), 5), 12345, 1)});
@@ -1166,7 +1172,7 @@ if (typeof registerModule === "function") (() => {
       carton = {serial: ser, plu: F.plu, name: info.name, net_g: net, tray_n: json.tray_n, produced_on: d.produced, expires_on: d.expires,
                 barcode: localBarcode(null, F.plu, d.produced, d.expires, net, ser), label, offline: true};
     }
-    printLabel(labelFrom(carton, info)).then(r => { if (r !== true) say(T("הקרטון נרשם אבל המדבקה לא יצאה: {0}. להדפיס שוב מ\"קרטוני היום\"", [r])); });
+    printLabel(labelFrom(carton, info), F.no_trays ? bulkCopies() : 1).then(r => { if (r !== true) say(T("הקרטון נרשם אבל המדבקה לא יצאה: {0}. להדפיס שוב מ\"קרטוני היום\"", [r])); });
     // הקרטון הבא מאותו מוצר: אותם תאריכים (כבר אושרו), אותה תחתית
     F.last = carton; F.lastNet = net; F.waitEmpty = true; F.client_id = uuid(); F.tray_src = null;
     if (HOME) { HOME.today_n++; HOME.today_kg = +HOME.today_kg + net / 1000; }
@@ -1256,7 +1262,7 @@ if (typeof registerModule === "function") (() => {
             ${c.status === "storage" ? `<button class="btn ghost" data-cx="${c.id}">${esc(T("מחיקה"))}</button>` : ""}</td></tr>`).join("")}</table>`
       : `<p class="mut">${esc(T("עוד לא נשקלו קרטונים היום"))}</p>`;
     $$("#crt-dl [data-rp]").forEach(b => b.onclick = async () => {
-      try { const r = await rpc("carton_reprint", {p_store: S(), p_id: b.dataset.rp}); const p = await printLabel(labelFrom(r.carton, null)); if (p !== true) say(p); } catch (e) { say(e.message); }
+      try { const r = await rpc("carton_reprint", {p_store: S(), p_id: b.dataset.rp}); const p = await printLabel(labelFrom(r.carton, null), r.carton.tray_n == null ? bulkCopies() : 1); if (p !== true) say(p); } catch (e) { say(e.message); }
     });
     $$("#crt-dl [data-cx]").forEach(b => b.onclick = async () => {
       // מחיקה לתיקון (אפי 15/12): הקרטון מסומן "בוטל", יורד מהמלאי, ונשאר ברשימה מחוק – לתיעוד
@@ -1575,6 +1581,6 @@ if (typeof registerModule === "function") (() => {
     if (a.startsWith("close=")) return closeProductView(a.slice(6));
     return stationView(null);
   }
-  if (window.CTN_TEST) window.CTN_TEST = {labelCanvas, longCode, qrMatrix, canvasZpl, localBarcode};   // לבדיקות בלבד
+  if (window.CTN_TEST) window.CTN_TEST = {labelCanvas, longCode, qrMatrix, canvasZpl, localBarcode, printLabel, bulkCopies, setHome: h => { HOME = h; }};   // לבדיקות בלבד
   registerModule({key: "carton", title: "עמדת קרטונים", desc: "שקילת קרטונים, מדבקה ויציאה מהמלאי", view});
 })();
