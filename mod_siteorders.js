@@ -4,6 +4,8 @@
    #siteorders:<YYYY-MM-DD> – יום אחר
    #siteorders:o-<הזמנה>  – הזמנה אחת (בלי ":" – הנתב של index.html חותך בנקודתיים)
    #siteorders:stock[-<YYYY-MM-DD>] – מה ירד / היה יורד מהמלאי (0381)
+   #siteorders:products   – מוצרים באתר מול המלאי, הצגה / הסתרה (0391)
+   #siteorders:club[-<טלפון>] – כרטיס חבר מועדון מהאתר (0391, דרך site-customers)
    מלאי (0381): רק מה שנמכר באתר יורד מהמגשים, ורק אחרי שהבעלים מדליק (site_stock_set). מכירות – רישום בלבד. כסף (מחירים, סכומים) – בעלים בלבד (נבדק במסד). */
 "use strict";
 (() => {
@@ -87,6 +89,8 @@
           : esc(T("ההזמנות עדיין לא יורדות מהמלאי."))} <a href="#siteorders:stock">${esc(T(stk && stk.mode === "on" ? "מה ירד מהמלאי" : "מה היה יורד מהמלאי"))}</a>
         ${src ? `<span class="mut">${esc(T("אירוע אחרון מהאתר:"))} <span class="num">${esc(src.last_event_at ? new Date(src.last_event_at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : T("עוד לא התקבל"))}</span></span>`
               : `<b>${esc(T("האתר עוד לא מחובר לסניף הזה."))}</b>`}</p>
+      <div class="st-nav"><a class="btn" href="#siteorders:products">${esc(T("מוצרים באתר"))}</a>
+        <a class="btn" href="#siteorders:club">${esc(T("כרטיס חבר מועדון"))}</a></div>
       ${owner && x.totals ? totalsBox(x.totals) : ""}
       <div class="st-sum">
         ${ORDER.filter(k => cnt[k]).map(k => `<button type="button" data-go="st-${k}" class="st-chip ${STAGE[k][1]}"><b class="num">${cnt[k]}</b> ${esc(T(STAGE[k][0]))}</button>`).join("")}
@@ -189,6 +193,172 @@
     };
   }
 
+  // ---------- מוצרים באתר (0391) ----------
+  // מה מוצג באתר מול מה שיש במלאי; הצגה / הסתרה ידנית; התראה מרוכזת מפנה לכאן.
+  const SITE_ST = {active: ["מוצג באתר", "ok"], draft: ["מוסתר", ""], out_of_stock: ["אזל באתר", "wait"],
+                   discontinued: ["הופסק", ""], archived: ["בארכיון", ""]};
+  const ISSUE = {empty: ["מוצג באתר ואין מלאי", "bad"], has: ["מוסתר ויש מלאי", "wait"], unmatched: ["לא מוכר בחנות", "bad"]};
+  const P = {data: null, filter: "todo", q: "", sel: new Set()};
+  const stPill = s => { const x = SITE_ST[s] || [s || T("לא ידוע"), ""]; return `<span class="pill st-p ${x[1]}">${esc(T(x[0]))}</span>`; };
+  function haveTxt(r) {
+    if (r.plu == null) return `<span class="mut">${esc(T("לא מוכר בחנות"))}</span>`;
+    if (r.manual) return `<span class="mut">${esc(T("ידני"))}</span>`;
+    if (!r.known) return `<span class="mut">${esc(T("מלאי לא ידוע"))}</span>`;
+    return `<span class="num">${esc(q(r.have, r.unit === "unit" ? "unit" : "kg"))}</span>`;
+  }
+  function taskTxt(k, write) {
+    if (!k) return "";
+    const w = T(k.want === "active" ? "להציג" : "להסתיר");
+    if (k.state === "new") return `<div class="st-task wait">${esc(w)} – ${esc(T(write === "on" ? "נשלח לאתר…" : "ממתין: השליחה לאתר כבויה"))}
+      <button type="button" class="linkbtn" data-cancel="${k.id}">${esc(T("ביטול"))}</button></div>`;
+    if (k.state === "error") return `<div class="st-task bad">${esc(w)} – ${esc(k.error || T("נכשל"))}</div>`;
+    if (k.state === "done") return `<div class="st-task ok">${esc(w)} – ${esc(T("עודכן באתר"))}</div>`;
+    return "";
+  }
+  async function productsView() {
+    const v = $("#v");
+    v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p><h2>${esc(T("מוצרים באתר"))}</h2><div class="empty">${esc(T("טוען…"))}</div>`;
+    let x;
+    try { x = await rpc("site_catalog_view", {p_store: STORE.id}); }
+    catch (e) { v.innerHTML = `<h2>${esc(T("מוצרים באתר"))}</h2><p class="state bad">${esc(e.message)}</p>`; return; }
+    if (!location.hash.startsWith("#siteorders:products")) return;
+    P.data = x;
+    drawProducts();
+  }
+  function drawProducts() {
+    const v = $("#v"), x = P.data;
+    if (!x || !x.ok) { v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p><h2>${esc(T("מוצרים באתר"))}</h2><div class="empty">${esc(T("האתר עוד לא מחובר לסניף הזה."))}</div>`; return; }
+    const rows = x.rows || [], owner = !!x.owner;
+    const cnt = {todo: rows.filter(r => r.issue).length, active: rows.filter(r => r.status === "active").length,
+                 hidden: rows.filter(r => r.status && r.status !== "active").length, manual: rows.filter(r => r.manual || (!r.known && r.plu != null)).length, all: rows.length};
+    if (P.filter === "todo" && !cnt.todo && rows.length) P.filter = "all";
+    const ql = P.q.trim().toLowerCase();
+    const show = rows.filter(r => (P.filter === "todo" ? !!r.issue : P.filter === "active" ? r.status === "active"
+        : P.filter === "hidden" ? r.status && r.status !== "active" : P.filter === "manual" ? (r.manual || (!r.known && r.plu != null)) : true)
+      && (!ql || String(r.name || "").toLowerCase().includes(ql) || String(r.site_name || "").toLowerCase().includes(ql) || String(r.sku).includes(ql)));
+    const tabs = [["todo", "לטיפול"], ["active", "מוצגים"], ["hidden", "מוסתרים"], ["manual", "ידני / לא ידוע"], ["all", "הכול"]];
+    const last = x.last_ok ? new Date(x.last_ok).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
+    const emptyIds = rows.filter(r => r.issue === "empty").map(r => r.sku), hasIds = rows.filter(r => r.issue === "has").map(r => r.sku);
+    v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
+      <h2>${esc(T("מוצרים באתר"))}</h2>
+      <p class="st-mode">
+        ${!x.api ? `<b>${esc(T("החיבור לקטלוג האתר לא מוגדר."))}</b>`
+          : !rows.length ? `<span>${esc(T("הקטלוג מהאתר עוד לא נמשך – זה קורה לבד כל 10 דקות."))}</span>`
+          : `<span>${esc(T("הקטלוג מהאתר עודכן"))} <span class="num">${esc(last)}</span> · <span class="num">${rows.length}</span> ${esc(T("מוצרים"))}</span>`}
+        ${x.last_error ? `<span class="st-unk">${esc(T("השליפה האחרונה נכשלה"))} (${esc(x.last_error.http)})</span>` : ""}
+        <span class="mut">${esc(T("המלאי = מגשים (מה יש לי) + מחסן. מוצר שהמלאי שלו לא ידוע, או בקבוצה שעוד בונים לה מלאי (עופות טריים) – רק ידני, בלי התראה."))}</span>
+        ${x.write === "on" ? `<span>${esc(T("שליחה לאתר: פעילה – הצגה/הסתרה מגיעה לאתר תוך דקה."))}</span>`
+          : `<span class="st-unk">${esc(T("שליחה לאתר: כבויה – מה שתסמן כאן יחכה עד שהבעלים ידליק."))}</span>`}
+      </p>
+      ${owner ? `<div class="st-act">${x.write === "on"
+          ? `<button class="btn" type="button" data-write="off">${esc(T("לעצור שליחה לאתר"))}</button>`
+          : `<button class="btn amber" type="button" data-write="on">${esc(T("להדליק שליחה לאתר"))}</button>
+             <span class="mut">${esc(T("מומלץ: קודם לסמן מוצר אחד בלבד, להדליק, ולבדוק באתר."))}</span>`}<span class="st-msg" role="status"></span></div>` : ""}
+      <div class="seg st-tabs" role="tablist">${tabs.map(([k, t]) => `<button type="button" role="tab" data-f="${k}" class="${P.filter === k ? "on" : ""}" aria-selected="${P.filter === k}">${esc(T(t))} <b class="num">${cnt[k]}</b></button>`).join("")}</div>
+      <input class="st-q" type="search" placeholder="${esc(T("חיפוש לפי שם או קוד"))}" value="${esc(P.q)}" aria-label="${esc(T("חיפוש"))}">
+      ${P.filter === "todo" && (emptyIds.length || hasIds.length) ? `<div class="st-act">
+          ${emptyIds.length ? `<button class="btn amber" type="button" data-bulk="draft" data-list="empty">${esc(T("להסתיר את כל"))} <span class="num">${emptyIds.length}</span> ${esc(T("שאין להם מלאי"))}</button>` : ""}
+          ${hasIds.length ? `<button class="btn" type="button" data-bulk="active" data-list="has">${esc(T("להציג את כל"))} <span class="num">${hasIds.length}</span> ${esc(T("שיש להם מלאי"))}</button>` : ""}</div>` : ""}
+      <div class="st-bulk" ${P.sel.size ? "" : "hidden"}><b class="num">${P.sel.size}</b> ${esc(T("מסומנים"))}
+        <button class="btn" type="button" data-bulk="active">${esc(T("להציג"))}</button><button class="btn" type="button" data-bulk="draft">${esc(T("להסתיר"))}</button>
+        <button class="btn" type="button" data-clear="1">${esc(T("ניקוי"))}</button></div>
+      ${show.length ? `<div class="st-prods">${show.map(r => `<div class="st-prod ${r.issue ? ISSUE[r.issue][1] : ""}" data-sku="${esc(r.sku)}">
+          <label class="st-ck"><input type="checkbox" data-sel="${esc(r.sku)}" ${P.sel.has(r.sku) ? "checked" : ""} aria-label="${esc(T("סימון"))} ${esc(r.name || r.sku)}"></label>
+          ${r.image ? `<img class="st-img" src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="st-img st-noimg" aria-hidden="true"></span>`}
+          <div class="st-pn"><b>${r.plu != null ? `<span class="num">${esc(r.plu)}</span> ` : `<span class="num mut">${esc(r.sku)}</span> `}${esc(r.name || r.site_name || "")}</b>
+            ${r.site_name && r.name && r.site_name !== r.name ? `<div class="mut">${esc(T("באתר:"))} ${esc(r.site_name)}</div>` : ""}
+            <div>${stPill(r.status)} ${haveTxt(r)}${r.issue ? ` <span class="st-iss ${ISSUE[r.issue][1]}">${esc(T(ISSUE[r.issue][0]))}</span>` : ""}</div>
+            ${taskTxt(r.task, x.write)}</div>
+          <div class="st-pb">${r.status === "active"
+              ? `<button class="btn" type="button" data-one="draft" data-s="${esc(r.sku)}">${esc(T("להסתיר"))}</button>`
+              : `<button class="btn" type="button" data-one="active" data-s="${esc(r.sku)}">${esc(T("להציג"))}</button>`}
+            ${r.plu != null ? `<button class="linkbtn" type="button" data-mode="${r.manual ? "auto" : "manual"}" data-s="${esc(r.sku)}">${esc(T(r.manual ? "לפי המלאי" : "רק ידני"))}</button>` : ""}</div>
+        </div>`).join("")}</div>`
+        : `<div class="empty">${esc(T(P.filter === "todo" ? "אין מוצרים לטיפול." : "אין מוצרים כאן."))}</div>`}`;
+    v.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { P.filter = b.dataset.f; drawProducts(); });
+    const qi = v.querySelector(".st-q");
+    qi.oninput = () => { P.q = qi.value; const pos = qi.selectionStart; drawProducts(); const n = $("#v .st-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+    v.querySelectorAll("[data-sel]").forEach(c => c.onchange = () => { c.checked ? P.sel.add(c.dataset.sel) : P.sel.delete(c.dataset.sel); drawProducts(); });
+    v.querySelectorAll("[data-clear]").forEach(b => b.onclick = () => { P.sel.clear(); drawProducts(); });
+    v.querySelectorAll("[data-one]").forEach(b => b.onclick = () => setStatus([b.dataset.s], b.dataset.one));
+    v.querySelectorAll("[data-bulk]").forEach(b => b.onclick = () => {
+      const list = b.dataset.list === "empty" ? emptyIds : b.dataset.list === "has" ? hasIds : [...P.sel];
+      if (list.length) setStatus(list, b.dataset.bulk);
+    });
+    v.querySelectorAll("[data-mode]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await rpc("site_catalog_mode", {p_store: STORE.id, p_sku: b.dataset.s, p_mode: b.dataset.mode || null}); productsView(); }
+      catch (e) { b.disabled = false; alert(e.message); }
+    });
+    v.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => {
+      try { await rpc("site_catalog_cancel", {p_store: STORE.id, p_task: +b.dataset.cancel}); productsView(); } catch (e) { alert(e.message); }
+    });
+    v.querySelectorAll("[data-write]").forEach(b => b.onclick = async () => {
+      const on = b.dataset.write === "on", msg = v.querySelector(".st-act .st-msg");
+      if (!confirm(T(on ? "להדליק שליחה לאתר? מה שמסומן להצגה/הסתרה יעודכן באתר עצמו (אצל הלקוחות) תוך דקה." : "לעצור שליחה לאתר? שינויים חדשים יחכו."))) return;
+      b.disabled = true;
+      try { await rpc("site_catalog_write", {p_store: STORE.id, p_mode: on ? "on" : "off"}); productsView(); }
+      catch (e) { b.disabled = false; if (msg) { msg.className = "st-msg state bad"; msg.textContent = e.message; } }
+    });
+  }
+  async function setStatus(skus, status) {
+    const n = skus.length, w = T(status === "active" ? "להציג באתר" : "להסתיר מהאתר");
+    if (n > 1 && !confirm(`${w} ${n} ${T("מוצרים?")}`)) return;
+    try {
+      await rpc("site_catalog_set", {p_store: STORE.id, p_skus: skus, p_status: status});
+      P.sel.clear();
+      productsView();
+    } catch (e) { alert(e.message); }
+  }
+
+  // ---------- כרטיס חבר מועדון (0391): חיפוש לפי טלפון באתר ----------
+  async function clubView(phone) {
+    const v = $("#v");
+    v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
+      <h2>${esc(T("כרטיס חבר מועדון"))}</h2>
+      <form class="st-from st-club"><label>${esc(T("טלפון"))} <input type="tel" name="phone" inputmode="tel" autocomplete="off" required
+        pattern="[0-9+\\- ]{9,16}" value="${esc(phone || "")}" placeholder="05…"></label>
+        <button class="btn amber" type="submit">${esc(T("חיפוש"))}</button></form>
+      <div id="stClub" role="status"></div>`;
+    const f = v.querySelector(".st-club");
+    f.onsubmit = ev => { ev.preventDefault(); const p = String(new FormData(f).get("phone") || "").replace(/[^\d+]/g, ""); if (p) clubFind(p); };
+    if (phone) clubFind(phone);
+  }
+  async function clubFind(phone) {
+    const out = $("#stClub");
+    out.innerHTML = `<div class="empty">${esc(T("מחפש באתר…"))}</div>`;
+    let r;
+    try {
+      const {data, error} = await sb.functions.invoke("site-customers", {body: {action: "club", store: STORE.id, phone}});
+      if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (_e) {} throw new Error(m); }
+      r = data;
+    } catch (e) { out.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
+    if (!r || !r.ok) { out.innerHTML = `<p class="state bad">${esc((r && r.error) || T("החיפוש נכשל"))}</p>`; return; }
+    if (!r.found) { out.innerHTML = `<div class="empty">${esc(T("אין לקוח באתר עם הטלפון הזה."))}</div>`; return; }
+    const c = r.customer || {}, nm = [c.first_name, c.last_name].filter(Boolean).join(" ");
+    const d = s => s ? dmy(String(s).slice(0, 10)) + "/" + String(s).slice(2, 4) : "";
+    let ours = [];
+    if (c.customer_id != null) { try { ours = await rpc("site_club_orders", {p_store: STORE.id, p_customer: String(c.customer_id)}) || []; } catch (_e) { ours = []; } }
+    out.innerHTML = `<section class="st-sec ${c.club_member ? "ok" : ""} st-card">
+        <h3>${esc(nm || T("בלי שם"))} ${c.club_member ? `<span class="pill st-p ok">${esc(T("חבר מועדון"))}</span>` : `<span class="pill st-p">${esc(T("לא חבר מועדון"))}</span>`}</h3>
+        <div class="st-kv">
+          ${c.phone ? `<span>${esc(T("טלפון"))}</span><a class="num" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : ""}
+          ${c.email ? `<span>${esc(T("מייל"))}</span><span>${esc(c.email)}</span>` : ""}
+          ${c.tier ? `<span>${esc(T("דרגה"))}</span><b>${esc(c.tier)}</b>` : ""}
+          ${c.points != null ? `<span>${esc(T("נקודות"))}</span><b class="num">${esc(c.points)}</b>` : ""}
+          ${c.order_count != null ? `<span>${esc(T("הזמנות באתר"))}</span><span class="num">${esc(c.order_count)}</span>` : ""}
+          ${c.joined_at ? `<span>${esc(T("הצטרף"))}</span><span class="num">${esc(d(c.joined_at))}</span>` : ""}
+          ${c.last_order_at ? `<span>${esc(T("הזמנה אחרונה"))}</span><span class="num">${esc(d(c.last_order_at))}</span>` : ""}
+          ${r.money && c.total_spent != null ? `<span>${esc(T("סך קניות באתר"))}</span><span class="num">${esc(money(c.total_spent))}</span>` : ""}
+          ${r.money && c.spent_last_year != null ? `<span>${esc(T("בשנה האחרונה"))}</span><span class="num">${esc(money(c.spent_last_year))}</span>` : ""}
+        </div>
+        <p class="mut">${esc(T("נקודות ודרגה – מהאתר (משותף עם הקופה). שינוי נקודות – עוד לא, אחרי הגדרה עם האתר."))}</p></section>
+      ${ours.length ? `<section class="st-sec"><h3>${esc(T("ההזמנות שלו אצלנו"))} <span class="num">${ours.length}</span></h3>
+        <div class="st-orders">${ours.map(o => `<a class="st-ord ${o.cancelled ? "" : o.paid ? "ok" : "wait"}" href="#siteorders:o-${oid(o.order_id)}">
+          <b class="num">${esc(o.order_id)}</b><span>${esc(T(o.cancelled ? "בוטלה" : o.paid ? CH[o.channel || "unknown"] : "פתוחה"))} <span class="num">${esc(d(o.at))}</span></span>
+          ${dlv(o.delivery)}<span class="mut num">${o.lines} ${esc(T("שורות"))}</span>${o.total != null ? `<span class="num">${esc(money(o.total))}</span>` : ""}</a>`).join("")}</div></section>` : ""}`;
+  }
+
   const PICK = {pending: "ממתין", picked: "נלקט", missing: "לא היה", replaced: "הוחלף"};
   // משלוח / איסוף מהאתר: "נקודת איסוף באר שבע · 16/12 19:00 - 20:00"
   // פרטי הלקוח מהאתר (אם נשלחו): שם, טלפון לחיוג, מייל, כתובת, הערה
@@ -234,10 +404,12 @@
   function view(arg) {
     if (arg && arg.startsWith("o-")) return orderView(decodeURIComponent(arg.slice(2)));
     if (arg === "stock" || (arg && arg.startsWith("stock-"))) return stockView(arg.length > 6 ? arg.slice(6) : null);
+    if (arg === "products") return productsView();
+    if (arg === "club" || (arg && arg.startsWith("club-"))) return clubView(arg.length > 5 ? arg.slice(5) : "");
     if (arg && /^\d{4}-\d{2}-\d{2}$/.test(arg)) return dayView(arg);
     return dayView(today());
   }
 
   registerModule({key: "siteorders", title: "הזמנות מהאתר", desc: "מה הוזמן, נלקט ונמכר באתר – ומה לא היה במלאי.", roles: ["owner", "manager"], view});
-  window.SITEORD = {state: () => S};                 // לבדיקות
+  window.SITEORD = {state: () => S, products: () => P};                 // לבדיקות
 })();
