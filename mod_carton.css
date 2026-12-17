@@ -217,3 +217,11 @@
 
 /* ניווט בחצים של המקלדת הנומרית (16/12) */
 #v .btn:focus-visible, #v .crt-tile:focus-visible, #v a:focus-visible{outline:3px solid #E8A317;outline-offset:2px}
+
+/* 0231: פירוק רבעים בעמדה */
+.crt-qopen{display:flex;flex-direction:column;gap:4px;padding:14px 16px;margin:0 0 12px;border:2px solid var(--amber);border-radius:2px;background:color-mix(in srgb,var(--amber) 14%,var(--card));color:var(--ink);text-decoration:none}
+.crt-qopen b{font-size:1.25rem}
+.crt-qfacts{margin:6px 0;font-size:1.05rem}
+.crt-qed{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:8px}
+.crt-qed label{display:flex;flex-direction:column;gap:4px}
+.crt-qed .crt-obtns,.crt-qed p{grid-column:1/-1}
