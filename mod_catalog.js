@@ -490,10 +490,53 @@
       sku: r.sku || "", img: r.image_url || "", have: r.have, known: r.known !== false};
   }
 
+  /* ---------- לאן נשלח – שלב א, תצוגה בלבד (מנהל הכרטיס, אפי 17/12). המפרט: docs "לאן נשלח, שלב א" ----------
+     "צריך להישלח?" למשקל m / לתגים: כרטיס פעיל + בקופה + (overrides[m][plu] = include, או הקבוצה ב-device_groups[m] ובלי exclude).
+     תגים: device_groups[esl_device], בלי overrides. בלי device_groups בדוח (סוכן ישן) → want: null = לא ידוע, בלי ⚠. */
+  function wantOn(p, meta, dev) {
+    const s = (p && p.store) || {}, g = s.group == null ? null : +s.group;
+    const dg = (meta || {}).device_groups;
+    if (!dg || !(dev in dg)) return {want: null, why: ""};
+    if (!p.store || s.source === "pos" || s.active === false) return {want: false, why: "כרטיס לא פעיל"};
+    if (!p.pos) return {want: false, why: "אין בקופה"};
+    const o = (((meta.overrides || {})[dev]) || {})[String(p.plu)];
+    if (dev !== meta.esl_device) {
+      if (o === "exclude") return {want: false, why: "הוסר ידנית"};
+      if (o === "include") return {want: true, why: "סומן ידנית"};
+    }
+    // unsure: product_copy עוד בלי active (עד גרסת הסוכן הבאה) – כרטיס לא פעיל בחנות נראה כאן פעיל (702383, 17/12)
+    if (g != null && (dg[dev] || []).map(Number).includes(g)) return {want: true, why: "לפי הקבוצה", unsure: !("active" in s)};
+    return {want: false, why: g == null ? "אין קבוצה" : "הקבוצה לא משויכת"};
+  }
+  /** משבצת אחת: on = נמצא במכשיר; diffN = שדות שונים מהכרטיס (רק כשנמצא). kind: scale | tag.
+      → {state: ok|bad|off|warn, text, why} */
+  function destCell(w, on, diffN, kind, nTags) {
+    const where = kind === "tag" ? "בתגים" : "במשקל";
+    const base = kind === "tag"
+      ? (on ? {state: "ok", text: `${nTags} ${nTags === 1 ? "תג" : "תגים"}`} : {state: "off", text: "אין תג"})
+      : !on ? {state: "off", text: "לא במשקל"} : diffN ? {state: "bad", text: diffN === 1 ? "שדה אחד שונה מהכרטיס" : `${diffN} שדות שונים מהכרטיס`} : {state: "ok", text: "כמו בכרטיס"};
+    if (!w || w.want == null) return Object.assign(base, {why: ""});
+    if (w.want && on) return Object.assign(base, {why: w.why});
+    if (!w.want && !on) return {state: "off", text: base.text, why: w.why};
+    if (!w.want && on) return {state: "warn", text: `${kind === "tag" ? "על תג" : where} אבל לא אמור להיות`, why: w.why};
+    // צריך ולא נמצא. בתגים: הפריט נשלח לשרת התגים לפי הקבוצה, ותג על המדף הוא שיוך נפרד – לא פער
+    if (kind === "tag") return {state: "off", text: "נשלח לשרת התגים, אין תג", why: w.why};
+    if (w.unsure) return {state: "off", text: "לא במשקל", why: "לא ידוע אם פעיל"};
+    return {state: "warn", text: "אמור להיות במשקל ולא נמצא", why: w.why};
+  }
+  /** משבצת אתר מ-site_product_get / שורה של site_catalog_view */
+  function siteCell(r) {
+    if (!r) return {state: "none", text: "", why: ""};
+    if (!r.on_site && !r.status) return {state: "off", text: "לא באתר", why: ""};
+    const st = r.status || "";
+    return st === "active" ? {state: "ok", text: "מוצג באתר", why: ""}
+      : {state: "off", text: {draft: "מוסתר באתר", out_of_stock: "אזל באתר", discontinued: "הופסק באתר", archived: "בארכיון באתר"}[st] || st, why: ""};
+  }
+
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
     card: {NUTRITION, GROUND_PREP, fatApplies, ovrHe, normRules, CARD_FIELDS, FIELD_TAB, TABS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal,
-      machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView}};
+      machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView, wantOn, destCell, siteCell}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -827,10 +870,77 @@
     return DEV;
   }
 
+  /* ---------- מסך ריכוז "מה נשלח לאן" (#products:where) – שלב א, תצוגה בלבד ----------
+     שורה לכל פריט, עמודה לכל יעד. אתר – קריאה אחת לכל החנות (site_catalog_view, 0391); בלי הרשאה / בלי הפונקציה – בלי עמודה. */
+  let WHERE_F = {gaps: true, dest: "", group: "", q: ""};
+  async function viewWhere() {
+    const v = $("#v");
+    v.innerHTML = `<p class="pcx-back"><a href="#products" class="link">← כל המוצרים</a></p><h2>מה נשלח לאן</h2><div class="empty">טוען…</div>`;
+    const all = await loadProducts();
+    const dev = await loadDev().catch(() => ({snaps: {}, pk: {}, tags: null, meta: {}}));
+    const meta = dev.meta || {}, fixed = (dev.tags && dev.tags.fixed_prefixes) || [];
+    const scales = Object.keys(dev.snaps).length ? Object.keys(dev.snaps).sort() : (meta.scales || []);
+    const packers = Object.keys(dev.pk).length ? Object.keys(dev.pk).sort() : (meta.packers || []);
+    const onSc = {}, onPk = {}, nTag = {};
+    scales.forEach(m => { onSc[m] = new Set(((dev.snaps[m] || {}).products || []).map(r => String(r[0]))); });
+    packers.forEach(m => { onPk[m] = new Set(((dev.pk[m] || {}).items || []).map(i => C.itemKey(i, fixed)).filter(Boolean)); });
+    Object.values((dev.tags && dev.tags.tagmap) || {}).forEach(i => { if (i) nTag[String(i)] = (nTag[String(i)] || 0) + 1; });
+    let site = null;
+    try {
+      const {data, error} = await sb.rpc("site_catalog_view", {p_store: STORE.id});
+      if (!error && data && Array.isArray(data.rows)) { site = {}; data.rows.forEach(r => { if (r.plu != null && (!site[String(r.plu)] || r.status === "active")) site[String(r.plu)] = r; }); }
+    } catch (e) { /* בלי עמודת אתר */ }
+    const esl = meta.esl_device || "esl";
+    const D = scales.map(m => ({k: "s" + m, he: m, kind: "scale", m})).concat(packers.map(m => ({k: "p" + m, he: m, kind: "packer", m})),
+      [{k: "tag", he: "תגים", kind: "tag"}], site ? [{k: "site", he: "אתר", kind: "site"}] : []);
+    const rowOf = p => {
+      const k = String(p.plu), c = {};
+      D.forEach(d => {
+        if (d.kind === "scale") c[d.k] = C.destCell(C.wantOn(p, meta, d.m), onSc[d.m].has(k), 0, "scale");
+        else if (d.kind === "packer") c[d.k] = onPk[d.m].has(k) ? {state: "ok", text: "במכונה", why: "לפי מה שבמכונה"} : {state: "off", text: "לא במכונה", why: ""};
+        else if (d.kind === "tag") c[d.k] = C.destCell(C.wantOn(p, meta, esl), !!nTag[k], 0, "tag", nTag[k] || 0);
+        else c[d.k] = C.siteCell(site[k] ? {on_site: true, status: site[k].status} : {on_site: false});
+      });
+      return {p, c, warn: D.some(d => c[d.k].state === "warn"), any: D.some(d => c[d.k].state === "ok" || c[d.k].state === "warn")};
+    };
+    const rows = all.map(rowOf).filter(r => r.any || (r.p.store && r.p.store.source !== "pos"));
+    const sum = D.map(d => ({d, ok: rows.filter(r => r.c[d.k].state === "ok").length, no: rows.filter(r => r.c[d.k].state === "off").length, w: rows.filter(r => r.c[d.k].state === "warn").length}));
+    const groups = [...new Set(rows.map(r => (r.p.store || {}).group).filter(g => g != null))].sort((a, b) => a - b);
+    const sym = c => `<span class="pw-c ${c.state}" title="${esc(c.text + (c.why ? " · " + c.why : ""))}">${c.state === "warn" ? "⚠" : c.state === "ok" ? "✓" : "○"}</span>`;
+    v.innerHTML = `<p class="pcx-back"><a href="#products" class="link">← כל המוצרים</a></p><h2>מה נשלח לאן</h2>
+      <p class="mut">תצוגה בלבד. ✓ נשלח · ○ לא נשלח · <b class="pw-w">⚠</b> צריך ולא נמצא, או נמצא ולא צריך. מכונות האריזה – לפי מה שבמכונה.</p>
+      <div class="pw-sum">${sum.map(x => `<div><b>${x.d.kind === "scale" ? "משקל " : x.d.kind === "packer" ? "מכונה " : ""}<span class="num">${esc(x.d.he)}</span></b>
+        <span><span class="num">${x.ok}</span> נשלח · <span class="num">${x.no}</span> לא${x.w ? ` · <b class="pw-w"><span class="num">${x.w}</span> ⚠</b>` : ""}</span></div>`).join("")}</div>
+      ${site ? "" : `<p class="mut pcd-note">עמודת האתר מופיעה רק למי שיש לו מסך המכירות. בכל כרטיס רואים את האתר.</p>`}
+      <div class="pw-f"><label class="pcd-chk"><input type="checkbox" id="pwGaps"${WHERE_F.gaps ? " checked" : ""}> רק פערים</label>
+        <select id="pwDest" aria-label="יעד"><option value="">כל היעדים</option>${D.map(d => `<option value="${d.k}"${WHERE_F.dest === d.k ? " selected" : ""}>${d.kind === "scale" ? "משקל " : d.kind === "packer" ? "מכונה " : ""}${esc(d.he)}</option>`).join("")}</select>
+        <select id="pwGrp" aria-label="קבוצה"><option value="">כל הקבוצות</option>${groups.map(g => `<option value="${g}"${String(WHERE_F.group) === String(g) ? " selected" : ""}>${g}${(meta.groups || {})[String(g)] ? " · " + esc(meta.groups[String(g)]) : ""}</option>`).join("")}</select>
+        <input type="search" id="pwQ" placeholder="חיפוש לפי שם או קוד" value="${esc(WHERE_F.q)}" autocomplete="off"></div>
+      <p class="mut" id="pwN"></p>
+      <div class="pcx-tw"><table class="pcd-wt pw-t"><thead><tr><th>פריט</th>${D.map(d => `<th>${esc(d.he)}</th>`).join("")}</tr></thead><tbody id="pwB"></tbody></table></div>`;
+    const draw = () => {
+      const q = WHERE_F.q.trim();
+      const list = rows.filter(r => (!WHERE_F.gaps || (WHERE_F.dest ? r.c[WHERE_F.dest].state === "warn" : r.warn))
+        && (!WHERE_F.dest || WHERE_F.gaps || r.c[WHERE_F.dest].state !== "off")
+        && (WHERE_F.group === "" || String((r.p.store || {}).group) === String(WHERE_F.group))
+        && (!q || pname(r.p).includes(q) || String(r.p.plu).startsWith(q)));
+      $("#pwN").textContent = `${list.length} פריטים${list.length > 400 ? " · מוצגים 400 הראשונים" : ""}`;
+      $("#pwB").innerHTML = list.slice(0, 400).map(r => `<tr data-plu="${esc(r.p.plu)}"><td><a class="link" href="#products:${esc(r.p.plu)}">${esc(pname(r.p))}</a> <span class="mut num">${esc(r.p.plu)}</span></td>${D.map(d => `<td>${sym(r.c[d.k])}</td>`).join("")}</tr>`).join("")
+        || `<tr><td colspan="${D.length + 1}" class="mut">${WHERE_F.gaps ? "אין פערים" : "לא נמצא"}</td></tr>`;
+      qa("#pwB tr[data-plu]").forEach(tr => tr.onclick = e => { if (!e.target.closest("a")) location.hash = "#products:" + tr.dataset.plu; });
+    };
+    $("#pwGaps").onchange = e => { WHERE_F.gaps = e.target.checked; draw(); };
+    $("#pwDest").onchange = e => { WHERE_F.dest = e.target.value; draw(); };
+    $("#pwGrp").onchange = e => { WHERE_F.group = e.target.value; draw(); };
+    $("#pwQ").oninput = e => { WHERE_F.q = e.target.value; draw(); };
+    draw();
+  }
+
   async function viewProducts(arg) {
+    if (arg === "where") return viewWhere();
     if (arg) return viewCard(arg);
     const v = $("#v");
-    v.innerHTML = `<h2>מוצרים</h2><input type="search" id="pq" placeholder="חיפוש לפי שם, קוד או ברקוד" aria-label="חיפוש" autocomplete="off"><p class="mut" id="pcnt"></p><div class="list" id="ppl"><div class="empty">טוען…</div></div>`;
+    v.innerHTML = `<h2>מוצרים</h2><p><a class="link" href="#products:where">מה נשלח לאן – משקלים, מכונות, תגים ואתר</a></p><input type="search" id="pq" placeholder="חיפוש לפי שם, קוד או ברקוד" aria-label="חיפוש" autocomplete="off"><p class="mut" id="pcnt"></p><div class="list" id="ppl"><div class="empty">טוען…</div></div>`;
     const all = await loadProducts();
     const dev = await loadDev().catch(() => null);
     const onSc = new Set(), onPk = new Set(), onTag = new Set();
@@ -945,12 +1055,13 @@
     const nDiff = m => keysOf(m).reduce((a, k) => a + diffs[k].length, 0);
 
     /* ---- המכשירים במבט אחד ---- */
-    const cell = (label, state, small, tab) => `<button type="button" class="pcx-dev ${state}" data-tab="${tab}"><i aria-hidden="true"></i><b>${label}</b><small>${small}</small></button>`;
-    const cells = scales.map(m => { const on = scH.some(h => h.machine === m), n = nDiff(m);
-      return cell(`משקל <span class="num">${esc(m)}</span>`, !on ? "off" : n ? "bad" : "ok", !on ? "לא במשקל" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : "כמו בכרטיס", "scale"); })
+    /* "לאן נשלח" (שלב א, תצוגה בלבד): נמצא? + צריך להישלח? עם הסיבה. ⚠ ענבר = צריך ולא נמצא / נמצא ולא צריך */
+    const cell = (label, c, tab, id) => `<button type="button" class="pcx-dev ${c.state}" data-tab="${tab}"${id ? ` id="${id}"` : ""}><i aria-hidden="true">${c.state === "warn" ? "⚠" : ""}</i><b>${label}</b><small>${esc(c.text)}</small>${c.why ? `<em>${esc(c.why)}</em>` : ""}</button>`;
+    const cells = scales.map(m => cell(`משקל <span class="num">${esc(m)}</span>`, C.destCell(C.wantOn(p, meta, m), scH.some(h => h.machine === m), nDiff(m), "scale"), "scale"))
       .concat(packers.map(m => { const hs = pkH.filter(h => h.machine === m), n = nDiff(m);
-        return cell(`מכונה <span class="num">${esc(m)}</span>`, !hs.length ? "off" : n ? "bad" : "ok", !hs.length ? "לא במכונה" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : hs.length > 1 ? `${hs.length} פריטים` : "כמו בכרטיס", "packer"); }))
-      .concat([cell("תג", tgH.length ? "ok" : "off", tgH.length ? `${tgH.length} ${tgH.length === 1 ? "תג" : "תגים"}` : "אין תג", "tag")]).join("");
+        return cell(`מכונה <span class="num">${esc(m)}</span>`, {state: !hs.length ? "off" : n ? "bad" : "ok", text: !hs.length ? "לא במכונה" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : hs.length > 1 ? `${hs.length} פריטים` : "כמו בכרטיס", why: "לפי מה שבמכונה"}, "packer"); }))
+      .concat([cell("תגים", C.destCell(C.wantOn(p, meta, meta.esl_device || "esl"), tgH.length > 0, 0, "tag", tgH.length), "tag")])
+      .concat([cell("אתר", {state: "off", text: "…", why: ""}, "site", "pxSiteCell")]).join("");
 
     const chips = [s.kosher, s.storage, s.prep, pos.weighable ? "שקיל" : pos.weighable === false ? "יחידות" : "", s.thawed ? "מופשר" : "",
       s.pack_kind === "block" ? "גוש" : s.pack_kind === "retail" ? "קמעונאי" : "", s.dry_aged ? "יישון יבש" : "", (s.fat_level || (p.cloud || {}).fat_level) && C.fatApplies(s.prep) ? "שומן " + (s.fat_level || p.cloud.fat_level) : ""]
@@ -1129,7 +1240,8 @@
       if (t === "variants") loadVariants(p, meta);
       if (t === "history") loadHistory(p, meta);
     };
-    qa("[data-tab]", v).forEach(b => b.onclick = () => { show(b.dataset.tab); q1(".pcx-tabs", form).scrollIntoView({block: "start", behavior: "smooth"}); });
+    qa("[data-tab]", v).forEach(b => b.onclick = () => { if (b.dataset.tab === "site") { const x = $("#pxSite"); if (x && !x.hidden) x.scrollIntoView({block: "center", behavior: "smooth"}); return; }
+      show(b.dataset.tab); q1(".pcx-tabs", form).scrollIntoView({block: "start", behavior: "smooth"}); });
     qa(".pcx-tab", form).forEach(b => b.onclick = () => show(b.dataset.t));
     qa(".pcx-tab", form).forEach(b => b.onkeydown = e => {          // חצים בין הלשוניות (RTL: ימינה = הקודמת)
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -1271,6 +1383,13 @@
   }
 
   /* ---------- באתר: site_product_get / site_product_set_status (סשן הזמנות האתר, 0391). בלי הפונקציה – השורה לא מוצגת ---------- */
+  function siteCellSet(r) {
+    const b = $("#pxSiteCell"); if (!b) return;
+    if (!r) { b.hidden = true; return; }      // בלי site_product_get – בלי משבצת
+    const c = C.siteCell(r);
+    b.className = "pcx-dev " + c.state;
+    q1("small", b).textContent = c.text;
+  }
   async function loadSite(p, again) {
     const box = $("#pxSite"); if (!box) return;
     let r;
@@ -1278,7 +1397,8 @@
       const {data, error} = await sb.rpc("site_product_get", {p_store: STORE.id, p_plu: Number(p.plu)});
       if (error) throw error;
       r = data;
-    } catch (e) { box.hidden = true; return; }   // הפונקציה עוד לא בענן / אין גישה – בלי שורה
+    } catch (e) { box.hidden = true; siteCellSet(null); return; }   // הפונקציה עוד לא בענן / אין גישה – בלי שורה
+    siteCellSet(r);
     const s = C.siteView(r);
     if (!s || !s.on) { box.hidden = true; return; }   // מוצר שלא באתר – בלי שורה (רוב מוצרי הקופה)
     if (s.img && !PHOTO.main) photoShow(s.img, "מהאתר");   // אין תמונה בקטלוג – תמונת האתר בתיבה שבראש הכרטיס
