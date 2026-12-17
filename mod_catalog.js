@@ -492,7 +492,12 @@
       : r.known === false ? "המלאי לא ידוע" : "";
     const t = r.task, task = !t ? "" : (SITE_STATE[t.state] || t.state || "") + (t.want ? ` (${t.want === "active" ? "להציג" : t.want === "draft" ? "להסתיר" : t.want})` : "") + (t.state === "error" && t.error ? ": " + t.error : "");
     return {on: true, text, state: r.issue && !r.manual ? "bad" : st === "active" ? "ok" : "off", btn, hint, issue: r.issue || null, task, taskState: t ? t.state : "", taskAt: t ? t.at : null,
-      sku: r.sku || "", img: r.image_url || "", have: r.have, known: r.known !== false};
+      sku: r.sku || "", img: r.image_url || "", have: r.have, known: r.known !== false,
+      // "להעלות את התמונה לאתר" (site_product_image_push, 0391): רק כשהשרת אומר שיש תמונה שלנו ששונה מהאתר
+      push: !!(r.can_edit && r.can_push_image),
+      imgTask: r.image_task ? ({new: "התמונה ממתינה לשליחה לאתר", error: "שליחת התמונה לאתר נכשלה", done: "התמונה עודכנה באתר"}[r.image_task.state] || r.image_task.state || "")
+        + (r.image_task.state === "error" && r.image_task.error ? ": " + r.image_task.error : "") : "",
+      imgTaskState: r.image_task ? r.image_task.state : "", imgTaskAt: r.image_task ? r.image_task.at : null};
   }
 
   /* ---------- לאן נשלח – שלב א, תצוגה בלבד (מנהל הכרטיס, אפי 17/12). המפרט: docs "לאן נשלח, שלב א" ----------
@@ -1381,7 +1386,7 @@
       try {
         const PP = await photoLib();
         PP.open({store: STORE.id, tenant: STORE.tenant_id, plu: p.plu, name: pname(p), image_url: mine.main,
-          onDone(url) { if (mine !== PHOTO) return; mine.main = url || null; photoShow(url || null); }});   // null = התמונה הוסרה ("לחזור לתמונה הקודמת"); ההודעה – במסך הצילום
+          onDone(url) { if (mine !== PHOTO) return; mine.main = url || null; photoShow(url || null); loadSite(p, true); }});   // תמונה חדשה → אולי "להעלות את התמונה לאתר"   // null = התמונה הוסרה ("לחזור לתמונה הקודמת"); ההודעה – במסך הצילום
       } catch (e) { toast("מסך הצילום לא נטען. לרענן ולנסות שוב."); }
       b.disabled = false;
     };
@@ -1412,11 +1417,22 @@
         ${s.known && s.have != null ? `<span class="mut">מלאי <span class="num">${esc(String(+(+s.have).toFixed(3)))}</span>${(p.pos || {}).weighable ? " ק״ג" : ""}</span>` : ""}
         ${s.btn ? `<button type="button" class="btn ghost" id="pxSiteBtn" data-to="${s.btn.to}"${s.btn.off ? " disabled" : ""}>${s.btn.he}</button>` : ""}</div>
       ${s.btn && s.btn.off ? `<div class="mut pcx-st">${esc(s.btn.off)}</div>` : ""}
+      ${s.push ? `<div class="pcx-sr"><button type="button" class="btn ghost" id="pxSiteImg">להעלות את התמונה לאתר</button></div>` : ""}
+      ${s.imgTask ? `<div class="mut pcx-st${s.imgTaskState === "error" ? " pcx-bad" : ""}">${esc(s.imgTask)}${s.imgTaskAt ? ` · <span class="num">${when(s.imgTaskAt)}</span>` : ""}</div>` : ""}
       ${s.hint ? `<div class="pcx-sh${s.issue ? " bad" : ""}">${esc(s.hint)}</div>` : ""}
       ${s.task ? `<div class="mut pcx-st${s.taskState === "error" ? " pcx-bad" : ""}">${esc(s.task)}${s.taskAt ? ` · <span class="num">${when(s.taskAt)}</span>` : ""}</div>` : ""}
 `;
     box.hidden = false;
     const b = $("#pxSiteBtn");
+    const ib = $("#pxSiteImg");
+    if (ib) ib.onclick = async () => {
+      if (!confirm(`להעלות את התמונה שבכרטיס של "${pname(p)}" לאתר? היא תחליף את התמונה שבאתר.`)) return;
+      ib.disabled = true;
+      const {data, error} = await sb.rpc("site_product_image_push", {p_store: STORE.id, p_plu: Number(p.plu)});
+      if (error) { ib.disabled = false; return toast(error.code === "42501" ? "רק בעלים או מנהל יכולים לשנות את האתר" : error.message || "התמונה לא נשלחה"); }
+      toast(data && data.write === "off" ? "ממתין: השליחה לאתר כבויה" : "התמונה נשלחה לאתר");
+      loadSite(p, true);
+    };
     if (b && !b.disabled) b.onclick = async () => {
       const show = b.dataset.to === "active";
       if (!confirm(show ? `להציג את "${pname(p)}" באתר?` : `להסתיר את "${pname(p)}" באתר? לקוחות לא יוכלו להזמין אותו.`)) return;
