@@ -179,6 +179,10 @@
 .pcx-dev i{width:10px;height:10px;border-radius:50%;background:var(--ok)}
 .pcx-dev.bad i{background:var(--bad)}.pcx-dev.bad small{color:var(--bad);font-weight:600}
 .pcx-dev.off i{background:transparent;border:1.5px solid var(--ink-2)}.pcx-dev.off{color:var(--ink-2)}
+.pcx-dev em{font-style:normal;font-size:11px;color:var(--ink-2);line-height:1.2}
+.pcx-dev.warn i{background:var(--amber);width:auto;height:auto;min-width:14px;border-radius:2px;font-style:normal;font-size:10px;line-height:14px;color:#111;padding:0 2px}
+.pcx-dev.warn small{color:#8a5d00;font-weight:600}
+.pcx-dev.none{display:none}
 .pcx-dev:hover{background:var(--rule-2)}
 .pcx-dev:focus-visible,.pcx-tab:focus-visible{outline:3px solid var(--amber);outline-offset:-3px}
 .pcx-site{padding:10px 0 2px;border-top:1px solid var(--rule)}
@@ -266,3 +270,15 @@ td.pcx-bad{background:color-mix(in srgb,var(--bad) 8%,transparent);text-decorati
 
 /* רמת שומן על מוצר שאינו טחון (אפי 16/12) */
 .pcx-warn-t{display:block;color:#D22F27;font-size:13px;margin:0 0 4px}
+
+/* מה נשלח לאן (#products:where) – שלב א, תצוגה בלבד */
+.pw-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:0;border:1px solid var(--rule);border-radius:var(--r);margin:10px 0}
+.pw-sum>div{display:grid;gap:2px;padding:8px 10px;border-inline-start:1px solid var(--rule);font-size:13px}
+.pw-sum>div:first-child{border-inline-start:0}
+.pw-w{color:#8a5d00}
+.pw-f{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.pw-f select,.pw-f input[type=search]{min-height:40px;flex:1 1 140px}
+.pw-t td,.pw-t th{text-align:center}.pw-t td:first-child,.pw-t th:first-child{text-align:start}
+.pw-t tbody tr{cursor:pointer}.pw-t tbody tr:hover{background:var(--rule-2)}
+.pw-c{display:inline-block;min-width:20px;font-weight:600}
+.pw-c.ok{color:var(--ok)}.pw-c.off{color:var(--ink-2)}.pw-c.warn{background:var(--amber);color:#111;border-radius:2px;padding:0 3px}.pw-c.none{visibility:hidden}
