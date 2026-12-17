@@ -480,7 +480,12 @@
     if (!r.on_site) return {on: false, text: "לא באתר", state: "off", btn: null, hint: "", task: "", img: ""};
     const st = r.status || "";
     const text = r.status_he || {active: "מוצג באתר", draft: "מוסתר באתר", out_of_stock: "אזל באתר", discontinued: "הופסק באתר", archived: "בארכיון באתר"}[st] || st;
-    const btn = !r.can_edit ? null : st === "active" ? {to: "draft", he: "להסתיר"} : st === "draft" || st === "out_of_stock" ? {to: "active", he: "להציג"} : null;
+    // "להציג" רק אם אנחנו הסתרנו, או שבאתר יש תמונה וקטגוריה (רזי 17/12: כ-4,000 טיוטות הן פריטי קופה בלי תמונה – לא להעלות).
+    // can_show מהשרת כשיהיה; עד אז – רק מה שאנחנו הסתרנו (issue "has" / משימת הסתרה שבוצעה)
+    const weHid = r.issue === "has" || !!(r.task && r.task.want === "draft" && r.task.state === "done");
+    const canShow = r.can_show != null ? !!r.can_show : weHid;
+    const btn = !r.can_edit ? null : st === "active" ? {to: "draft", he: "להסתיר"}
+      : st === "draft" || st === "out_of_stock" ? (canShow ? {to: "active", he: "להציג"} : {to: "active", he: "להציג", off: "באתר אין לזה תמונה וקטגוריה – קודם מוסיפים אותן אצל רזי"}) : null;
     const hint = r.manual ? "מנוהל ידנית באתר – בלי התראות"
       : r.issue === "empty" ? "מוצג באתר ואין מלאי"
       : r.issue === "has" ? "מוסתר באתר ויש מלאי"
@@ -1405,13 +1410,14 @@
     box.innerHTML = `<div class="pcx-sr"><span class="pcx-sd ${s.state}" aria-hidden="true"></span><b>${esc(s.text)}</b>
         ${s.sku && s.sku.replace(/^0+/, "") !== String(p.plu) ? `<span class="mut">מק״ט באתר <span class="num">${esc(s.sku)}</span></span>` : ""}
         ${s.known && s.have != null ? `<span class="mut">מלאי <span class="num">${esc(String(+(+s.have).toFixed(3)))}</span>${(p.pos || {}).weighable ? " ק״ג" : ""}</span>` : ""}
-        ${s.btn ? `<button type="button" class="btn ghost" id="pxSiteBtn" data-to="${s.btn.to}">${s.btn.he}</button>` : ""}</div>
+        ${s.btn ? `<button type="button" class="btn ghost" id="pxSiteBtn" data-to="${s.btn.to}"${s.btn.off ? " disabled" : ""}>${s.btn.he}</button>` : ""}</div>
+      ${s.btn && s.btn.off ? `<div class="mut pcx-st">${esc(s.btn.off)}</div>` : ""}
       ${s.hint ? `<div class="pcx-sh${s.issue ? " bad" : ""}">${esc(s.hint)}</div>` : ""}
       ${s.task ? `<div class="mut pcx-st${s.taskState === "error" ? " pcx-bad" : ""}">${esc(s.task)}${s.taskAt ? ` · <span class="num">${when(s.taskAt)}</span>` : ""}</div>` : ""}
 `;
     box.hidden = false;
     const b = $("#pxSiteBtn");
-    if (b) b.onclick = async () => {
+    if (b && !b.disabled) b.onclick = async () => {
       const show = b.dataset.to === "active";
       if (!confirm(show ? `להציג את "${pname(p)}" באתר?` : `להסתיר את "${pname(p)}" באתר? לקוחות לא יוכלו להזמין אותו.`)) return;
       b.disabled = true;
