@@ -259,8 +259,8 @@
       ${P.filter === "todo" && (emptyIds.length || hasIds.length) ? `<div class="st-act">
           ${emptyIds.length ? `<button class="btn amber" type="button" data-bulk="draft" data-list="empty">${esc(T("להסתיר את כל"))} <span class="num">${emptyIds.length}</span> ${esc(T("שאין להם מלאי"))}</button>` : ""}
           ${hasIds.length ? `<button class="btn" type="button" data-bulk="active" data-list="has">${esc(T("להציג את כל"))} <span class="num">${hasIds.length}</span> ${esc(T("שיש להם מלאי"))}</button>` : ""}</div>` : ""}
-      ${P.filter === "todo" && (x.missing || []).length ? `<div class="st-miss"><b>${esc(T("נארזו השבוע ולא קיימים באתר"))} (<span class="num">${x.missing.length}</span>)</b>
-          <span class="mut">${esc(T("מוסיפים אותם במסך הניהול של האתר; אחרי השליפה הבאה הם יופיעו כאן."))}</span>
+      ${P.filter === "todo" && (x.missing || []).length ? `<div class="st-miss"><b>${esc(T("נארזו השבוע, בקופה ולא נמצאו באתר"))} (<span class="num">${x.missing.length}</span>)</b>
+          <span class="mut">${esc(T("כל מוצר בקופה קיים באתר – כנראה הברקוד או המק״ט באתר שונה מהקופה. לבדוק את המוצר במסך הניהול של האתר."))}</span>
           <ul>${x.missing.map(m => `<li><span class="num">${esc(m.plu)}</span> ${esc(m.name || "")} · ${esc(T("במלאי"))} <span class="num">${esc(m.have)}</span></li>`).join("")}</ul></div>` : ""}
       <div class="st-bulk" ${P.sel.size ? "" : "hidden"}><b class="num">${P.sel.size}</b> ${esc(T("מסומנים"))}
         <button class="btn" type="button" data-bulk="active">${esc(T("להציג"))}</button><button class="btn" type="button" data-bulk="draft">${esc(T("להסתיר"))}</button>
