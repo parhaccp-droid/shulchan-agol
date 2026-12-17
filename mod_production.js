@@ -632,6 +632,7 @@ if (typeof registerModule === "function") (function () {
     if (m.scan || m.thaw) extra.push(cube("#production:my", "list", "מה סרקתי היום", "הסריקות שלי – ומחיקה של טעות"));
     if (m.scan && (m.seas || 0) > 0) extra.push(cube("#production:seas", "season", "תיבול", "פלסטונים שמחכים לתיבול", m.seas, "warn"));
     if (m.scan) extra.push(cube("#production:made", "weigh", "שקילת תוצר", "הכשרה ועיבוד – כמה יצא בסוף"));
+    if (has(m, ["scan", "run", "plan"])) extra.push(cube("#production:lead", "spark", "ייצור לפי רכיב מוביל", "יש כמות מרכיב אחד – כמה לקחת מכל השאר ומאיפה"));
     if (m.boss) extra.push(cube("#production:setup", "gear", "מוצרי הסריקה", "מה עושים עם כל מוצר שמגיע מהספק"));
     $("#v").innerHTML = head("ייצור", false) + `
       ${mgr.length ? `<h3 class="pf-h">ניהול ייצור</h3><div class="cubes pf-cubes">${mgr.join("")}</div>` : ""}
@@ -1551,6 +1552,152 @@ if (typeof registerModule === "function") (function () {
         closeSheet(); toast(`✓ נרשם: ${qn(kg)} ק"ג ${x.name}${r && r.yield_pct != null ? ` (${qn(r.yield_pct)}%)` : ""}`); madeScreen(); }
       catch (e) { btn.disabled = false; toast(e.message); }
     };
+  }
+
+  /* ===================== ייצור לפי רכיב מוביל (0149q, אפי 17/12) =====================
+     בוחרים מוצר ורכיב מוביל, מזינים כמה ק"ג יש ממנו → שאר הרכיבים לפי היחס במתכון (= אחוז המנה בלי חישוב).
+     לכל רכיב: מאיפה לקחת (מה שבמחסן – התוקף הקרוב / הישן קודם). בסיום: נרשם לעקיבות, ומה שנלקח מהמחסן יורד מהמלאי.
+     רכיב שכבר נסרק בסריקת עופות – מסמנים "כבר נסרק" ואז הוא לא יורד שוב. המוצר נכנס למלאי ממדבקות מכונת האריזה, כמו היום. */
+  let LD = null;
+  const ldNum = v => { const x = +String(v == null ? "" : v).replace(/[‎‏\s]/g, "").replace(",", "."); return isFinite(x) ? x : NaN; };
+  const r3 = x => Math.round(x * 1000) / 1000;
+  async function leadScreen(fam) {
+    const H = "ייצור לפי רכיב מוביל";
+    const m = await me();
+    if (!has(m, ["scan", "run", "plan"])) { $("#v").innerHTML = head(H) + `<p class="mut">אין לך הרשאה למסך הזה.</p></div>`; return; }
+    $("#v").innerHTML = head(H) + `<div class="empty">טוען…</div></div>`;
+    let P;
+    try { P = await cached("lead_products", "prod_lead_products", {p_store: STORE.id}, d => { P = d; }); }
+    catch (e) { const s = String(e && e.message || ""); $("#v").innerHTML = head(H) + `<p class="tag-err">${/prod_lead|function|404/i.test(s) ? "המסך הזה עוד לא פעיל" : esc(s)}</p></div>`; return; }
+    const prod = fam && (P.products || []).find(x => x.family_id === fam);
+    if (!prod) return leadPick(P);
+    const parts = prod.parts || [];
+    if (!parts.length) { $("#v").innerHTML = head(H, "#production:lead") + `<p class="mut">אין רכיבים במשקל במתכון של ${esc(prod.name)}.</p></div>`; return; }
+    const loc = lsGet("lead_" + fam, null);
+    const def = [(P.leads || {})[fam], loc && loc.lead].find(id => id && parts.some(p => p.id === id))
+      || parts.reduce((a, p) => (p.q < a.q ? p : a), parts[0]).id;
+    LD = {P, prod, parts, lead: def, kg: "", taken: {}, pick: {}, scanned: {}, src: null, out: "", setDef: false, ref: newRef(), busy: false};
+    leadDraw();
+    const raws = [...new Set(parts.map(p => p.raw_id).filter(Boolean))];
+    if (raws.length) rpc("prod_lead_sources", {p_store: STORE.id, p_raw: raws}).then(s => {
+      if (!LD || LD.prod !== prod) return;
+      LD.src = s || {};
+      parts.forEach(p => { const x = p.raw_id && LD.src[p.raw_id]; if (x && !(x.bal > 0) && LD.scanned[p.id] == null) LD.scanned[p.id] = true; });
+      leadDraw();
+    }).catch(() => { if (LD && LD.prod === prod) { LD.src = {}; LD.srcErr = true; leadDraw(); } });
+  }
+  function leadPick(P) {
+    const H = "ייצור לפי רכיב מוביל";
+    const all = (P.products || []).filter(p => (p.parts || []).length > 1);
+    const draw = q => {
+      const w = String(q || "").trim(), list = all.filter(p => !w || p.name.includes(w) || String(p.plu || "") === w)
+        .sort((a, b) => (a.spices - b.spices) || a.name.localeCompare(b.name, "he"));
+      $("#ld-list").innerHTML = list.length ? list.slice(0, 60).map(p => `<a class="ld-prod" href="#production:lead=${p.family_id}"><b>${esc(p.name)}</b>${p.plu ? ` <span class="num mut">${p.plu}</span>` : ""}
+        <small>${p.parts.map(x => esc(x.name)).join(" · ")}${p.spices ? " · תבלינים" : ""}</small></a>`).join("") : `<div class="empty">לא נמצא מוצר</div>`;
+    };
+    $("#v").innerHTML = head(H) + `<p class="mut">יש לך כמות מרכיב אחד (למשל לבבות שהוכשרו)? בוחרים את המוצר, מזינים כמה ק"ג יש – והמסך מחשב כמה לקחת מכל השאר ומאיפה.</p>
+      <input id="ld-q" class="ld-q" placeholder="חיפוש מוצר – שם או קוד" autocomplete="off">
+      <div id="ld-list"></div>
+      <h3 class="pf-h">הוכן היום</h3><div id="ld-day"><div class="empty">טוען…</div></div></div>`;
+    $("#ld-q").oninput = e => draw(e.target.value);
+    draw("");
+    leadDay();
+  }
+  async function leadDay() {
+    const el = $("#ld-day"); if (!el) return;
+    let r; try { r = await rpc("prod_lead_day", {p_store: STORE.id, p_date: null}); } catch (e) { el.innerHTML = `<p class="mut">${esc(e.message)}</p>`; return; }
+    const runs = r.runs || [];
+    el.innerHTML = runs.length ? runs.map((x, i) => `<div class="pl-item${x.status === "cancelled" ? " ld-x" : ""}"><h3>${esc(x.name)}${x.plu ? ` <small class="num mut">${x.plu}</small>` : ""}${x.status === "cancelled" ? ` <small class="tag-err">בוטל</small>` : ""}</h3>
+        <p class="mut">${dtTxt(x.at)} · ${esc(x.worker || "")} · לפי ${esc(x.lead || "")} <span class="num">${qn(x.lead_kg)}</span> ק"ג · סה"כ <span class="num">${qn(x.total_kg)}</span> ק"ג${x.out_kg ? ` · יצא <span class="num">${qn(x.out_kg)}</span> ק"ג` : ""}</p>
+        <p class="ld-tk">${(x.taken || []).map(t => `${esc(t.name)} <b class="num">${qn(t.kg)}</b>${t.scanned ? " (נסרק)" : t.src ? ` · ${esc(srcTxt(t.src))}` : ""}`).join("<br>")}</p>
+        ${x.status !== "cancelled" && x.mine ? `<div class="pc-b"><button class="btn ghost" data-lx="${i}">ביטול הרישום</button></div>` : ""}</div>`).join("")
+      : `<div class="empty">עוד לא נרשם היום</div>`;
+    $$("[data-lx]").forEach(b => b.onclick = async () => {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "בטוח? המלאי יחזור – לחץ שוב"; return; }
+      try { await rpc("prod_lead_cancel", {p_store: STORE.id, p_id: runs[+b.dataset.lx].id}); toast("✓ בוטל – המלאי חזר"); leadDay(); } catch (e) { toast(e.message); }
+    });
+  }
+  const dTxt = s => { if (!s) return ""; const d = new Date(String(s).length === 10 ? s + "T12:00:00" : s), z = n => String(n).padStart(2, "0"); return `${z(d.getDate())}/${z(d.getMonth() + 1)}`; };
+  function srcTxt(s) {
+    return [s.src === "made" ? `הוכשר ${dTxt(s.got)}` : `התקבל ${dTxt(s.got)}`, s.sup, s.exp ? `תוקף ${dTxt(s.exp)}` : "", s.lot ? `מנה ${s.lot}` : ""].filter(Boolean).join(" · ");
+  }
+  function leadCalc() {
+    const lp = LD.parts.find(p => p.id === LD.lead), k = ldNum(LD.kg), f = lp && k > 0 ? k / lp.q : 0;
+    return {lp, f, pct: Math.round(f * 1000) / 10, total: r3((LD.prod.full_kg || 0) * f), need: p => r3(p.q * f)};
+  }
+  function leadDraw() {
+    const {prod, parts} = LD, C = leadCalc();
+    const H = "ייצור לפי רכיב מוביל";
+    let h = `<div class="ld"><h3 class="ld-name">${esc(prod.name)}${prod.plu ? ` <small class="num mut">${prod.plu}</small>` : ""}</h3>
+      <p class="mut">גרסה <span class="num">${prod.version || ""}</span> · מנה מלאה <span class="num">${qn(prod.full_kg)}</span> ק"ג: ${parts.map(p => `${esc(p.name)} <span class="num">${qn(p.q)}</span>`).join(" · ")}</p>
+      <p class="ld-lbl">הרכיב המוביל – ממה יש כמות קבועה</p>
+      <div class="sc-opts ld-leads">${parts.map(p => `<button data-ll="${esc(p.id)}" class="${p.id === LD.lead ? "on" : ""}"><span>${esc(p.name)}</span></button>`).join("")}</div>
+      <label class="ld-kgl">כמה ק"ג ${esc(C.lp ? C.lp.name : "")} יש?<input id="ld-kg" inputmode="decimal" class="num ld-kg" autocomplete="off" value="${esc(LD.kg)}"></label>
+      ${LD.P.can_default ? `<label class="ld-chk"><input type="checkbox" id="ld-def" ${LD.setDef ? "checked" : ""}> לקבוע את ${esc(C.lp ? C.lp.name : "")} כרכיב המוביל של ${esc(prod.name)}</label>` : ""}
+      <div id="ld-calc">${leadCalcHtml(C)}</div></div>`;
+    $("#v").innerHTML = head(H, "#production:lead") + h + `</div>`;
+    qDraw();
+    $$("[data-ll]").forEach(b => b.onclick = () => { LD.lead = b.dataset.ll; LD.taken = {}; leadDraw(); });
+    $("#ld-kg").oninput = e => { LD.kg = e.target.value; LD.taken = {}; $("#ld-calc").innerHTML = leadCalcHtml(leadCalc()); leadBind(); };
+    const df = $("#ld-def"); if (df) df.onchange = () => { LD.setDef = df.checked; };
+    leadBind();
+  }
+  function leadCalcHtml(C) {
+    if (!(C.f > 0)) return `<div class="empty">מזינים כמה ק"ג יש מהרכיב המוביל – ואז רואים כמה לקחת מכל השאר</div>`;
+    const S = LD.src;
+    let h = `<div class="bt-pct"><span>סה"כ תערובת <b class="num">${qn(C.total)} ק"ג</b></span><span>אחוז המנה <b class="num">${qn(C.pct)}%</b></span></div>`;
+    h += LD.parts.map(p => {
+      const need = C.need(p), x = p.raw_id && S ? S[p.raw_id] : null, lots = x ? x.lots || [] : [];
+      const pk = LD.pick[p.id] != null ? LD.pick[p.id] : 0, sc = !!LD.scanned[p.id];
+      const val = LD.taken[p.id] != null ? LD.taken[p.id] : qn(need);
+      let src = "";
+      if (!p.raw_id) src = `<p class="mut">הרכיב לא מקושר לחומר גלם – לא יורד מהמלאי (נרשם לעקיבות)</p>`;
+      else if (!S) src = `<p class="mut">בודק מה יש במחסן…</p>`;
+      else if (LD.srcErr) src = `<p class="mut">אין חיבור – לא רואים עכשיו מה במחסן</p>`;
+      else if (!lots.length) src = `<p class="ld-none">לפי המערכת אין ${esc(p.raw || p.name)} במחסן${x && x.bal < 0 ? " (נסרק כבר לעבודה)" : ""}</p>`;
+      else src = `<p class="ld-lbl">מאיפה לקחת${x && x.bal != null ? ` · במחסן <span class="num">${qn(x.bal)}</span> ק"ג` : ""}</p>
+        <div class="ld-lots">${lots.slice(0, 4).map((l, j) => `<button data-lp="${esc(p.id)}" data-j="${j}" class="${j === pk && !sc ? "on" : ""}"><b>${j === 0 ? "קודם את זה · " : ""}${esc(srcTxt(l))}</b><small>נשאר בערך <span class="num">${qn(l.kg)}</span> ק"ג${l.doc ? ` · ${esc(l.doc)}` : ""}</small></button>`).join("")}</div>`;
+      return `<div class="pl-item ld-part${p.id === LD.lead ? " ld-lead" : ""}"><h3>${esc(p.name)}${p.id === LD.lead ? ` <small class="mut">(מוביל)</small>` : ""} <span class="ld-need num">${qn(need)} ק"ג</span></h3>
+        ${src}
+        <div class="ld-row"><label>לקחתי (ק"ג)<input data-tk="${esc(p.id)}" inputmode="decimal" class="num" value="${esc(val)}"></label>
+          ${p.raw_id ? `<label class="ld-chk"><input type="checkbox" data-sc="${esc(p.id)}" ${sc ? "checked" : ""}> כבר נסרק בסריקת עופות (לא להוריד שוב מהמלאי)</label>` : ""}</div></div>`;
+    }).join("");
+    h += `<label class="ld-kgl">משקל התערובת בסוף (לא חובה)<input id="ld-out" inputmode="decimal" class="num" value="${esc(LD.out)}"></label>
+      <button class="btn amber mob-big" id="ld-save">סיום – לרשום ולהוריד מהמלאי</button>
+      <p class="mut">המוצר עצמו נכנס למלאי כמו היום – ממדבקות מכונת האריזה.</p>`;
+    return h;
+  }
+  function leadBind() {
+    $$("[data-lp]").forEach(b => b.onclick = () => { LD.pick[b.dataset.lp] = +b.dataset.j; LD.scanned[b.dataset.lp] = false; $("#ld-calc").innerHTML = leadCalcHtml(leadCalc()); leadBind(); });
+    $$("[data-tk]").forEach(i => i.oninput = () => { LD.taken[i.dataset.tk] = i.value; });
+    $$("[data-sc]").forEach(i => i.onchange = () => { LD.scanned[i.dataset.sc] = i.checked; $("#ld-calc").innerHTML = leadCalcHtml(leadCalc()); leadBind(); });
+    const o = $("#ld-out"); if (o) o.oninput = () => { LD.out = o.value; };
+    const s = $("#ld-save"); if (s) s.onclick = leadSave;
+  }
+  async function leadSave() {
+    if (LD.busy) return;
+    const C = leadCalc(); if (!(C.f > 0)) return toast("להזין כמה ק\"ג יש מהרכיב המוביל");
+    const taken = [];
+    for (const p of LD.parts) {
+      const raw = LD.taken[p.id] != null ? LD.taken[p.id] : C.need(p), v = String(raw).trim() === "" ? 0 : ldNum(raw);
+      if (!(v >= 0) || v > 2000) return toast(`משקל לא תקין ב${p.name}`);
+      if (!v) continue;
+      const lots = p.raw_id && LD.src && LD.src[p.raw_id] ? LD.src[p.raw_id].lots || [] : [];
+      const l = !LD.scanned[p.id] && lots.length ? lots[LD.pick[p.id] || 0] : null;
+      taken.push({id: p.id, kg: v, scanned: !!LD.scanned[p.id], src: l ? {key: l.key, got: l.got, exp: l.exp, lot: l.lot, sup: l.sup, src: l.src} : null});
+    }
+    if (!taken.length) return toast("לא נרשם אף רכיב");
+    const out = String(LD.out).trim() === "" ? null : ldNum(LD.out);
+    if (out != null && !(out > 0)) return toast("משקל התערובת לא תקין");
+    const args = {p_store: STORE.id, p: {client_id: LD.ref, family_id: LD.prod.family_id, lead_id: LD.lead, lead_kg: ldNum(LD.kg), out_kg: out, set_default: LD.setDef, taken}};
+    lsSet("lead_" + LD.prod.family_id, {lead: LD.lead});
+    LD.busy = true; const b = $("#ld-save"); if (b) b.disabled = true;
+    try { await rpc("prod_lead_save", args); toast(`✓ נרשם: ${LD.prod.name} ${qn(C.total)} ק"ג`); }
+    catch (e) {
+      if (/Failed to fetch|NetworkError|network/i.test(e.message)) { bg("prod_lead_save", args, `ייצור לפי רכיב מוביל – ${LD.prod.name}`); toast("נשמר בטלפון – יישלח כשיהיה חיבור"); }
+      else { LD.busy = false; if (b) b.disabled = false; return toast(e.message); }
+    }
+    LD = null; localStorage.removeItem(LSK("c_lead_products")); location.hash = "#production:lead";
   }
 
   async function seasScreen() {
@@ -2663,6 +2810,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "seas") return seasScreen();
       if (k === "wip") return wipSeasScreen();
       if (k === "made") return madeScreen();
+      if (k === "lead") return leadScreen(v);
       if (k === "id") return idScreen();
       if (k === "setup") return setupScreen();
       if (k === "td") return td();
