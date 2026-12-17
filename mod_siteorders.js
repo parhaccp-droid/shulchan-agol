@@ -238,7 +238,7 @@
       && (!ql || String(r.name || "").toLowerCase().includes(ql) || String(r.site_name || "").toLowerCase().includes(ql) || String(r.sku).includes(ql)));
     const tabs = [["todo", "לטיפול"], ["active", "מוצגים"], ["hidden", "מוסתרים"], ["manual", "ידני / לא ידוע"], ["all", "הכול"]];
     const last = x.last_ok ? new Date(x.last_ok).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) : "";
-    const emptyIds = rows.filter(r => r.issue === "empty").map(r => r.sku), hasIds = rows.filter(r => r.issue === "has").map(r => r.sku);
+    const emptyIds = rows.filter(r => r.issue === "empty").map(r => r.sku), hasIds = rows.filter(r => r.issue === "has" && r.can_show !== false).map(r => r.sku);
     v.innerHTML = `<p><a href="#siteorders">‹ ${esc(T("הזמנות מהאתר"))}</a></p>
       <h2>${esc(T("מוצרים באתר"))}</h2>
       <p class="st-mode">
@@ -274,6 +274,9 @@
             ${taskTxt(r.task, x.write)}</div>
           <div class="st-pb">${r.status === "active"
               ? `<button class="btn" type="button" data-one="draft" data-s="${esc(r.sku)}">${esc(T("להסתיר"))}</button>`
+              : r.can_show === false
+              ? `<button class="btn" type="button" disabled title="${esc(T("באתר אין לזה תמונה וקטגוריה – קודם מוסיפים אותן במסך הניהול של האתר"))}">${esc(T("להציג"))}</button>
+                 <span class="mut">${esc(T("אין באתר תמונה וקטגוריה"))}</span>`
               : `<button class="btn" type="button" data-one="active" data-s="${esc(r.sku)}">${esc(T("להציג"))}</button>`}
             ${r.plu != null ? `<button class="linkbtn" type="button" data-mode="${r.manual ? "auto" : "manual"}" data-s="${esc(r.sku)}">${esc(T(r.manual ? "לפי המלאי" : "רק ידני"))}</button>` : ""}</div>
         </div>`).join("")}</div>`
