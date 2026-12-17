@@ -833,6 +833,7 @@ if (typeof registerModule === "function") (() => {
       try { HOME = await rpc("carton_home", {p_store: S()}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
       ensureBlock(); flushQueue(); loadImages().then(() => { const q = $("#crt-q"); if (!F && $("#crt-main") && !(q && q.value)) drawMain(); });
     }
+    qwLoad().then(h => { const q = $("#crt-q"); if (h && h.open && !F && $("#crt-main") && !$(".crt-qopen") && !(q && q.value)) drawMain(); });
     if (plu) {
       let info; try { info = await rpc("carton_product", {p_store: S(), p_plu: +plu, p_plan: plan || null}); } catch (e) { v.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
       const rg = await regTexts(+plu); info.reg = rg.texts; info.notes = rg.notes; info.name2 = rg.name2;
@@ -1013,6 +1014,7 @@ if (typeof registerModule === "function") (() => {
     inp.oninput = () => { if (!/^\d+$/.test(inp.value.trim()) && inp.value.trim().length >= 2) search(inp.value.trim()); };
     box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
+    if (qwOpen()) box.insertAdjacentHTML("afterbegin", qwTile());          // 0231: פירוק רבע פתוח – למעלה
     askSay(() => { const q2 = $("#crt-q"); if (!F && $("#crt-main") && !(q2 && q2.value)) drawMain(); });
   }
   /* סוג הווריאציה (אפי 15/12): "תפזורת · כ־230 גרם מנה" / "מגש 4 יח׳ · כ־230 גרם מנה" – מ-recipe_variants (0215) */
@@ -1581,11 +1583,245 @@ if (typeof registerModule === "function") (() => {
   }
 
   /* =================================================================================
+     פירוק רבעים בעמדה (0231, אפי 17/12): נתחים שלא נשקלים במכונת האריזה. כל הנתחים; טרי.
+     המדבקה – זהה למדבקת מכונת האריזה (הסוכן מצייר את הפורמט של הפריט ב-012, qw_label) + פרטי הרבע במקום פנוי:
+     שחיטת …, מספר ותאריך שחיטה, משחטה, ספק, הרבע. פריט שלא במכונה / סוכן ישן / כשרות הרבע שונה מהכרטיס →
+     מדבקה של העמדה (אותם פרטים, ברקוד שקיל של הקופה, הכשרות של הרבע).
+     ================================================================================= */
+  const QW = {home: null, plu: null, name: null, tare: 0, off: null, busy: false};
+  async function qwLoad() { try { QW.home = await rpc("qw_home", {p_store: S()}); } catch (e) { QW.home = null; } return QW.home; }
+  const qwOpen = () => QW.home && QW.home.open;
+  function qwTile() {
+    const o = qwOpen(); if (!o) return "";
+    return `<a class="crt-qopen" href="#carton:q"><b>${esc(T("פירוק פתוח"))}: <span data-noi18n>${esc(o.part)}</span></b>
+      <span class="mut">${esc(o.supplier || "")}${o.slaughter_no ? " · " + esc(T("שחיטה")) + " " + esc(o.slaughter_no) : ""} · ${esc(T("לשקול נתחים מהרבע"))}</span></a>`;
+  }
+  const shechitaText = s => !s ? "" : /^(שחיטת|בד"ץ|בד״ץ|רבנות|הרבנות)/.test(s) ? s : "שחיטת " + s;
+  function qwInfoLines(o) {                          // על המדבקה – תמיד בעברית
+    return [shechitaText(o.shechita), o.slaughter_no ? "מס' שחיטה " + o.slaughter_no : "", o.slaughter_date ? "ת. שחיטה " + dmy(o.slaughter_date) : "",
+            o.slaughterhouse ? "משחטה: " + o.slaughterhouse : "", o.supplier ? "ספק: " + o.supplier : "", o.part ? "מקור: " + o.part : ""].filter(Boolean);
+  }
+  async function qwView() {
+    const v = $("#v");
+    if (QW.off) { QW.off(); QW.off = null; }
+    v.innerHTML = `<p class="state wait">${esc(T("טוען…"))}</p>`;
+    await qwLoad();
+    const o = qwOpen();
+    if (!o) { v.innerHTML = `<div class="crt"><a class="link" href="#carton">${esc(T("← העמדה"))}</a><p class="state wait">${esc(T("אין פירוק פתוח. פותחים פירוק במסך הייצור (פירוק רבעים)."))}</p></div>`; return; }
+    v.innerHTML = `<div class="crt crt-q"><div class="crt-prod"><a class="link" href="#carton">${esc(T("← העמדה"))}</a>
+        <h2>${esc(T("פירוק"))}: <span data-noi18n>${esc(o.part)}</span></h2><div id="crt-qinfo"></div></div>
+      <div id="crt-qw"></div>
+      <form id="crt-qf" class="crt-search"><input id="crt-qq" autocomplete="off" placeholder="${esc(T("איזה נתח? שם או קוד"))}"><button class="btn">${esc(T("חפש"))}</button></form>
+      <div id="crt-qres"></div><div id="crt-qlist"></div></div>`;
+    qwInfo(); qwList();
+    const inp = $("#crt-qq"); setTimeout(() => inp.focus(), 50);
+    const go = () => qwSearch(inp.value.trim());
+    inp.oninput = () => { if (inp.value.trim().length >= 2 || /^\d+$/.test(inp.value.trim())) go(); };
+    $("#crt-qf").onsubmit = e => { e.preventDefault(); go(); };
+    applyLang();
+  }
+  function qwInfo() {
+    const o = qwOpen(), box = $("#crt-qinfo"); if (!o || !box) return;
+    const f = [o.supplier, o.slaughter_no ? T("שחיטה") + " " + o.slaughter_no : "", o.slaughter_date ? T("ת. שחיטה") + " " + dmy(o.slaughter_date) : "",
+               o.slaughterhouse ? T("משחטה") + ": " + o.slaughterhouse : "", o.kosher || "", shechitaText(o.shechita)].filter(Boolean);
+    box.innerHTML = `<p class="crt-qfacts" data-noi18n>${f.map(esc).join(" · ")}</p>
+      ${!o.kosher || !o.shechita ? `<p class="state wait">${esc(T("חסרים פרטי כשרות לרבע – כדאי למלא לפני השקילה"))}</p>` : ""}
+      <button class="btn ghost" id="crt-qed">${esc(T("פרטי הרבע למדבקה"))}</button><div id="crt-qedb"></div>`;
+    $("#crt-qed").onclick = qwEdit;
+  }
+  function qwEdit() {
+    const o = qwOpen(), box = $("#crt-qedb"); if (!o || !box) return;
+    const opt = (v, cur) => `<option ${v === (cur || "") ? "selected" : ""}>${esc(v)}</option>`;
+    box.innerHTML = `<div class="card crt-qed">
+      <label>${esc(T("כשרות"))}<select id="qe-k">${opt("", o.kosher)}${opt("חלק", o.kosher)}${opt("כשר", o.kosher)}</select></label>
+      <label>${esc(T("שחיטה (עטרה, מחפוד…)"))}<input id="qe-s" list="qe-sl" value="${esc(o.shechita || "")}" autocomplete="off">
+        <datalist id="qe-sl"><option>עטרה</option><option>מחפוד</option><option>הרבנות לכשרות ארצית</option><option>בד"ץ</option></datalist></label>
+      <label>${esc(T("משחטה"))}<input id="qe-h" value="${esc(o.slaughterhouse || "")}" autocomplete="off"></label>
+      <label>${esc(T("מספר שחיטה"))}<input id="qe-n" value="${esc(o.slaughter_no || "")}" autocomplete="off"></label>
+      <label>${esc(T("תאריך שחיטה"))}<input id="qe-d" type="date" value="${esc(o.slaughter_date || "")}"></label>
+      ${o.kosher_note ? `<p class="mut sm" data-noi18n>${esc(T("מהקבלה"))}: ${esc(o.kosher_note)}</p>` : ""}
+      <div class="crt-obtns"><button class="btn amber" id="qe-ok">${esc(T("שמור"))}</button><button class="btn ghost" id="qe-x">${esc(T("ביטול"))}</button></div></div>`;
+    $("#qe-x").onclick = () => { box.innerHTML = ""; };
+    $("#qe-ok").onclick = async () => {
+      try {
+        const r = await rpc("qw_set_info", {p_store: S(), p_quarter: o.quarter_id, p: {kosher: $("#qe-k").value, shechita: $("#qe-s").value,
+          slaughterhouse: $("#qe-h").value, slaughter_no: $("#qe-n").value, slaughter_date: $("#qe-d").value || null}});
+        QW.home.open = Object.assign({}, QW.home.open, r); box.innerHTML = ""; qwInfo(); say(T("נשמר"));
+      } catch (e) { say(e.message); }
+    };
+  }
+  async function qwSearch(q) {
+    const res = $("#crt-qres"); if (!res) return;
+    if (!q) { res.innerHTML = ""; return; }
+    const words = q.split(/\s+/).filter(Boolean);
+    const hits = (await products()).filter(p => p.meat !== false && words.every(w => (p.name || "").includes(w) || String(p.plu).startsWith(w))).slice(0, 12);
+    res.innerHTML = hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-qp="${p.plu}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b><span class="num mut">${p.plu}</span></button>`).join("")}</div>`
+      : `<p class="mut">${esc(T("לא נמצא – לנסות חלק מהשם או את הקוד"))}</p>`;
+    $$("#crt-qres [data-qp]").forEach(b => b.onclick = () => { const p = hits.find(x => String(x.plu) === b.dataset.qp); qwWeigh(p); });
+  }
+  function qwWeigh(p) {
+    const box = $("#crt-qw"); if (!box || !p) return;
+    if (QW.off) { QW.off(); QW.off = null; }
+    QW.plu = p.plu; QW.name = p.name; QW.tare = 0;
+    $("#crt-qres").innerHTML = ""; $("#crt-qq").value = "";
+    box.innerHTML = `<div class="card crt-thwc"><div class="crt-oh"><b data-noi18n>${esc(p.name)}</b><span class="num mut">${p.plu}</span></div>
+      ${scaleHtml(true)}
+      <div class="crt-row"><button class="btn" id="crt-thtare" data-key="0">${esc(T("טרה (מגש / שקית ריקה)"))}</button>
+        <input id="crt-qman" class="num crt-kg" inputmode="decimal" placeholder="${esc(T("או להקליד ק\"ג"))}"></div>
+      <div class="crt-obtns"><button class="btn amber huge" id="crt-thws" data-key="Enter" disabled>${esc(T("שקילה והדפסה"))}</button><button class="btn ghost" id="crt-qx">${esc(T("נתח אחר"))}</button></div>
+      <p id="crt-qmsg" class="mut"></p></div>`;
+    const net = g => Math.max(0, g - QW.tare);
+    const btn = $("#crt-thws"), man = $("#crt-qman");
+    const state = () => { const mv = parseFloat((man.value || "").replace(",", "."));
+      btn.disabled = QW.busy || !(mv > 0 || (SC.live() && SC.stable && net(SC.g) > 0)); };
+    QW.off = bindScale(box, net, state);
+    man.oninput = state;
+    $("#crt-thtare").onclick = () => { if (!SC.live() || !SC.stable) return say(T("צריך משקל יציב")); QW.tare = SC.g; state(); };
+    $("#crt-qx").onclick = () => { if (QW.off) { QW.off(); QW.off = null; } box.innerHTML = ""; $("#crt-qq").focus(); };
+    btn.onclick = async () => {
+      const mv = parseFloat((man.value || "").replace(",", "."));
+      const kg = mv > 0 ? mv : Math.round(net(SC.g)) / 1000;
+      if (!(kg > 0) || QW.busy) return;
+      QW.busy = true; state();
+      const cid = uuid();
+      try {
+        const args = {quarter_id: qwOpen().quarter_id, plu: p.plu, kg, tare_g: QW.tare ? Math.round(QW.tare) : null, client_id: cid, station: station()};
+        let r = await rpc("qw_weigh", {p_store: S(), p: args});
+        if (r.need_confirm) {
+          if (!confirm(T("הכשרות של הרבע ({0}) שונה מהכשרות בכרטיס של {1} ({2}). להדפיס לפי הרבע?", [r.quarter, p.name, r.card]))) { QW.busy = false; state(); return; }
+          r = await rpc("qw_weigh", {p_store: S(), p: Object.assign(args, {confirm_kosher: true})});
+        }
+        $("#crt-qmsg").textContent = T("נשקל {0} ק\"ג – מדפיס…", [kg.toFixed(3)]);
+        man.value = "";
+        const pr = await qwPrint(r.weigh, r.label, r.info);
+        $("#crt-qmsg").textContent = pr === true ? T("הודפס: {0} – {1} ק\"ג", [p.name, kg.toFixed(3)]) : T("נשמר, אבל ההדפסה נכשלה: {0}", [pr]);
+        keyBeep(990);
+        await qwLoad(); qwList();
+      } catch (e) { say(e.message); }
+      QW.busy = false; state();
+    };
+    box.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+  function qwList() {
+    const box = $("#crt-qlist"), h = QW.home; if (!box || !h) return;
+    const W = h.weighs || [];
+    box.innerHTML = W.length ? `<h3>${esc(T("נשקל בעמדה בפירוק הזה"))} (<span class="num">${W.length}</span> · <span class="num">${(+h.sum.kg).toFixed(3)}</span> ${esc(T("ק\"ג"))})</h3>
+      <table class="crt-tbl">${W.map(w => `<tr><td data-noi18n>${esc(w.name || w.plu)}</td><td class="num">${(+w.kg).toFixed(3)}</td>
+        <td class="mut sm">${esc(String(w.at).slice(11, 16))} · ${esc(w.by || "")}</td>
+        <td><button class="btn ghost" data-qr="${w.id}">${esc(T("הדפס שוב"))}</button><button class="btn ghost" data-qc="${w.id}">${esc(T("ביטול"))}</button></td></tr>`).join("")}</table>`
+      : `<p class="mut">${esc(T("עוד לא נשקל כלום בעמדה בפירוק הזה"))}</p>`;
+    $$("#crt-qlist [data-qr]").forEach(b => b.onclick = async () => {
+      const w = W.find(x => String(x.id) === b.dataset.qr);
+      const pr = await qwPrint(w, {name: w.name, kg: +w.kg, total: +w.total, price: w.kg > 0 ? +w.total / +w.kg : null, barcode: w.barcode,
+                                   pack_date: String(w.at).slice(0, 10), kosher: qwOpen().kosher}, qwOpen());
+      if (pr !== true) say(pr);
+    });
+    $$("#crt-qlist [data-qc]").forEach(b => b.onclick = async () => {
+      const why = prompt(T("לבטל את השקילה? המשקל יורד מהמלאי. סיבה:")); if (why === null) return;
+      try { await rpc("qw_cancel", {p_store: S(), p_id: +b.dataset.qc, p_reason: why || null}); await qwLoad(); qwList(); } catch (e) { say(e.message); }
+    });
+  }
+  // הסוכן מצייר את מדבקת המכונה (PNG, 8 נק'/מ"מ). null → מדבקה של העמדה
+  async function qwAgentPng(weighId) {
+    try {
+      const t = await rpc("qw_label", {p_store: S(), p_id: weighId});
+      for (let i = 0; i < 30; i++) {
+        await new Promise(ok => setTimeout(ok, 700));
+        const r = await rpc("qw_label_result", {p_store: S(), p_task: t.id});
+        if (["done", "reported", "failed"].includes(r.state)) return r.result && r.result.print_png_b64 ? r.result : null;
+      }
+    } catch (e) { /* בלי סוכן – מדבקה של העמדה */ }
+    return null;
+  }
+  const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  // המקום הפנוי הגדול במדבקה: רצועה לכל הגובה או פס לכל הרוחב
+  function freeBox(cv) {
+    const W = cv.width, H = cv.height, d = cv.getContext("2d").getImageData(0, 0, W, H).data;
+    const dark = (x, y) => { const o = (y * W + x) * 4; return d[o + 3] > 0 && d[o] < 128; };
+    const col = Array.from({length: W}, (_, x) => { for (let y = 0; y < H; y += 2) if (dark(x, y)) return false; return true; });
+    const row = Array.from({length: H}, (_, y) => { for (let x = 0; x < W; x += 2) if (dark(x, y)) return false; return true; });
+    const run = a => { let b = [0, 0], s = -1; a.forEach((e, i) => { if (e) { if (s < 0) s = i; if (i - s + 1 > b[1] - b[0]) b = [s, i + 1]; } else s = -1; }); return b; };
+    const c = run(col), r = run(row);
+    const cb = {x: c[0], y: 0, w: c[1] - c[0], h: H}, rb = {x: 0, y: r[0], w: W, h: r[1] - r[0]};
+    const best = cb.w * cb.h >= rb.w * rb.h ? cb : rb;
+    return best.w >= 100 && best.h >= 100 ? best : null;       // לפחות ~12 מ"מ
+  }
+  function drawLines(cv, box, lines) {
+    const x = cv.getContext("2d"); x.setTransform(1, 0, 0, 1, 0, 0); const pad = 8, lh0 = Math.min(30, Math.floor((box.h - pad * 2) / Math.max(1, lines.length)));
+    x.fillStyle = "#000"; x.textAlign = "right"; x.textBaseline = "top"; x.direction = "rtl";
+    lines.forEach((t, i) => {
+      let fs = lh0 - 4;
+      do { x.font = `700 ${fs}px "IBM Plex Sans Hebrew", Arial, sans-serif`; } while (x.measureText(t).width > box.w - pad * 2 && --fs > 10);
+      x.fillText(t, box.x + box.w - pad, box.y + pad + i * lh0);
+    });
+  }
+  function ean13Bits(code) {
+    const Lc = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+    const Rc = Lc.map(s => s.replace(/./g, c => c === "0" ? "1" : "0")), Gc = Rc.map(s => s.split("").reverse().join(""));
+    const par = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"][+code[0]];
+    let b = "101"; for (let i = 0; i < 6; i++) b += (par[i] === "L" ? Lc : Gc)[+code[1 + i]];
+    b += "01010"; for (let i = 7; i < 13; i++) b += Rc[+code[i]]; return b + "101";
+  }
+  // המדבקה של העמדה לנתח (99×80, 8 נק'/מ"מ) – כשאין מדבקת מכונה
+  function qwCanvas(L, o) {
+    const cv = document.createElement("canvas"); cv.width = 792; cv.height = 640;
+    const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 792, 640); x.fillStyle = "#000"; x.direction = "rtl"; x.textAlign = "right"; x.textBaseline = "top";
+    const F = (w, s) => (x.font = `${w} ${s}px "IBM Plex Sans Hebrew", Arial, sans-serif`);
+    const fit = (t, w, s, wt = 700) => { do F(wt, s); while (x.measureText(t).width > w && --s > 12); };
+    fit(L.name || "", 760, 64); x.fillText(L.name || "", 776, 16);
+    F(400, 26); x.fillText([STORE.name || "", L.kosher ? "כשרות: " + L.kosher : ""].filter(Boolean).join(" · "), 776, 96);
+    const row = (lbl, val, y) => { F(400, 26); x.fillText(lbl, 776, y); F(700, 40); x.textAlign = "left"; x.fillText(val, 300, y - 6); x.textAlign = "right"; };
+    row("משקל ק\"ג", (+L.kg).toFixed(3), 150);
+    if (L.price) row("מחיר לק\"ג ₪", (+L.price).toFixed(2), 200);
+    if (L.total) row("סה\"כ לתשלום ₪", (+L.total).toFixed(2), 250);
+    F(400, 24); x.fillText(`תאריך אריזה ${dmy(L.pack_date)}${L.use_by ? "   לשימוש עד " + dmy(L.use_by) : ""}`, 776, 310);
+    if (L.storage_text) { fit(L.storage_text, 760, 22, 400); x.fillText(L.storage_text, 776, 342); }
+    drawLines(cv, {x: 300, y: 380, w: 484, h: 250}, qwInfoLines(o));
+    if (L.barcode && /^\d{13}$/.test(L.barcode)) {
+      const bits = ean13Bits(L.barcode), m = 3, bx = 24, by = 400;
+      for (let i = 0; i < bits.length; i++) if (bits[i] === "1") x.fillRect(bx + i * m, by, m, i < 3 || (i >= 45 && i < 50) || i >= 92 ? 170 : 160);
+      F(400, 24); x.textAlign = "center"; x.direction = "ltr"; x.fillText(L.barcode, bx + 95 * m / 2, by + 174);
+    }
+    return cv;
+  }
+  async function printCv(cv, copies = 1) {
+    const c = PR.cfg(), n = Math.max(1, Math.min(9, copies));
+    const out = c.rotate ? rotated(bw(cv), c.rotate) : bw(cv);
+    if (c.mode === "zebra") { try { return await ZB.write(zplCopies(canvasZpl(out), n)); } catch (e) { return e.name === "AbortError" ? T("תוכנת זברה לא ענתה בזמן") : e.message; } }
+    if (c.mode === "net") { try { await SC.netCall("/station/print", {body: {printer: SC.netCfg().printer || null, zpl: zplCopies(canvasZpl(out), n)}, timeout: 15000}); return true; } catch (e) { return e.message; } }
+    const [pw, ph] = c.rotate === 90 || c.rotate === 270 ? [80, 99] : [99, 80];
+    printFrame(pages(`<img src="${out.toDataURL("image/png")}" alt="">`, n), `@page{size:${pw}mm ${ph}mm;margin:0}html,body{margin:0;background:#fff}img{width:${pw}mm;height:${ph}mm;display:block;image-rendering:pixelated}`);
+    return true;
+  }
+  async function qwPrint(w, L, info) {
+    const o = Object.assign({}, qwOpen() || {}, info || {});
+    let cv = null;
+    // כשרות הרבע שונה מהכרטיס – מדבקת המכונה הייתה מציירת את סמל הכרטיס; אז מדבקה של העמדה
+    const kosherSame = !w.kosher_confirmed;
+    if (kosherSame) {
+      const r = await qwAgentPng(w.id);
+      if (r) {
+        const img = await loadImg("data:image/png;base64," + r.print_png_b64);
+        let m = document.createElement("canvas"); m.width = img.naturalWidth; m.height = img.naturalHeight;
+        const mx = m.getContext("2d"); mx.fillStyle = "#fff"; mx.fillRect(0, 0, m.width, m.height); mx.drawImage(img, 0, 0);
+        if (m.height > m.width) m = rotated(m, 90);           // המדבקה במכונה לאורך (הטקסט קורא מלמעלה למטה) – בעמדה לרוחב (99×80)
+        const fb = freeBox(m);
+        if (fb) drawLines(m, fb, qwInfoLines(o)); else say(T("אין מקום פנוי במדבקה לפרטי הרבע"));
+        cv = m;
+      }
+    }
+    if (!cv) cv = qwCanvas(L, o);
+    return printCv(cv, 1);
+  }
+
+  /* =================================================================================
      ניתוב
      ================================================================================= */
   function view(arg) {
     if (typeof camStop === "function") camStop();
+    if (QW.off && arg !== "q") { QW.off(); QW.off = null; }
     const a = arg || "";
+    if (a === "q") return qwView();
     if (a === "out") return outView();
     if (a === "thaw") return thawView();
     if (a === "day") return dayView();
