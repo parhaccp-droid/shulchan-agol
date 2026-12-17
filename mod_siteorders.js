@@ -350,7 +350,7 @@
         <div class="st-kv">
           ${c.phone ? `<span>${esc(T("טלפון"))}</span><a class="num" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : ""}
           ${c.email ? `<span>${esc(T("מייל"))}</span><span>${esc(c.email)}</span>` : ""}
-          ${c.tier ? `<span>${esc(T("דרגה"))}</span><b>${esc(c.tier)}</b>` : ""}
+          ${c.tier ? `<span>${esc(T("דרגה"))}</span><b>${esc(tierHe(c.tier))}</b>` : ""}
           ${c.points != null ? `<span>${esc(T("נקודות"))}</span><b class="num">${esc(c.points)}</b>` : ""}
           ${c.order_count != null ? `<span>${esc(T("הזמנות באתר"))}</span><span class="num">${esc(c.order_count)}</span>` : ""}
           ${c.joined_at ? `<span>${esc(T("הצטרף"))}</span><span class="num">${esc(d(c.joined_at))}</span>` : ""}
@@ -358,101 +358,16 @@
           ${r.money && c.total_spent != null ? `<span>${esc(T("סך קניות באתר"))}</span><span class="num">${esc(money(c.total_spent))}</span>` : ""}
           ${r.money && c.spent_last_year != null ? `<span>${esc(T("בשנה האחרונה"))}</span><span class="num">${esc(money(c.spent_last_year))}</span>` : ""}
         </div>
-        <p class="mut">${esc(T("נקודות ודרגה – מהאתר."))}</p></section>
-      ${c.customer_id != null ? `<section class="st-sec st-pts" id="stPts"></section>` : ""}
+        <p class="mut">${esc(T("נקודות ודרגה – מהאתר. הוספה והורדה של נקודות – בממשק הניהול של האתר (כרטיס לקוח ← עדכון נקודות); מימוש – בקופה או בתשלום באתר."))}</p></section>
       ${ours.length ? `<section class="st-sec"><h3>${esc(T("ההזמנות שלו אצלנו"))} <span class="num">${ours.length}</span></h3>
         <div class="st-orders">${ours.map(o => `<a class="st-ord ${o.cancelled ? "" : o.paid ? "ok" : "wait"}" href="#siteorders:o-${oid(o.order_id)}">
           <b class="num">${esc(o.order_id)}</b><span>${esc(T(o.cancelled ? "בוטלה" : o.paid ? CH[o.channel || "unknown"] : "פתוחה"))} <span class="num">${esc(d(o.at))}</span></span>
           ${dlv(o.delivery)}<span class="mut num">${o.lines} ${esc(T("שורות"))}</span>${o.total != null ? `<span class="num">${esc(money(o.total))}</span>` : ""}</a>`).join("")}</div></section>` : ""}`;
-    if (c.customer_id != null) {
-      CLUB.cust = {id: String(c.customer_id), name: nm, points: c.points != null && isFinite(+c.points) ? Math.round(+c.points) : null};
-      CLUB.form = null; CLUB.key = null;
-      ptsView();
-    }
   }
 
-  // ---------- נקודות במועדון (0392): הוספה / הורדה / מימוש – בעלים בלבד, "ממתין לאתר" עד שיהיה API ----------
-  const CLUB = {cust: null, form: null, key: null};
-  const KIND = {add: "הוספת נקודות", remove: "הורדת נקודות", redeem: "מימוש"};
-  const REASON = {compensation: "פיצוי", gift: "מתנה", birthday: "יום הולדת", fix: "תיקון טעות", other: "אחר", redeem: "מימוש"};
-  const REASONS = {add: ["compensation", "gift", "birthday", "fix", "other"], remove: ["fix", "other"], redeem: ["redeem"]};
-  const MST = {pending: ["ממתין לאתר", "wait"], sent: ["נשלח", "wait"], done: ["עודכן באתר", "ok"], error: ["שגיאה", "bad"], cancelled: ["בוטל", ""]};
-  const newKey = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
-    : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, ch => (ch ^ Math.random() * 16 >> ch / 4).toString(16));
-  const sgn = n => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n);
-
-  async function ptsView() {
-    const box = $("#stPts"), cu = CLUB.cust;
-    if (!box || !cu) return;
-    let L;
-    try { L = await rpc("site_club_moves_list", {p_store: STORE.id, p_customer: cu.id}); }
-    catch (e) { box.innerHTML = `<p class="state bad">${esc(e.message)}</p>`; return; }
-    if (!L || !L.ok || $("#stPts") !== box) return;
-    const pend = +L.pending || 0, moves = L.moves || [];
-    const out = moves.filter(m => m.kind !== "add" && ["pending", "sent", "error"].includes(m.state)).reduce((a, m) => a + m.points, 0);
-    const after = cu.points != null ? cu.points + pend : null;
-    const f = CLUB.form;
-    box.innerHTML = `<h3>${esc(T("נקודות במועדון"))}</h3>
-      <div class="st-kv">
-        <span>${esc(T("באתר עכשיו"))}</span><b class="num">${cu.points != null ? esc(cu.points) : "—"}</b>
-        ${pend ? `<span>${esc(T("ממתין לאתר"))}</span><b class="num">${esc(sgn(pend))}</b>
-                  ${after != null ? `<span>${esc(T("אחרי השליחה"))}</span><b class="num">${esc(after)}</b>` : ""}` : ""}
-      </div>
-      ${L.write !== "on" ? `<p class="mut">${esc(T("האתר עוד לא מאפשר לנו לעדכן נקודות. מה שנרשם כאן נשמר ויישלח לאתר כשהחיבור ייפתח."))}</p>` : ""}
-      ${L.can_edit ? (f ? ptsForm(f, cu, out) : `<div class="st-act">
-          <button type="button" class="btn" data-pk="add">${esc(T("הוספת נקודות"))}</button>
-          <button type="button" class="btn" data-pk="redeem"${cu.points == null ? " disabled" : ""}>${esc(T("מימוש"))}</button>
-          <button type="button" class="btn" data-pk="remove"${cu.points == null ? " disabled" : ""}>${esc(T("הורדת נקודות"))}</button></div>`) : ""}
-      ${moves.length ? `<ul class="st-list st-moves">${moves.map(m => `<li class="${m.state === "cancelled" ? "st-gone" : ""}">
-          <b class="num">${esc(sgn(m.delta))}</b> ${esc(T(KIND[m.kind]))}${m.kind !== "redeem" ? " · " + esc(T(REASON[m.reason] || m.reason)) : ""}${m.note ? " – " + esc(m.note) : ""}
-          <span class="pill st-p ${(MST[m.state] || [])[1] || ""}">${esc(T((MST[m.state] || [m.state])[0]))}</span>
-          <span class="mut"><span class="num">${esc(new Date(m.at).toLocaleString("he-IL", {timeZone: "Asia/Jerusalem", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}))}</span>${m.by ? " · " + esc(m.by) : ""}${m.error ? " · " + esc(m.error) : ""}</span>
-          ${L.can_edit && (m.state === "pending" || m.state === "error") ? `<button type="button" class="btn st-cx" data-cx="${esc(m.id)}">${esc(T("ביטול"))}</button>` : ""}</li>`).join("")}</ul>` : ""}`;
-    box.querySelectorAll("[data-pk]").forEach(b => b.onclick = () => { CLUB.form = {kind: b.dataset.pk}; CLUB.key = newKey(); ptsView(); });
-    box.querySelectorAll("[data-cx]").forEach(b => b.onclick = async () => {
-      if (!confirm(T("לבטל את הפעולה? היא לא תישלח לאתר (נשארת ביומן כ\"בוטל\")."))) return;
-      b.disabled = true;
-      try { await rpc("site_club_cancel", {p_store: STORE.id, p_move: +b.dataset.cx}); } catch (e) { alert(e.message); }
-      ptsView();
-    });
-    const fm = box.querySelector(".st-ptf");
-    if (fm) {
-      fm.querySelector("[data-back]").onclick = () => { CLUB.form = null; ptsView(); };
-      fm.onsubmit = async ev => {
-        ev.preventDefault();
-        const fd = new FormData(fm), kind = f.kind, n = parseInt(fd.get("points"), 10);
-        const reason = kind === "redeem" ? "redeem" : String(fd.get("reason") || ""), note = String(fd.get("note") || "").trim();
-        const msg = fm.querySelector(".st-msg");
-        const say = t => { msg.className = "st-msg state bad"; msg.textContent = t; };
-        if (!(n >= 1)) return say(T("לכתוב מספר נקודות"));
-        if (!reason) return say(T("לבחור סיבה"));
-        if (kind === "redeem" && !note) return say(T("לכתוב מה הלקוח קיבל"));
-        if (reason === "other" && !note) return say(T("בסיבה \"אחר\" – לכתוב פירוט"));
-        if (!confirm(`${T(KIND[kind])}: ${sgn(kind === "add" ? n : -n)} ${T("נקודות ל")}${cu.name || T("חבר המועדון")}?`)) return;
-        fm.querySelector("[type=submit]").disabled = true;
-        try {
-          await rpc("site_club_move", {p_store: STORE.id, p_customer: cu.id, p_name: cu.name || null, p_kind: kind, p_points: n,
-                                       p_reason: reason, p_note: note || null, p_balance: cu.points, p_key: CLUB.key});
-          CLUB.form = null; CLUB.key = null; ptsView();
-        } catch (e) { fm.querySelector("[type=submit]").disabled = false; say(e.message); }
-      };
-    }
-  }
-  function ptsForm(f, cu, out) {
-    const k = f.kind, minus = k !== "add";
-    const left = cu.points != null ? cu.points - out : null;   // מה שאפשר להוריד: היתרה פחות מה שכבר ממתין להורדה (כמו במסד)
-    return `<form class="st-ptf" novalidate><h4>${esc(T(KIND[k]))}</h4>
-      <label>${esc(T("נקודות"))} <input type="number" name="points" min="1" max="${minus && left != null ? Math.max(left, 0) : 100000}" step="1" inputmode="numeric" required></label>
-      ${minus && left != null ? `<span class="mut">${esc(T("אפשר עד"))} <span class="num">${esc(Math.max(left, 0))}</span></span>` : ""}
-      ${k !== "redeem" ? `<label>${esc(T("סיבה"))} <select name="reason" required><option value="">${esc(T("בחירה…"))}</option>
-          ${REASONS[k].map(r => `<option value="${r}">${esc(T(REASON[r]))}</option>`).join("")}</select></label>` : ""}
-      <label class="st-note">${esc(T(k === "redeem" ? "מה הלקוח קיבל" : "פירוט"))} <input type="text" name="note" maxlength="200"
-        placeholder="${esc(T(k === "redeem" ? "למשל: 20 ₪ הנחה" : "לא חובה"))}"></label>
-      ${k === "redeem" ? `<p class="mut">${esc(T("את ההנחה עצמה רושמים בקופה."))}</p>` : ""}
-      <div class="st-act"><button class="btn amber" type="submit">${esc(T("שמירה"))}</button>
-        <button type="button" class="btn" data-back>${esc(T("ביטול"))}</button></div>
-      <p class="st-msg" role="status"></p></form>`;
-  }
+  // דרגה במועדון: ה־API מחזיר באנגלית (רזי 17/12). הנקודות – רק תצוגה; הוספה ומימוש – בממשק הניהול של האתר / בקופה
+  const TIER = {bronze: "המועדון של פר בקר", silver: "לה פמיליה", diamond: "פלטינה"};
+  const tierHe = t => T(TIER[String(t || "").toLowerCase()] || t);
 
   const PICK = {pending: "ממתין", picked: "נלקט", missing: "לא היה", replaced: "הוחלף"};
   // משלוח / איסוף מהאתר: "נקודת איסוף באר שבע · 16/12 19:00 - 20:00"
@@ -460,7 +375,7 @@
   function cust(c) {
     if (!c || !(c.name || c.phone || c.email || c.address || c.note)) return "";
     const tel = c.phone ? `<a class="num" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ""))}">${esc(c.phone)}</a>` : "";
-    return `<p>${esc(T("לקוח"))}: ${[c.name ? `<b>${esc(c.name)}</b>` : "", tel, c.email ? `<span class="mut">${esc(c.email)}</span>` : ""].filter(Boolean).join(" · ")}${c.tier || c.points != null || c.club ? `<br><span class="mut">${esc(T("מועדון"))}: ${esc([c.tier, c.points != null ? c.points + " " + T("נקודות") : "", c.orders ? c.orders + " " + T("הזמנות באתר") : ""].filter(Boolean).join(" · "))}</span>` : ""}${c.address ? `<br><span class="mut">${esc(c.address)}</span>` : ""}${c.note ? `<br><span class="mut">${esc(T("הערה"))}: ${esc(c.note)}</span>` : ""}</p>`;
+    return `<p>${esc(T("לקוח"))}: ${[c.name ? `<b>${esc(c.name)}</b>` : "", tel, c.email ? `<span class="mut">${esc(c.email)}</span>` : ""].filter(Boolean).join(" · ")}${c.tier || c.points != null || c.club ? `<br><span class="mut">${esc(T("מועדון"))}: ${esc([c.tier ? tierHe(c.tier) : "", c.points != null ? c.points + " " + T("נקודות") : "", c.orders ? c.orders + " " + T("הזמנות באתר") : ""].filter(Boolean).join(" · "))}</span>` : ""}${c.address ? `<br><span class="mut">${esc(c.address)}</span>` : ""}${c.note ? `<br><span class="mut">${esc(T("הערה"))}: ${esc(c.note)}</span>` : ""}</p>`;
   }
   function dlv(d) {
     if (!d || !d.type) return "";
