@@ -211,13 +211,16 @@
     {k: "dry_aged", he: "יישון יבש", kind: "bool", src: ["store", "dry_aged"], stage1: true},
     {k: "no_use_by", he: "בלי תוקף – רק יום שחיטה", kind: "bool", src: ["store", "no_use_by"], stage1: true},
     {k: "use_by_override", he: "חריגה מהכלל בתוקף", kind: "override", src: ["store", "use_by_override"], stage1: true, hint: "ריק = לפי הכלל. החריגה מסומנת בכרטיס"},
-    {k: "sentences", he: "משפטים שנבחרו ידנית", kind: "sentences", src: ["store", "sentences"], stage1: true, hint: "בלי בחירה – הכלל קובע"}];
+    {k: "sentences", he: "משפטים שנבחרו ידנית", kind: "sentences", src: ["store", "sentences"], stage1: true, hint: "בלי בחירה – הכלל קובע"},
+    // סעיף 6 (18/12): רק כשהלקוח הדליק בסוכן (catalog_meta.scale_print_details, 1.1.100); בפר בקר כבוי – לא מוצג
+    {k: "print_details_scale", he: "להדפיס במשקל גם ערכים תזונתיים ורכיבים", kind: "bool", src: ["store", "print_details_scale"], needMeta: "scale_print_details", optional: true,
+      hint: "מסומן = המשקל מדפיס את המוצר בפורמט עם ערכים ורכיבים. רק כשסוג המוצר דורש ערכים"}];
   /** באיזו לשונית כל שדה. "top" = הפרטים הראשיים מעל הלשוניות, "marks" = סימונים לכללים (נפתח מתחת לפרטים) */
   const FIELD_TAB = {full_name: "top", group_no: "top", kosher: "top", storage: "top", prep: "top", fat_level: "top",
     thawed: "marks", pack_kind: "marks", species: "marks", cut_class: "marks", has_ground: "marks", dry_aged: "marks",
     use_by_days: "useby", packer_use_by_days: "useby", date_style: "useby", pack_date: "useby", pack_time: "useby", no_use_by: "useby", use_by_override: "useby",
-    tray_id: "tray", storage_text: "text", sentences: "text", ingredients: "ingr", allergens: "ingr", nutrition: "ingr"};
-  const TABS = [["recipe", "מתכון"], ["scale", "מדבקות משקל"], ["packer", "מכונות אריזה"], ["text", "מלל"], ["ingr", "רכיבים ואלרגנים"],
+    tray_id: "tray", storage_text: "text", sentences: "text", ingredients: "ingr", allergens: "ingr", nutrition: "ingr", print_details_scale: "scale"};
+  const TABS = [["recipe", "מתכון"], ["scale", "מדבקות משקל"], ["packer", "מכונות אריזה"], ["carton", "עמדת קרטונים"], ["text", "מלל"], ["ingr", "רכיבים ואלרגנים"],
     ["variants", "וריאציות"], ["tray", "מגש"], ["useby", "תוקף"], ["tag", "תג"], ["history", "היסטוריה"]];
 
   function parseJson(v) {
@@ -339,6 +342,7 @@
     }
     if (where.tags && ks.some(k => (k === "full_name" && where.eslName === "full") || k === "group_no")) out.push({where: `תגים (${where.tags})`, what: "מתעדכנים לבד מהמסד"});
     if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher", "date_style"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
+    if (sc && ks.includes("print_details_scale")) out.push({where: `משקל ${sc}`, what: fields.print_details_scale ? "המוצר יודפס בפורמט עם ערכים ורכיבים (בסבב הבא, גיבוי לפני)" : "המוצר חוזר לפורמט הרגיל, בלי ערכים ורכיבים"});
     if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text", "fat_level"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
     const marks = ["thawed", "pack_kind", "species", "cut_class", "has_ground", "dry_aged", "no_use_by", "use_by_override", "sentences"];
     if (ks.some(k => marks.includes(k))) out.push({where: "מנוע הכללים", what: "התוקף, הכשרות, האחסון והאלרגנים מחושבים מחדש. מה שמשתנה במכשירים – בכרטיס \"מה ישתנה\" נפרד, לפני כל שליחה."});
@@ -543,6 +547,22 @@
     if (w.unsure) return {state: "off", text: "לא במשקל", why: "לא ידוע אם פעיל"};
     return {state: "warn", text: "אמור להיות במשקל ולא נמצא", why: w.why};
   }
+  /** 1.1.99 (שלב ג של מכונות האריזה): הסימון בכרטיס למכונה 012/013 – include = ייפתח, exclude = יימחק, בלי סימון = לא נוגעים.
+      pm = meta של packers_<m> (card_devices = התוכנית של הסבב: create/delete/warn/failed/mode/write_allowed);
+      ovm = meta.overrides[m] אם catalog_meta ישלח גם למכונות (היום – רק משקלים ותגים).
+      → {sup: הסוכן תומך, mark: include|exclude|null, pend: create|delete|"", warn, failed, live} */
+  function packerMark(plu, pm, ovm) {
+    pm = pm || {};
+    if (!("card_devices" in pm)) return {sup: false, mark: null, pend: "", warn: "", failed: "", live: false};
+    const cd = pm.card_devices || {}, k = String(plu), has = l => (l || []).some(x => String(x.plu) === k);
+    const w = (cd.warn || []).find(x => String(x.plu) === k);
+    const f = Object.entries(cd.failed || {}).find(([key]) => key.split(":")[1] === k);
+    let mark = ovm && ovm[k] || null;
+    if (!mark) mark = has(cd.create) ? "include" : has(cd.delete) || has(cd.blocked_delete) ? "exclude"
+      : w ? (/להוספה/.test(w.why) ? "include" : /להסרה/.test(w.why) ? "exclude" : null) : null;
+    return {sup: true, mark, pend: has(cd.create) ? "create" : has(cd.delete) ? "delete" : "", warn: w ? w.why : "",
+      failed: f ? String(f[1]) : "", live: !!cd.write_allowed, mode: cd.mode || ""};
+  }
   /** משבצת אתר מ-site_product_get / שורה של site_catalog_view */
   function siteCell(r) {
     if (!r) return {state: "none", text: "", why: ""};
@@ -552,10 +572,58 @@
       : {state: "off", text: {draft: "מוסתר באתר", out_of_stock: "אזל באתר", discontinued: "הופסק באתר", archived: "בארכיון באתר"}[st] || st, why: ""};
   }
 
+  /* ---------- עמדת שקילת הקרטונים = עוד מכשיר (טבלה סופית 18/12, סעיף 4) ----------
+     מהענן בלבד, דרך הפונקציות של סשן העמדה (0232): card_station_get / card_station_set / card_station_list.
+     station = include | exclude | null (null = לא סומן = לא בעמדה). weighed_30d.n = כמה קרטונים נשקלו ב-30 יום.
+     d = התשובה של card_station_get (או שורה מ-card_station_list), null = הפונקציה עוד לא בענן. → {state, text, why} כמו destCell */
+  const CTN_FIELDS = [
+    {k: "retail_gtin", he: "ברקוד קמעונאי לקרטון", kind: "gtin", hint: "13 ספרות. ריק = קרטון פנימי"},
+    {k: "no_trays", he: "תפזורת – בלי מגשים", kind: "bool"},
+    {k: "use_days", he: "ימי תוקף לקרטון", kind: "int", hint: "ריק = מהכרטיס (מכונת אריזה, אחרת משקלים)"},
+    {k: "tray_tare_g", he: "משקל מגש ריק בעמדה (גרם)", kind: "num", hint: "רק כשאין מגש בכרטיס", noTray: true}];
+  function cartonCell(d) {
+    if (!d) return {state: "off", text: "עוד לא בענן", why: ""};
+    const n = +((d.weighed_30d || {}).n != null ? d.weighed_30d.n : d.weighed_30d_n || 0);
+    const w = n ? `נשקלו ${n} ב־30 יום` : "";
+    if (d.station === "include") return {state: "ok", text: "נארז בעמדה", why: w || "סומן בכרטיס"};
+    if (d.station === "exclude") return n ? {state: "warn", text: "נשקל בעמדה אבל הוסר", why: w} : {state: "off", text: "לא בעמדה", why: "הוסר ידנית"};
+    return n ? {state: "warn", text: "נשקל בעמדה אבל לא סומן", why: w} : {state: "off", text: "לא בעמדה", why: ""};
+  }  /** ערך מהטופס של העמדה → {value} או {error} */
+  function cartonVal(f, raw) {
+    if (f.kind === "bool") return {value: !!raw};
+    const s = String(raw == null ? "" : raw).trim();
+    if (s === "") return {value: null};
+    if (f.kind === "gtin") { const g = s.replace(/\D/g, ""); return g.length === 13 ? {value: g} : {error: "13 ספרות"}; }
+    const n = Number(s);
+    if (f.kind === "int") return Number.isInteger(n) && n >= 0 && n <= 1500 ? {value: n} : {error: "מספר שלם 0–1500"};
+    return Number.isFinite(n) && n >= 0 && n < 100000 ? {value: Math.round(n * 10) / 10} : {error: "מספר לא תקין"};
+  }
+  /** מה ישתנה בעמדה: cp = השורה היום, form = {k: raw}. → {json, changes, errors} */
+  function cartonDiff(cp, form) {
+    const json = {}, changes = [], errors = {}, cur = cp || {};
+    const show = (f, v) => v == null || v === "" ? "—" : f.kind === "bool" ? (v ? "כן" : "לא") : String(v);
+    for (const f of CTN_FIELDS) {
+      if (!(f.k in form)) continue;
+      const nv = cartonVal(f, form[f.k]);
+      if (nv.error) { errors[f.k] = nv.error; continue; }
+      const was = f.kind === "bool" ? !!cur[f.k] : cur[f.k] == null ? null : f.kind === "gtin" ? String(cur[f.k]) : Number(cur[f.k]);
+      if (was === nv.value) continue;
+      json[f.k] = nv.value; changes.push({where: "עמדת קרטונים", field: f.he, from: show(f, was), to: show(f, nv.value)});
+    }
+    return {json, changes, errors};
+  }
+  /** כרטיס חדש (1.1.98: new_cards) – בתהליך ההקמה מתחילים מהמתכון */
+  function isNewCard(p, meta) { return ((meta || {}).new_cards || []).map(Number).includes(Number(p && p.plu)); }
+  /** המעבר לכרטיס המתכון (סעיף 3): מסך המתכונים פותח את המתכון של המוצר, או מתכון חדש עם הקוד, ומחזיר ל-#products:<plu>:recipe */
+  const recipeHash = plu => `#recipes:card=${plu}`;
+  /* ---------- משקלים: להדפיס גם ערכים / רכיבים (סעיף 6) – רק כשהלקוח הדליק את זה בסוכן (בפר בקר כבוי) ---------- */
+  const SC_INFO = {meta: "scale_print_details", field: "print_details_scale"};   // סוכן 1.1.100 (מנהל הכרטיס 18/12)
+
   const L = {AUDIENCE, price, unitLabel, qtyLabel, norm, search, groupByCategory, listItems, listPrice, move, shareUrl, tokenFrom,
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
     card: {NUTRITION, GROUND_PREP, fatApplies, ovrHe, normRules, CARD_FIELDS, FIELD_TAB, TABS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal,
-      machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView, wantOn, destCell, siteCell}};
+      machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView, wantOn, destCell, packerMark, siteCell,
+      CTN_FIELDS, cartonCell, cartonVal, cartonDiff, isNewCard, recipeHash, SC_INFO}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -909,15 +977,21 @@
       const {data, error} = await sb.rpc("site_catalog_view", {p_store: STORE.id});
       if (!error && data && Array.isArray(data.rows)) { site = {}; data.rows.forEach(r => { if (r.plu != null && (!site[String(r.plu)] || r.status === "active")) site[String(r.plu)] = r; }); }
     } catch (e) { /* בלי עמודת אתר */ }
+    let ctn = null;                                            // עמדת הקרטונים (0232): card_station_list – בלי הפונקציה, בלי עמודה
+    try {
+      const {data, error} = await sb.rpc("card_station_list", {p_store: STORE.id});
+      if (!error && Array.isArray(data)) { ctn = {}; data.forEach(r => { if (r.plu != null) ctn[String(r.plu)] = r; }); }
+    } catch (e) { /* בלי עמודת עמדה */ }
     const esl = meta.esl_device || "esl";
     const D = scales.map(m => ({k: "s" + m, he: m, kind: "scale", m})).concat(packers.map(m => ({k: "p" + m, he: m, kind: "packer", m})),
-      [{k: "tag", he: "תגים", kind: "tag"}], site ? [{k: "site", he: "אתר", kind: "site"}] : []);
+      ctn ? [{k: "ctn", he: "עמדה", kind: "ctn"}] : [], [{k: "tag", he: "תגים", kind: "tag"}], site ? [{k: "site", he: "אתר", kind: "site"}] : []);
     const rowOf = p => {
       const k = String(p.plu), c = {};
       D.forEach(d => {
         if (d.kind === "scale") c[d.k] = C.destCell(C.wantOn(p, meta, d.m), onSc[d.m].has(k), 0, "scale");
         else if (d.kind === "packer") c[d.k] = onPk[d.m].has(k) ? {state: "ok", text: "במכונה", why: "לפי מה שבמכונה"} : {state: "off", text: "לא במכונה", why: ""};
         else if (d.kind === "tag") c[d.k] = C.destCell(C.wantOn(p, meta, esl), !!nTag[k], 0, "tag", nTag[k] || 0);
+        else if (d.kind === "ctn") c[d.k] = C.cartonCell(ctn[k] || {station: null});
         else c[d.k] = C.siteCell(site[k] ? {on_site: true, status: site[k].status} : {on_site: false});
       });
       // gap = ⚠, או כרטיס חדש שמחכה לסימון (1.1.98)
@@ -1057,6 +1131,9 @@
     const scales = Object.keys(dev.snaps).length ? Object.keys(dev.snaps).sort() : (meta.scales || []);
     const packers = Object.keys(dev.pk).length ? Object.keys(dev.pk).sort() : (meta.packers || []);
     const ov = meta.overrides || {};
+    // סעיף 3: כרטיס חדש נפתח במתכון (כרטיס → מתכון → חזרה → שמירה). חזרה מהמתכון – גם ללשונית המתכון
+    const back = readBack(p.plu);
+    if (back) CARD_TAB = "recipe"; else if (!tabArg && C.isNewCard(p, meta)) CARD_TAB = "recipe";
     const fmtSrc = {rule: "לפי כלל", group: "לפי הקבוצה", product: "במוצר", default: "ברירת מחדל"}[s.fmt_from] || s.fmt_from || "";
     const diffs = C.deviceDiffs(p, scH, pkH, dev.texts || {});
     const rules = C.rulesOf(p, {});
@@ -1066,6 +1143,7 @@
     const fieldBlock = f => {
       const cur = C.fieldValue(p, f);
       if (f.optional && !cur.known) return "";
+      if (f.needMeta && !meta[f.needMeta]) return "";        // אפשרות שהלקוח לא הדליק (סעיף 6)
       const wide = ["nutrition", "area", "sentences", "override"].includes(f.kind) ? " wide" : "";
       const now = f.k === "use_by_days" && s.use_by !== undefined ? ` <span class="mut">(בפועל: ${C.daysHe(s.use_by)})</span>` : "";
       const lock = f.stage1 && !cur.known ? `<span class="mut pcd-h pcx-lock">ייפתח לעריכה אחרי עדכון המחשב בחנות (מבנה הנתונים, שלב 1)</span>` : "";
@@ -1082,7 +1160,11 @@
     const cell = (label, c, tab, id) => `<button type="button" class="pcx-dev ${c.state}" data-tab="${tab}"${id ? ` id="${id}"` : ""}><i aria-hidden="true">${c.state === "warn" ? "⚠" : ""}</i><b>${label}</b><small>${esc(c.text)}</small>${c.why ? `<em>${esc(c.why)}</em>` : ""}</button>`;
     const cells = scales.map(m => cell(`משקל <span class="num">${esc(m)}</span>`, C.destCell(C.wantOn(p, meta, m), scH.some(h => h.machine === m), nDiff(m), "scale"), "scale"))
       .concat(packers.map(m => { const hs = pkH.filter(h => h.machine === m), n = nDiff(m);
-        return cell(`מכונה <span class="num">${esc(m)}</span>`, {state: !hs.length ? "off" : n ? "bad" : "ok", text: !hs.length ? "לא במכונה" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : hs.length > 1 ? `${hs.length} פריטים` : "כמו בכרטיס", why: "לפי מה שבמכונה"}, "packer"); }))
+        const x = C.packerMark(p.plu, ((dev.pk[m] || {}).meta) || {}, ov[m]);
+        const why = x.pend === "create" ? "סומן – ייפתח" : x.pend === "delete" ? "סומן – יימחק" : x.warn || x.failed ? "סימון – לבדוק"
+          : x.mark === "include" ? "סומן להוספה" : x.mark === "exclude" ? "סומן להסרה" : "לפי מה שבמכונה";
+        return cell(`מכונה <span class="num">${esc(m)}</span>`, {state: x.pend || x.warn || x.failed ? "warn" : !hs.length ? "off" : n ? "bad" : "ok", text: !hs.length ? "לא במכונה" : n ? (n === 1 ? "שדה אחד שונה מהכרטיס" : `${n} שדות שונים מהכרטיס`) : hs.length > 1 ? `${hs.length} פריטים` : "כמו בכרטיס", why}, "packer"); }))
+      .concat([cell("עמדת קרטונים", {state: "off", text: "…", why: ""}, "carton", "pxCtnCell")])
       .concat([cell("תגים", C.destCell(C.wantOn(p, meta, meta.esl_device || "esl"), tgH.length > 0, 0, "tag", tgH.length), "tag")])
       .concat([cell("אתר", {state: "off", text: "…", why: ""}, "site", "pxSiteCell")]).join("");
 
@@ -1115,8 +1197,27 @@
       const act = ro || (!h && w.hard) ? "" : `<span class="pcd-acts">${h ? `<button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="exclude">הסר מ־${esc(m)}</button>` : `<button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="include">הוסף ל־${esc(m)}</button>`}${o ? `<button type="button" class="link" data-dev="${esc(m)}" data-op="group">לפי הקבוצה</button>` : ""}</span>`;
       return devRow(m, "משקל", !!h, det, act, nDiff(m));
     }).join("");
+    /* מכונות אריזה: מ-1.1.99 (card_devices בדוח המכונה) – הוסף / הסר = סימון בכרטיס (include/exclude), החבילה פותחת/מוחקת בסבב שלה.
+       במכונות אין "לפי הקבוצה" – "בטל סימון" (group) = לא נוגעים במה שבמכונה. פריט כפול (הקוד ב-2 פריטים) – נשאר "הסר פריט N" (op delete) */
+    const pkMarkRow = (m, hs, lab) => {
+      const pm = ((dev.pk[m] || {}).meta) || {}, x = C.packerMark(p.plu, pm, ov[m]);
+      const off = x.live ? "" : " (רק דוח – הכתיבה למכונה עוד כבויה)";
+      const st = x.failed ? ` · <span class="tag warn">נכשל: ${esc(x.failed)}</span>`
+        : x.warn ? ` · <span class="tag warn">${esc(x.warn)}</span>`
+        : x.pend === "create" ? ` · סומן להוספה – ייפתח בסבב הבא${off}` : x.pend === "delete" ? ` · סומן להסרה – יימחק בסבב הבא${off}`
+        : x.mark === "include" ? " · סומן להוספה" : x.mark === "exclude" ? " · סומן להסרה" : "";
+      const btn = (op, t, item) => `<button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="${op}"${item ? ` data-item="${item}"` : ""}>${t}</button>`;
+      const unmark = x.mark ? `<button type="button" class="link" data-dev="${esc(m)}" data-op="group">בטל סימון</button>` : "";
+      if (!hs.length) return devRow(m, "מכונת אריזה", false, `לא במכונה${lab ? " · " + esc(lab) : ""}${st}`,
+        ro ? "" : `<span class="pcd-acts">${x.mark === "include" ? "" : btn("include", `הוסף ל־${esc(m)}`)}${unmark}</span>`, 0);
+      return hs.map((h, i) => devRow(m, "מכונת אריזה", true,
+        `פריט <span class="num">${h.item}</span> · ${esc(h.name)} · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}${i === 0 && hs.length > 1 ? ` · <span class="tag warn">הקוד מודפס ב־<span class="num">${hs.length}</span> פריטים</span>` : ""}${i === 0 ? st : ""}`,
+        ro ? "" : `<span class="pcd-acts">${hs.length > 1 ? btn("delete", `הסר פריט ${h.item}`, h.item) : x.mark === "exclude" ? "" : btn("exclude", `הסר מ־${esc(m)}`)}${i === 0 ? unmark : ""}</span>`,
+        (diffs[hs.length > 1 ? `${m} · פריט ${h.item}` : m] || []).length)).join("");
+    };
     const pkRows = packers.map(m => {
       const hs = pkH.filter(x => x.machine === m), lab = (((dev.pk[m] || {}).meta) || {}).label || "";
+      if ("card_devices" in (((dev.pk[m] || {}).meta) || {})) return pkMarkRow(m, hs, lab);
       if (!hs.length) return devRow(m, "מכונת אריזה", false, `לא במכונה${lab ? " · " + esc(lab) : ""}`, ro ? "" : `<span class="pcd-acts"><button type="button" class="btn ghost" data-dev="${esc(m)}" data-op="create">הקם ב־${esc(m)}</button></span>`, 0);
       return hs.map((h, i) => devRow(m, "מכונת אריזה", true,
         `פריט <span class="num">${h.item}</span> · ${esc(h.name)} · פורמט <span class="num">${h.fmt || "—"}</span> · ${h.use_by ? `<span class="num">${h.use_by}</span> ימים` : "בלי תוקף"}${h.kosher ? " · " + esc(h.kosher) : ""}${i === 0 && hs.length > 1 ? ` · <span class="tag warn">הקוד מודפס ב־<span class="num">${hs.length}</span> פריטים</span>` : ""}`,
@@ -1189,16 +1290,18 @@
 
     const panels = {
       recipe: `<div id="pxRecipe"><div class="empty">טוען את המתכון…</div></div>`,
-      scale: `<div class="pcx-fmt"><span class="k">מדבקה במשקל לפי הכרטיס</span> <b class="num">${esc(s.label_fmt || "—")}</b> <span class="mut">${esc(fmtSrc)}</span></div>
+      scale: `<div class="pcx-fmt"><span class="k">מדבקה במשקל לפי הכרטיס</span> <b class="num">${esc(s.label_fmt || "—")}</b> <span class="mut">${esc(fmtSrc)}</span></div>${fieldsOf("scale").map(fieldBlock).join("") ? fields("scale") : ""}
         <div class="pcd-devs">${scRows || `<p class="mut">אין משקלים מחוברים.</p>`}</div>${diffTable(scales)}${pvHtml(pvSc)}
         ${meta.edit_mode === "report" ? `<p class="mut pcd-note">המחשב בחנות במצב בדיקה לכרטיס המוצר: אחרי אישור יחזור "מה היה משתנה", בלי לשנות כלום.</p>` : ""}`,
       packer: `<div class="pcd-devs">${pkRows || `<p class="mut">אין מכונות אריזה מחוברות.</p>`}</div>${diffTable(packers)}${pvHtml(pvPk)}`,
+      carton: `<div id="pxCtn"><div class="empty">טוען את הגדרות העמדה…</div></div>`,
       text: `${fields("text")}${rules ? ruleSent : noRules}${pkTexts || scTexts ? `<h3>מה כל מכשיר מדפיס היום</h3><div class="pcx-mts">${pkTexts}${scTexts}</div>` : ""}
         <p class="mut pcd-note">משפט נכתב פעם אחת בספרייה ונבחר כאן. תיקון בספרייה מתעדכן בכל המוצרים, ונשלח למכשירים דרך "מה ישתנה".</p>`,
       ingr: `${fields("ingr")}<div id="pxIngRec"></div>${rules ? ruleAl : ""}${ingTexts ? `<h3>מה המכונה מדפיסה היום</h3><div class="pcx-mts">${ingTexts}</div>` : ""}
         <p class="mut pcd-note">אזהרת אלרגנים בסיסית (נוסח א׳) על כל קפוא ועל כל מתובל טרי. מה שהמתכון מוסיף ("מכיל: גלוטן") – מהמתכון. ערכים תזונתיים רק למוצרים עם מתכון.</p>`,
       variants: `<div id="pxVar"><div class="empty">טוען…</div></div>`,
       tray: `${fields("tray")}<p class="pcx-fmt"><span class="k">משקל מגש ריק</span> <b class="num">${tray && tray.tare_g ? tray.tare_g + " ג׳" : "—"}</b> <span class="mut">נקבע פעם אחת על סוג המגש</span></p>
+        ${meta.tare_devices ? `<p class="pcx-fmt"><span class="k">הטרה יורדת ב</span> ${Object.entries(meta.tare_devices).map(([m, on]) => `משקל <span class="num">${esc(m)}</span>: ${on ? "כן" : "לא"}`).join(" · ")} · עמדת קרטונים: כן <span class="mut">(הגדרה ללקוח, בסוכן)</span></p>` : ""}
         <div id="pxPack"></div>
         <p class="mut pcd-note">הכרטיס קובע את המגש, והמכונה מקבלת ממנו. חריג: טחונים ומתובלים עם מתכון – המגש מאריזות המוצר שהוגדרו. המגש שבמכונה (שדה 51) עוד לא נשלח לענן, ולכן אין כאן השוואה למכונה.</p>`,
       useby: `${usebyTable}${rules ? "" : noRules}${fields("useby")}`,
@@ -1282,6 +1385,9 @@
     });
     loadPending(p);
     loadPhoto(p); loadSite(p);
+    { const c = $("#pxCtnCell"), t = q1('.pcx-tab[data-t="carton"]', form); if (c) c.style.display = "none"; if (t) t.style.display = "none"; }
+    loadCarton(p, ro);
+    if (back) restoreBack(p, form, back, dirty);
     show(CARD_TAB);
     loadRecipe(p).then(r => drawRecipe(p, r, meta)).catch(e => { const b = $("#pxRecipe"); if (b) b.innerHTML = `<p class="mut">המתכון לא נטען: ${esc(e.message || e)}</p>`; });
   }
@@ -1291,6 +1397,90 @@
       <span class="pcd-dn"><b>${kind} ${esc(name)}</b><span class="mut">${detail}</span>${nd ? `<span class="pcx-bad pcd-h">${nd} ${nd === 1 ? "שדה שונה" : "שדות שונים"} מהכרטיס</span>` : ""}</span>${act || ""}</div>`;
   }
 
+  /* ---------- סעיף 3: כרטיס → מתכון → חזרה לכרטיס באותו מקום → שמירה ----------
+     לפני המעבר: מה שהוקלד בכרטיס ולא נשמר → sessionStorage (sa_card_back_<plu>, עד 6 שעות). מסך המתכונים פותח את
+     #recipes:card=<plu> ומחזיר ל-#products:<plu>:recipe. בחזרה – הטופס חוזר כמו שהיה, ופס "חזרת מהמתכון – לשמור את הכרטיס". */
+  const BACK_KEY = plu => "sa_card_back_" + plu;
+  function readBack(plu) {
+    try {
+      const j = JSON.parse(sessionStorage.getItem(BACK_KEY(plu)) || "null");
+      if (!j) return null;
+      sessionStorage.removeItem(BACK_KEY(plu));
+      return Date.now() - (j.at || 0) < 6 * 3600e3 ? j : null;
+    } catch (e) { return null; }
+  }
+  function goRecipe(p) {
+    const form = $("#pcdF");
+    try { sessionStorage.setItem(BACK_KEY(p.plu), JSON.stringify({at: Date.now(), form: form ? readForm(form) : {}})); } catch (e) { /* בלי אחסון – רק המעבר */ }
+    delete RC[p.plu];                                        // המתכון החדש / המעודכן ייטען מחדש בחזרה
+    location.hash = C.recipeHash(p.plu);
+  }
+  function restoreBack(p, form, back, dirty) {
+    const f = back.form || {};
+    for (const [k, v] of Object.entries(f)) {
+      const el = q1(`[data-k="${k}"]`, form); if (!el || el.disabled) continue;
+      if (el.classList.contains("pcd-nut")) qa("input", el).forEach(i => { if (v && i.dataset.n in v) i.value = v[i.dataset.n]; });
+      else if (el.classList.contains("pcd-ovr")) qa("input", el).forEach(i => { if (v && i.dataset.o in v) i.value = v[i.dataset.o]; });
+      else if (el.classList.contains("pcd-sen")) qa("input", el).forEach(i => { i.checked = (v || []).includes(+i.dataset.id); });
+      else setForm(form, k, v);
+    }
+    const n = C.cardDiff(p, readForm(form), {}).changes.length;
+    const bar = $("#pcdPend");                                // לפני – loadPending ממלא את #pcdPend מחדש
+    if (bar) bar.insertAdjacentHTML("beforebegin", `<div class="pcx-alert" id="pxBack" role="status"><b>חזרת מהמתכון.${n ? ` <span class="num">${n}</span> ${n === 1 ? "שינוי שהקלדת בכרטיס חזר" : "שינויים שהקלדת בכרטיס חזרו"} –` : ""} לשמור את הכרטיס: "מה ישתנה?"</b></div>`);
+    dirty();
+  }
+
+  /* ---------- סעיף 4: עמדת שקילת הקרטונים – עוד מכשיר בכרטיס (0232 של סשן העמדה) ---------- */
+  async function loadCarton(p, ro) {
+    const box = $("#pxCtn"), cellEl = $("#pxCtnCell"), tab = q1('.pcx-tab[data-t="carton"]');
+    let r;
+    try { r = await sb.rpc("card_station_get", {p_store: STORE.id, p_plu: Number(p.plu)}); } catch (e) { r = {error: e}; }
+    if (!$("#pxCtn")) return;                                  // עברו לכרטיס אחר בזמן הטעינה
+    const d = r.error ? null : r.data || {}, c = C.cartonCell(d);
+    if (cellEl) { cellEl.style.display = ""; cellEl.className = `pcx-dev ${c.state}`; q1("small", cellEl).textContent = c.text; q1("i", cellEl).textContent = c.state === "warn" ? "⚠" : "";
+      let em = q1("em", cellEl); if (c.why) { if (!em) em = cellEl.appendChild(document.createElement("em")); em.textContent = c.why; } else if (em) em.remove(); }
+    if (tab) tab.style.display = "";
+    if (!d) { box.innerHTML = `<p class="mut">העמדה כמכשיר בכרטיס עוד לא בענן. אחרי שהעדכון של העמדה ירוץ בענן – כאן: נארז בעמדה, ברקוד קמעונאי, תפזורת, תוקף ומגש.</p>`; return; }
+    const ed = !ro && !!d.can_edit, st = d.station || null, tr = d.tray || {}, w = d.weighed_30d || {};
+    const act = !ed ? "" : `<span class="pcd-acts">${st === "include" ? `<button type="button" class="btn ghost" data-ctn="exclude">הסר מהעמדה</button>` : `<button type="button" class="btn ghost" data-ctn="include">הוסף לעמדה</button>`}${st ? `<button type="button" class="link" data-ctn="unmark">בטל סימון</button>` : ""}</span>`;
+    const fieldsHere = C.CTN_FIELDS.filter(f => !f.noTray || tr.tray_id == null);
+    const input = f => { const v = d[f.k], dis = ed ? "" : " disabled";
+      return f.kind === "bool" ? `<label class="pcd-chk"><input type="checkbox" data-ck="${f.k}"${v ? " checked" : ""}${dis}> ${f.he}</label>`
+        : `<label>${f.he}</label><input data-ck="${f.k}" inputmode="numeric" value="${esc(v == null ? "" : v)}"${dis}>`; };
+    const trSrc = {catalog: "מהכרטיס", card: "מהכרטיס", station: "נשקל בעמדה"}[tr.source] || tr.source || "";
+    box.innerHTML = `<div class="pcd-devs">${devRow("", "עמדת קרטונים", st === "include", `${esc(c.text)}${c.why ? " · " + esc(c.why) : ""}${w.last ? ` · אחרון <span class="num">${when(w.last)}</span>` : ""}`, act, 0)}</div>
+      <dl class="facts pcx-rf"><dt>מגש</dt><dd>${tr.tray_id != null ? `${esc(tr.name || "")}${tr.g != null ? ` · <span class="num">${+tr.g}</span> ג׳` : " · עוד לא נשקל"}${trSrc ? ` <span class="mut">(${esc(trSrc)})</span>` : ""}` : `<span class="mut">אין מגש בכרטיס – לפי המשקל שבעמדה</span>`}</dd>
+        ${d.raw_material_id ? `<dt>חומר גלם</dt><dd>${esc(d.raw_name || d.raw_material_id)}</dd>` : ""}</dl>
+      <div class="pcd-form">${fieldsHere.map(f => `<div class="pcd-f" data-cf="${f.k}">${input(f)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}<span class="pcd-err" data-cerr="${f.k}"></span></div>`).join("")}</div>
+      ${ed ? `<button type="button" class="btn amber" id="pxCtnSave">מה ישתנה בעמדה?</button>` : ro ? "" : `<p class="mut">שינוי בעמדה – בעלים או מנהל.</p>`}
+      <p class="mut pcd-note">העמדה מקבלת מהכרטיס את השם, הכשרות, המגש והתוקף. כאן רק מה שמיוחד לעמדה. נשמר בענן מיד ונרשם בהיסטוריה של הכרטיס – אין כתיבה למכשיר בחנות.</p>`;
+    qa("[data-ctn]", box).forEach(b => b.onclick = () => proposeCarton(p, d, {station: {include: "include", exclude: "exclude", unmark: null}[b.dataset.ctn]}, b.dataset.ctn));
+    const sv = $("#pxCtnSave"); if (sv) sv.onclick = () => {
+      const form = {}; qa("[data-ck]", box).forEach(el => { form[el.dataset.ck] = el.type === "checkbox" ? el.checked : el.value; });
+      qa("[data-cerr]", box).forEach(e => { e.textContent = ""; });
+      const x = C.cartonDiff(d, form);
+      if (Object.keys(x.errors).length) { Object.entries(x.errors).forEach(([k, m]) => { const e = q1(`[data-cerr="${k}"]`, box); if (e) e.textContent = m; }); return toast("יש שדה לא תקין – מסומן באדום"); }
+      if (!x.changes.length) return toast("לא שונה כלום");
+      proposeCarton(p, d, x.json, "", x.changes);
+    };
+  }
+  function proposeCarton(p, d, json, op, changes) {
+    const he = v => v === "include" ? "נארז בעמדה" : v === "exclude" ? "הוסר מהעמדה" : "בלי סימון (לא בעמדה)";
+    changes = changes || [{where: "עמדת קרטונים", field: "נארז בעמדה", from: he((d || {}).station || null), to: he(json.station)}];
+    const what = op === "include" ? "המוצר יופיע בעמדת השקילה וייארז בה." : op === "exclude" ? "המוצר לא ייארז יותר בעמדה. קרטונים שכבר נשקלו נשארים." : op === "unmark" ? "מבטל את הסימון – בלי סימון המוצר לא בעמדה." : "ההגדרות מתעדכנות בעמדה מהשקילה הבאה.";
+    openSheet(`<div class="card-h"><div><span class="mut">מה ישתנה</span><h2>${esc(pname(p))}</h2></div><button class="link" data-close type="button">סגירה</button></div>
+      <div class="what"><table class="pcd-wt"><thead><tr><th>איפה</th><th>מה</th><th>היום</th><th>אחרי</th></tr></thead><tbody>
+        ${changes.map(c => `<tr><td>${esc(c.where)}</td><td>${esc(c.field)}</td><td>${esc(c.from)}</td><td><b>${esc(c.to)}</b></td></tr>`).join("")}</tbody></table></div>
+      <ul class="pcd-eff"><li><b>עמדת קרטונים</b> – ${esc(what)}</li></ul>
+      <button class="btn amber mob-big" id="pcdCtnOk" type="button">שמירה</button>`);
+    $("[data-close]").onclick = closeSheet;
+    $("#pcdCtnOk").onclick = async () => {
+      const b = $("#pcdCtnOk"); b.disabled = true; b.textContent = "שומר…";
+      const {error} = await sb.rpc("card_station_set", {p_store: STORE.id, p_plu: Number(p.plu), p: json});
+      if (error) { b.disabled = false; b.textContent = "שמירה"; return toast("לא נשמר: " + error.message); }
+      closeSheet(); toast("נשמר בעמדה"); loadCarton(p, !canPropose());
+    };
+  }
   /* ---------- מתכון, אריזות ווריאציות ייצור (מהענן, קריאה בלבד) ---------- */
   async function loadRecipe(p) {
     if (RC[p.plu]) return RC[p.plu];
@@ -1327,14 +1517,17 @@
   function drawRecipe(p, rc, meta) {
     const all = PRODUCTS || [], nameOf = plu => { const x = all.find(y => String(y.plu) === String(plu)); return x ? pname(x) : ""; };
     const r = rc.recipe, box = $("#pxRecipe"), chip = $("#pxRecName");
+    // סעיף 3: עורך / בעלים – כפתור למתכון שחוזר לכרטיס (#recipes:card=<plu>); צפייה בלבד – קישור למסך המתכונים
+    const recBtn = has => canPropose() ? `<button type="button" class="btn ${has ? "ghost" : "amber"} pcx-link" data-rgo>${has ? "עריכת המתכון" : "מתכון חדש למוצר"} – וחזרה לכרטיס</button>` : `<a class="btn ghost pcx-link" href="#recipes">למסך המתכונים</a>`;
     if (chip) chip.textContent = r ? r.name : "אין";
-    if (box) box.innerHTML = !r ? `<p>אין מתכון למוצר הזה.</p><p class="mut pcd-note">בשר גולמי – בלי ערכים תזונתיים (החלטת אפי: ערכים רק למוצרים עם מתכון). מתכון חדש – במסך המתכונים.</p><a class="btn ghost pcx-link" href="#recipes">למסך המתכונים</a>`
+    if (box) box.innerHTML = !r ? `<p>אין מתכון למוצר הזה.</p><p class="mut pcd-note">בשר גולמי – בלי ערכים תזונתיים (החלטת אפי: ערכים רק למוצרים עם מתכון). מתכון חדש נפתח מכאן, וחוזרים לכרטיס לשמור.</p>${recBtn(false)}`
       : `<div class="pcx-rh"><b>${esc(r.name)}</b> ${src(r.status === "approved" ? "מאושר" : "טיוטה")} <span class="mut">גרסה <span class="num">${r.version}</span>${r.approved_at ? " · אושר " + when(r.approved_at) : ""}</span>${rc.draft ? ` ${src("יש טיוטה חדשה")}` : ""}</div>
         ${rc.via === "variant" ? `<p class="pcx-rule">המוצר הזה הוא וריאציה של המתכון של <a class="link" href="#products:${r.plu}">${esc(nameOf(r.plu) || r.name)} · <span class="num">${r.plu}</span></a>. הרכיבים והערכים – משם.</p>` : ""}
         ${rc.lines.length ? `<div class="pcx-tw"><table class="pcd-wt"><thead><tr><th>רכיב</th><th>%</th><th>תחנה</th></tr></thead><tbody>${rc.lines.map(l => `<tr><td>${esc(l.name)}${l.notes ? `<br><span class="mut">${esc(l.notes)}</span>` : ""}</td><td class="num">${l.pctx == null ? "—" : (+l.pctx).toFixed(l.pctx < 10 ? 2 : 1)}</td><td>${esc(l.station || "")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="mut">אין שורות במתכון.</p>`}
         <dl class="facts pcx-rf"><dt>תפוקה</dt><dd class="num">${r.yield_pct != null ? (+r.yield_pct) + "%" : "—"}</dd><dt>נטו למגש</dt><dd class="num">${r.tray_net_kg != null ? (+r.tray_net_kg).toFixed(3) + " ק\"ג" : "—"}</dd>${r.mix_minutes ? `<dt>ערבוב</dt><dd class="num">${+r.mix_minutes} דק׳</dd>` : ""}</dl>
         ${rc.family.length > 1 ? `<h3>מוצרים מאותו מתכון</h3><div class="list">${rc.family.map(f => `<a class="row" href="#products:${f.plu}"><span>${esc(nameOf(f.plu) || f.name || "")}<br><span class="mut" style="font-size:13px"><span class="num">${f.plu}</span>${f.packaging ? " · " + esc(f.packaging) : ""}${f.portion_g ? ` · מנה <span class="num">${+f.portion_g}</span> ג׳` : ""}${f.units_per_pack ? ` · <span class="num">${f.units_per_pack}</span> במגש` : ""}${f.shape === "bulk" ? " · תפזורת" : ""}</span></span></a>`).join("")}</div>` : ""}
-        <p class="mut pcd-note">המתכון נערך במסך המתכונים. ממנו לכרטיס: רכיבים, אלרגנים, ערכים תזונתיים, ובטחונים ומתובלים – גם המגש.</p><a class="btn ghost pcx-link" href="#recipes">למסך המתכונים</a>`;
+        <p class="mut pcd-note">המתכון נערך במסך המתכונים. ממנו לכרטיס: רכיבים, אלרגנים, ערכים תזונתיים, ובטחונים ומתובלים – גם המגש.</p>${recBtn(true)}`;
+    if (box) qa("[data-rgo]", box).forEach(b => b.onclick = () => goRecipe(p));
     const ir = $("#pxIngRec");
     if (ir && r && rc.lines.length) {
       const names = rc.lines.slice().sort((a, b) => (b.pctx || 0) - (a.pctx || 0)).map(l => l.name);
@@ -1565,16 +1758,24 @@
       return;
     }
     const isTag = m === (meta.esl_device || "esl");   // 1.1.98: גם התגים מקבלים הוסף / הסר / לפי הקבוצה
-    const he = isTag
+    const isPk = op !== "delete" && (m in (dev.pk || {}) || (meta.packers || []).includes(m));   // 1.1.99: סימון בכרטיס למכונה
+    const pkLive = !!((((dev.pk || {})[m] || {}).meta || {}).card_devices || {}).write_allowed;
+    const he = isPk
+      ? {include: [`הוסף ל־${m}`, `המכונה ${m} תקבל את המוצר: אם אין פריט שמדפיס את הקוד – ייפתח פריט חדש לפי פריט דומה במכונה (גיבוי → כתיבה → אימות). ${pkLive ? "בסבב הבא של המכונה." : "היום רק דוח – הכתיבה למכונה עוד כבויה, יופיע \"ייפתח\"."}`],
+         exclude: [`הסר מ־${m}`, `הפריט שמדפיס את הקוד יימחק מהמכונה ${m} (גיבוי לפני, אפשר להחזיר). אם הקוד מודפס ביותר מפריט אחד – לא נמחק לבד. ${pkLive ? "בסבב הבא של המכונה." : "היום רק דוח – הכתיבה למכונה עוד כבויה, יופיע \"יימחק\"."}`],
+         group: [`${m} – בטל סימון`, "מבטל את הסימון בכרטיס – מה שבמכונה נשאר כמו שהוא, לא נפתח ולא נמחק"]}[op]
+      : isTag
       ? {include: ["הוסף לתגים", "המוצר יישלח לשרת התגים בסבב הבא, גם אם הקבוצה שלו לא משויכת לתגים. כדי שתג יציג אותו – שיוך במסך \"תגים\"."],
          exclude: ["הסר מהתגים", "המוצר לא יישלח יותר לשרת התגים (שם ומחיר לא יתעדכנו). תג שכבר מציג אותו לא מתרוקן – משייכים לו מוצר אחר במסך \"תגים\"."],
          group: ["תגים – לפי הקבוצה", "מבטל הוספה/הסרה ידנית – המוצר נשלח לתגים לפי הקבוצה שלו"]}[op]
       : {include: [`הוסף ל־${m}`, "המוצר ייכנס למשקל בסבב הבא, גם אם הקבוצה שלו לא משויכת אליו"], exclude: [`הסר מ־${m}`, "המוצר יימחק מהמשקל בסבב הבא (גיבוי לפני)"],
       group: [`${m} – לפי הקבוצה`, "מבטל הוספה/הסרה ידנית – המוצר במשקל לפי הקבוצה שלו"],
       delete: [`הסר מ־${m}`, meta.packer_create_delete ? "גיבוי → מחיקת הפריט → קריאה חוזרת ואימות. אפשר להחזיר מהגיבוי." : "הסרה מהמכונה עוד לא נוסתה – תחזור תוכנית בלבד"]}[op];
-    const where = isTag ? "תגים" : m;
+    const where = isTag ? "תגים" : isPk ? `מכונת אריזה ${m}` : m;
     const devices = {[m]: op === "delete" ? Object.assign({op: "delete"}, item ? {item: +item} : {}) : op};
-    whatChanges(p, {plu: p.plu, devices}, [{where, field: isTag ? "נשלח לשרת התגים" : "המוצר במכשיר", from: op === "include" ? "לא" : "כן", to: op === "include" ? "כן" : op === "group" ? "לפי הקבוצה" : "לא"}],
+    whatChanges(p, {plu: p.plu, devices}, [isPk
+        ? {where: `מכונת אריזה ${m}`, field: "סימון בכרטיס", from: "—", to: op === "include" ? "להוסיף למכונה" : op === "exclude" ? "להסיר מהמכונה" : "בלי סימון"}
+        : {where, field: isTag ? "נשלח לשרת התגים" : "המוצר במכשיר", from: op === "include" ? "לא" : "כן", to: op === "include" ? "כן" : op === "group" ? "לפי הקבוצה" : "לא"}],
       [{where, what: he[1]}], `${he[0]}: ${pname(p)}`);
   }
   function whatChanges(p, payload, changes, effects, title) {
