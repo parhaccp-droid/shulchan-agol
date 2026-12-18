@@ -182,3 +182,7 @@
 .rc2-l45-chk{display:flex;gap:8px;align-items:center;margin-top:10px;min-height:44px;font-weight:600}
 .rc2-l45-chk input{width:22px;height:22px;accent-color:var(--amber,#E8A317)}.rc2-l45-w ul{margin:4px 0 0;padding-inline-start:18px}
 .rc2-l45-w li{margin:2px 0}
+
+/* סעיף 3 (18/12): הגיעו מכרטיס המוצר */
+.rc2-back{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-color:#E8A317}
+.rc2-back .link{font-weight:600}
