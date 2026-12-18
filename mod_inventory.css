@@ -171,3 +171,7 @@ button.hv-ln{width:100%;background:none;border:0;border-top:1px solid var(--rule
 .hv-fr th .u{display:block;font:500 12px/1.25 var(--f-n);color:var(--ink)}
 .hv-fr th small{display:block;font-size:11px;color:var(--ink-2)}
 .hv-fr td.num small.c{font:11px/1.25 var(--f-n);direction:ltr}
+
+/* 0234 – ממתין לקרטון בתוצאת סגירת מנה */
+.co-wait{margin-top:8px;padding:6px 8px;border:1px solid #E8A317;border-radius:2px}
+.co-wait b:first-child{color:#9a6a00}
