@@ -294,7 +294,16 @@ if (typeof registerModule === "function") (() => {
     $$("#co input").forEach(i => i.oninput = show); show();
     $("#cok").onclick = async () => {
       try { const r = await rpc("inv_wip_close", {p_store: STORE.id, p_batch: b.batch, p_outputs: read().filter(o => o.kg > 0)});
-        closeSheet(); toast(`נסגרה. פחת ${qn(r.result.loss_kg)} ק"ג`); ST.ov = null; have("fresh", true); }
+        ST.ov = null;
+        // 0234: תוצר קפוא לא נכנס למלאי בסגירה – ממתין לאריזה בקרטון בעמדה (נספר בתפוקה ובפחת)
+        const fz = ((r.result || {}).frozen_wait || []).filter(x => +x.kg > 0);
+        if (!fz.length) { closeSheet(); toast(`נסגרה. פחת ${qn(r.result.loss_kg)} ק"ג`); have("fresh", true); return; }
+        const R = r.result;
+        $("#co").innerHTML = ""; $("#cx").textContent = "";
+        $("#cr").innerHTML = `<b>נסגרה.</b> נכנס <b class="num">${qn(R.in_kg)}</b> · יצא <b class="num">${qn(R.out_kg)}</b> · פחת <b class="num">${qn(R.loss_kg)}</b>${R.yield_pct != null ? ` · תפוקה <b class="num">${R.yield_pct}%</b>` : ""}
+          <div class="co-wait"><b>ממתין לקרטון</b> – נכנס למלאי רק כשנשקל בעמדת הקרטונים:
+          ${fz.map(x => `<div>${esc(pn(x.plu))} <b class="num">${qn(x.kg)}</b> ק"ג</div>`).join("")}</div>`;
+        const ok = $("#cok"); ok.textContent = "סגור"; ok.onclick = () => { closeSheet(); have("fresh", true); }; }
       catch (e) { $("#cx").textContent = e.message; }
     };
   }
