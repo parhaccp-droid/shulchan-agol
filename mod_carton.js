@@ -751,6 +751,15 @@ if (typeof registerModule === "function") (() => {
     } catch (e) { PROD = []; }
     return PROD;
   }
+  // 0232: הפריטים שסומנו בכרטיס "נארז בעמדה" (העמדה = מכשיר ב"לאן נשלח"). null = הענן עוד בלי 0232 → בלי סינון.
+  let ITEMS = null;
+  async function stationItems() {
+    if (ITEMS) return ITEMS;
+    try { const r = await rpc("carton_station_items", {p_store: S()}); ITEMS = {plus: new Set((r.plus || []).map(Number)), admin: !!r.admin}; }
+    catch (e) { ITEMS = {plus: null, admin: false}; }
+    return ITEMS;
+  }
+  const inStation = (it, plu) => !it.plus || it.plus.has(+plu);
   // תמונות המוצרים מהקטלוג (0214 carton_images) – לאריחים ולמסך המוצר; נשמרות במכשיר
   let IMGS = LS.get("imgs", {});
   async function loadImages() { try { IMGS = await rpc("carton_images", {p_store: S()}) || {}; LS.set("imgs", IMGS); } catch (e) { /* השמורות */ } }
@@ -1039,18 +1048,33 @@ if (typeof registerModule === "function") (() => {
   }
   async function search(q) {
     const res = $("#crt-res"); if (!res) return;
-    const list = await products();
+    const list = await products(), it = await stationItems();
     const words = q.split(/\s+/).filter(Boolean);
     const hit = (name, plu, spec) => words.every(w => (name || "").includes(w) || (spec || "").includes(w) || String(plu).startsWith(w));
     // קודם מה שיוצר ומחכה לקרטונים (עם הווריאציה), אחר כך כל המוצרים
     const made = (HOME && HOME.produced || []).filter(p => hit(p.name, p.plu, p.spec));
-    const hits = list.filter(p => p.meat !== false && hit(p.name, p.plu)).slice(0, 12);
+    // 0232: רק מה שסומן בכרטיס "נארז בעמדה" (בלי 0232 בענן – כמו קודם: מוצרי בשר)
+    const hits = list.filter(p => (it.plus ? it.plus.has(+p.plu) : p.meat !== false) && hit(p.name, p.plu)).slice(0, 12);
     res.innerHTML = made.length || hits.length
       ? `${made.length ? `<div class="crt-tiles">${made.map(prodTile).join("")}</div>` : ""}
          ${hits.length ? `<div class="crt-tiles">${hits.map(p => `<button class="crt-tile" data-plu="${p.plu}" data-say-plu="${p.plu}" data-say-name="${esc(p.name || "")}">${thumb(p.plu)}<b data-noi18n>${esc(p.name)}</b>${sayHtml(p.plu, p.name)}<span class="num mut">${p.plu}</span></button>`).join("")}</div>` : ""}`
       : `<p class="mut">${esc(T("לא נמצא – לנסות חלק מהשם או את הקוד"))}</p>`;
     res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     askSay(() => { const q2 = $("#crt-q"); if (q2 && q2.value.trim() === q) search(q); });
+  }
+  async function notMarked(plu, it) {
+    const res = $("#crt-res"); if (!res) return;
+    const p = (await products()).find(x => +x.plu === +plu);
+    const nm = p ? p.name : String(plu);
+    res.innerHTML = `<div class="card crt-unmarked"><b data-noi18n>${esc(nm)}</b> <span class="num mut">${plu}</span>
+      <p>${esc(T("המוצר לא מסומן בכרטיס כ\"נארז בעמדה\""))}</p>
+      ${it.admin ? `<button class="btn" id="crt-mark">${esc(T("לסמן ולהמשיך"))}</button>` : `<p class="mut">${esc(T("לבקש ממנהל לסמן בכרטיס המוצר"))}</p>`}</div>`;
+    const b = res.querySelector("#crt-mark");
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      try { await rpc("card_station_set", {p_store: S(), p_plu: +plu, p: {station: "include"}}); ITEMS = null; location.hash = "#carton:p=" + plu; }
+      catch (e) { b.disabled = false; say(e.message || String(e)); }
+    };
   }
   async function onInput(raw) {
     const c = codeOf(raw);
@@ -1061,6 +1085,10 @@ if (typeof registerModule === "function") (() => {
       if (m.length === 1) { location.hash = "#carton:p=" + c.plu + "&plan=" + m[0].plan_id; return; }
       if (m.length > 1) { const res = $("#crt-res"); if (res) { res.innerHTML = `<p class="mut">${esc(T("יש כמה ייצורים של המוצר – לבחור"))}</p><div class="crt-tiles">${m.map(prodTile).join("")}</div>`;
         res.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + "&plan=" + b.dataset.plan)); return; } }
+      // 0232: קוד שלא סומן "נארז בעמדה" – לא נארז כאן. מנהל יכול לסמן מכאן (נרשם בכרטיס).
+      const it = await stationItems();
+      const queued = (HOME && HOME.pending || []).some(p => +p.plu === +c.plu);   // מגש קפוא שממתין לאריזה – תמיד
+      if (!queued && !inStation(it, c.plu)) { notMarked(c.plu, it); return; }
       location.hash = "#carton:p=" + c.plu; return;
     }
     if (c.q) search(c.q);
