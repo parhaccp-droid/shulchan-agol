@@ -632,6 +632,7 @@ if (typeof registerModule === "function") (function () {
     if (m.scan || m.thaw) extra.push(cube("#production:my", "list", "מה סרקתי היום", "הסריקות שלי – ומחיקה של טעות"));
     if (m.scan && (m.seas || 0) > 0) extra.push(cube("#production:seas", "season", "תיבול", "פלסטונים שמחכים לתיבול", m.seas, "warn"));
     if (m.scan) extra.push(cube("#production:made", "weigh", "שקילת תוצר", "הכשרה ועיבוד – כמה יצא בסוף"));
+    if (has(m, ["scan", "run", "plan"])) extra.push(cube("#production:bf", "frozen", "הקפאה בתפזורת", "יורד מהטרי ועובר לממתין לאריזה בעמדת הקרטונים"));
     if (has(m, ["scan", "run", "plan"])) extra.push(cube("#production:lead", "spark", "ייצור לפי רכיב מוביל", "יש כמות מרכיב אחד – כמה לקחת מכל השאר ומאיפה"));
     if (m.boss) extra.push(cube("#production:setup", "gear", "מוצרי הסריקה", "מה עושים עם כל מוצר שמגיע מהספק"));
     $("#v").innerHTML = head("ייצור", false) + `
@@ -820,6 +821,26 @@ if (typeof registerModule === "function") (function () {
   const C = () => Object.assign({}, SC.cfg, {products: (SC.cfg.products || []).concat(SC.cfg.rule_products || []), today: ME.today,
     ri: (SC.ri && SC.ri.items) || []});
 
+  /* 0149r: מוצר בלי אפשרויות ממשפחה שלא יוצאת בתפזורת לחנות (למשל חזה עוף) – בוחרים תהליך מהאפשרויות של המשפחה,
+     לא הערה חופשית (אחרת הפלסטון נרשם "תפזורת לחנות"). מחזיר {fam, opts} או null. */
+  function famOpts(g) {
+    const bf = SC.cfg && SC.cfg.bulk_families;
+    if (!Array.isArray(bf)) return null;
+    const fam = PX.family(SC.cfg.families, g.name);
+    if (!fam || bf.includes(fam)) return null;
+    const opts = [];
+    (C().products || []).forEach(p => { if ((p.opts || []).length && PX.family(SC.cfg.families, p.name) === fam)
+      p.opts.forEach(o => { if (o && o.name && (o.out || []).length && !opts.some(x => x.name === o.name)) opts.push(o); }); });
+    return {fam, opts};
+  }
+  /* האפשרויות של קבוצה בסריקה: של המוצר, ואם אין – של המשפחה (famOpts) */
+  function grpOpts(g, C0) {
+    const p = g.code ? PX.findProduct(C0 || C(), {item: g.code}) : null;
+    if (p && (p.opts || []).length) return p.opts;
+    const fo = famOpts(g);
+    return fo && fo.opts.length ? fo.opts : [];
+  }
+
   async function scanCfg() {
     const c = lsGet("pscan_cfg", null);
     const fresh = c && Date.now() - (c._at || 0) < 2 * 60000;
@@ -827,6 +848,8 @@ if (typeof registerModule === "function") (function () {
     if (!fresh) {
       try { const d = await rpc("pscan_cfg", {p_store: STORE.id}); d._at = Date.now(); SC.cfg = d; lsSet("pscan_cfg", d); }
       catch (e) { if (!SC.cfg) throw e; }
+      // 0149r: אילו משפחות יוצאות בתפזורת לחנות (null = כולן)
+      try { const b = await rpc("pscan_bulk_cfg", {p_store: STORE.id}); SC.cfg.bulk_families = b.bulk_families || null; lsSet("pscan_cfg", SC.cfg); } catch (e) {}
     }
     riLoad();
     if (SC.mode === "prod" && FIFO_ALERT) rpc("pscan_fifo", {p_store: STORE.id}).then(f => { SC.fifo = f || []; lsSet("pscan_fifo", SC.fifo); }).catch(() => { SC.fifo = lsGet("pscan_fifo", []); });
@@ -996,7 +1019,7 @@ if (typeof registerModule === "function") (function () {
     if (out) h += moPanel();
     h += `<div id="sc-cam"></div><p id="sc-msg" class="sc-msg ${SC.msg ? (SC.msg.bad ? "bad" : "ok") : ""}">${SC.msg ? esc(SC.msg.text) : t("hint") + " " + (out ? "" : t("hintP"))}</p>`;
     h += `<div class="sc-tools"><button class="btn ghost" id="sc-code">⌨️ ${t("typeCode")}</button><button class="btn ghost" id="sc-man">✍️ ${t("noLabel")}</button></div>`;
-    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""} <a class="link" href="#production:made">שקילת תוצר ›</a>${ME && ME.boss ? ` <a class="link" href="#production:yl=${esc(SC.kind || "")}">נתחים ומוצרים סופיים ›</a>` : ""}</div>`;
+    if (!out) h += `<div class="sc-links"><a class="link" href="#production:my">מה סרקתי היום ›</a>${(SC.cfg.seas || 0) > 0 ? ` <a class="link" href="#production:seas">תיבול (${SC.cfg.seas} ממתינים) ›</a>` : ""}${WIP_SEAS ? ` <a class="link" href="#production:wip">תיבול מסחורה בתהליך ›</a>` : ""} <a class="link" href="#production:made">שקילת תוצר ›</a> <a class="link" href="#production:bf">הקפאה בתפזורת ›</a>${ME && ME.boss ? ` <a class="link" href="#production:yl=${esc(SC.kind || "")}">נתחים ומוצרים סופיים ›</a>` : ""}</div>`;
     if (SC.done && !SC.items.length) h += `<p class="sc-done">✓ ${out ? `נשמרו ${SC.done} קרטונים ל${dayLabel(SC.out.date)}` : t("savedN", SC.done)}</p>`;
     h += `<p class="sc-sum num">${t("cartons", SC.items.length)} · ${tot.toFixed(2)} ${t("kg")}</p>`;
     gs.forEach((g, gi) => {
@@ -1022,8 +1045,9 @@ if (typeof registerModule === "function") (function () {
       });
       if (out) h += matButtons(g, gi, mt);
       else {
-        const opts = prod ? prod.opts || [] : [];
+        const opts = grpOpts(g), fo = prod && (prod.opts || []).length ? null : famOpts(g);
         h += `<p class="sc-what">${g.items.length > 1 ? t("whatN") : t("what1")}</p>`;
+        if (fo) h += `<p class="sc-nobulk">${esc(tr(fo.fam))} לא יוצא בתפזורת לחנות – ${fo.opts.length ? "בוחרים מה עושים איתו" : "כותבים מה עושים איתו, והמנהל יקבע תהליך"}</p>`;
         if (opts.length) {
           const sel = SC.opt[g.key] || [];
           h += `<div class="sc-opts">${opts.map((o, oi) => { const outs = (o.out || []).map(x => tr(String(x.name || "").replace(/\s*\(rm:[^)]*\)\s*$/i, "")));
@@ -1217,14 +1241,14 @@ if (typeof registerModule === "function") (function () {
     const need = SC.items.filter(needs);
     if (need.length) { const ne = need.filter(needExp); return toast(ne.length === need.length ? t("eExp", ne.length) : t("eRed", need.length)); }
     const C0 = C();
-    const miss = gs.filter(g => { const p = g.code ? PX.findProduct(C0, {item: g.code}) : null; return p && (p.opts || []).length ? !(SC.opt[g.key] || []).length : !String(SC.note[g.key] || "").trim(); });
+    const miss = gs.filter(g => grpOpts(g, C0).length ? !(SC.opt[g.key] || []).length : !String(SC.note[g.key] || "").trim());
     if (miss.length) return toast(t("eWhat") + miss.map(g => tr(g.name)).join(", "));
     const btn = $("#sc-save"); if (btn) { btn.disabled = true; btn.textContent = "שומר…"; }
     await uploadItemPhotos();
     const rows = [];
     gs.forEach(g => {
-      const p = g.code ? PX.findProduct(C0, {item: g.code}) : null, sel = SC.opt[g.key] || [];
-      const os = p && sel.length ? sel.map(i => p.opts[i]).filter(Boolean) : [];
+      const go = grpOpts(g, C0), sel = SC.opt[g.key] || [];
+      const os = go.length && sel.length ? sel.map(i => go[i]).filter(Boolean) : [];
       const outs = []; os.forEach(o => (o.out || []).forEach(x => { if (!outs.some(y => y.name === x.name)) outs.push(x); }));
       g.items.slice().reverse().forEach(i => {
         const it = SC.items[i], r = it.rec, notes = [];
@@ -1551,6 +1575,75 @@ if (typeof registerModule === "function") (function () {
       try { const r = await rpc("inv_wip_out_raw", {p_store: STORE.id, p_grp: g.grp, p_raw: x.id, p_kg: kg, p_note: null, p_ref: ref});
         closeSheet(); toast(`✓ נרשם: ${qn(kg)} ק"ג ${x.name}${r && r.yield_pct != null ? ` (${qn(r.yield_pct)}%)` : ""}`); madeScreen(); }
       catch (e) { btn.disabled = false; toast(e.message); }
+    };
+  }
+
+  /* ===================== הקפאה בתפזורת → ממתין לאריזה בעמדת הקרטונים (0149s, אפי 18/12) =====================
+     בוחרים מה מקפיאים (מוצר תפזורת קפוא של העמדה), מאיפה (קבוצה ב"בתהליך" – הישן קודם – או חומר גלם מהמלאי הטרי),
+     משקל משוער, ומאשרים. יורד מהטרי / מ"בתהליך"; נכנס למלאי הקפוא רק כשנארז בקרטון בעמדה. */
+  let BF = null;
+  async function bulkFreezeScreen() {
+    const H = "הקפאה בתפזורת";
+    const m = await me();
+    if (!has(m, ["scan", "run", "plan"])) { $("#v").innerHTML = head(H) + `<p class="mut">אין לך הרשאה למסך הזה.</p></div>`; return; }
+    $("#v").innerHTML = head(H) + `<div class="empty">טוען…</div></div>`;
+    let c;
+    try { c = await rpc("pscan_bulk_freeze_cfg", {p_store: STORE.id}); }
+    catch (e) { const s = String(e && e.message || ""); $("#v").innerHTML = head(H) + `<p class="tag-err">${/pscan_bulk_freeze|function|404/i.test(s) ? "המסך הזה עוד לא פעיל" : esc(s)}</p></div>`; return; }
+    const keep = BF && BF.item != null ? BF.item : -1;
+    BF = {c, item: keep < (c.items || []).length ? keep : -1, src: "wip", pick: -1, all: false, ref: newRef(), sure: false};
+    bfDraw();
+  }
+  function bfDraw() {
+    const c = BF.c, I = c.items || [], it = BF.item >= 0 ? I[BF.item] : null;
+    const fam = it && it.fam;
+    // מאיפה: קבוצות "בתהליך" (הישן קודם) או חומרי גלם טריים; אותה משפחה קודם
+    const same = x => !fam || x.fam === fam;
+    const G = (c.groups || []).filter(g => BF.all || same(g)), R = (c.raws || []).filter(r => BF.all || same(r));
+    const list = BF.src === "wip" ? G : R;
+    if (it && BF.pick < 0 && list.length) BF.pick = 0;            // ברירת מחדל: הוותיק ביותר
+    const sel = BF.pick >= 0 ? list[BF.pick] : null;
+    const avail = sel ? (BF.src === "wip" ? sel.left : sel.kg) : null;
+    const hidden = (BF.src === "wip" ? (c.groups || []).length - G.length : (c.raws || []).length - R.length);
+    $("#v").innerHTML = head("הקפאה בתפזורת") + `
+      <p class="mut">מה שמקפיאים יורד מהטרי ועובר ל<b>ממתין לאריזה</b> בעמדת הקרטונים. הוא נכנס למלאי הקפוא רק כשנארז בקרטון.</p>
+      <h3>1. מה מקפיאים</h3>
+      <div class="sc-opts" id="bf-items">${I.length ? I.map((x, i) => `<button data-bi="${i}" class="${i === BF.item ? "on" : ""}"><span><b>${esc(x.name)}</b> <small class="num mut">(${x.plu})</small>${x.wait_kg > 0 ? `<br><small class="mut">ממתין לאריזה: <span class="num">${qn(x.wait_kg)}</span> ק"ג</small>` : ""}</span></button>`).join("")
+        : `<p class="mut">אין מוצרי תפזורת קפואים בעמדת הקרטונים</p>`}</div>
+      ${it ? `<h3>2. מאיפה</h3>
+      <div class="bf-tabs"><button data-bs="wip" class="${BF.src === "wip" ? "on" : ""}">מבתהליך</button><button data-bs="raw" class="${BF.src === "raw" ? "on" : ""}">מהמלאי הטרי</button></div>
+      <div class="sc-opts" id="bf-src">${list.length ? list.map((x, i) => BF.src === "wip"
+          ? `<button data-bp="${i}" class="${i === BF.pick ? "on" : ""}"><span><b>${esc(x.raw || x.name || "")}</b>${i === 0 ? ` <small class="bf-old">הכי ישן</small>` : ""}<br><small class="mut">${esc(x.sup || "")} · נסרק ${dtTxt(x.at)} · ${esc(x.worker || "")} · נשארו בערך <span class="num">${qn(x.left)}</span> ק"ג</small></span></button>`
+          : `<button data-bp="${i}" class="${i === BF.pick ? "on" : ""}"><span><b>${esc(x.name)}</b>${x.code ? ` <small class="num mut">(${esc(x.code)})</small>` : ""}<br><small class="mut">במלאי <span class="num">${qn(x.kg)}</span> ק"ג</small></span></button>`).join("")
+        : `<p class="mut">${BF.src === "wip" ? "אין עכשיו" + (fam ? " " + esc(fam) : "") + " בתהליך" : "אין במלאי הטרי" + (fam ? " " + esc(fam) : "")}</p>`}</div>
+      ${hidden > 0 || BF.all ? `<p><a class="link" href="#" id="bf-all">${BF.all ? "רק " + esc(fam || "") : `להציג הכול (עוד ${hidden})`}</a></p>` : ""}
+      <h3>3. כמה ק"ג (בערך)</h3>
+      <label><input id="bf-kg" inputmode="decimal" class="num mob-big" autocomplete="off" value="${esc(BF.kg || "")}"></label>
+      <p id="bf-msg" class="mut"></p>
+      <button class="btn amber mob-big" id="bf-ok">${BF.sure ? "בטוח? לחץ שוב לאישור" : "לאשר – לממתין לאריזה"}</button>` : ""}</div>`;
+    $$("[data-bi]").forEach(b => b.onclick = () => { BF.item = +b.dataset.bi; BF.pick = -1; BF.all = false; BF.sure = false; bfDraw(); });
+    $$("[data-bs]").forEach(b => b.onclick = () => { if (BF.src !== b.dataset.bs) { BF.src = b.dataset.bs; BF.pick = -1; BF.sure = false; bfDraw(); } });
+    $$("[data-bp]").forEach(b => b.onclick = () => { BF.pick = +b.dataset.bp; BF.sure = false; bfDraw(); });
+    if ($("#bf-all")) $("#bf-all").onclick = e => { e.preventDefault(); BF.all = !BF.all; BF.pick = -1; bfDraw(); };
+    if (!$("#bf-ok")) return;
+    const kgOf = () => +String($("#bf-kg").value).replace(/[‎‏\s]/g, "").replace(",", ".");
+    const msg = () => { const kg = kgOf(); BF.kg = $("#bf-kg").value;
+      $("#bf-msg").innerHTML = kg > 0 && avail != null && kg > avail + 0.05
+        ? `<span class="tag-err">${BF.src === "wip" ? "בתהליך נשארו" : "במלאי יש"} רק בערך <span class="num">${qn(avail)}</span> ק"ג – אם המשקל נכון, לאשר בלחיצה שנייה</span>` : ""; };
+    $("#bf-kg").oninput = () => { if (BF.sure) { BF.sure = false; $("#bf-ok").textContent = "לאשר – לממתין לאריזה"; } msg(); };
+    msg();
+    $("#bf-ok").onclick = async () => {
+      const kg = kgOf();
+      if (!sel) return toast("לבחור מאיפה");
+      if (!(kg > 0) || kg > 2000) return toast("משקל לא תקין");
+      if (avail != null && kg > avail + 0.05 && !BF.sure) { BF.sure = true; $("#bf-ok").textContent = "בטוח? לחץ שוב לאישור"; return; }
+      const btn = $("#bf-ok"); btn.disabled = true;
+      try {
+        const r = await rpc("pscan_bulk_freeze", {p_store: STORE.id, p_plu: it.plu, p_kg: kg,
+          p_grp: BF.src === "wip" ? sel.grp : null, p_raw: BF.src === "raw" ? sel.id : null, p_note: null, p_ref: BF.ref});
+        toast(`✓ ${qn(kg)} ק"ג ${it.name} – ממתין לאריזה בעמדה${r && r.wait ? ` (סה"כ ${qn(r.wait.kg)} ק"ג)` : ""}`);
+        BF.kg = ""; bulkFreezeScreen();
+      } catch (e) { btn.disabled = false; toast(e.message); }
     };
   }
 
@@ -2810,6 +2903,7 @@ if (typeof registerModule === "function") (function () {
       if (k === "seas") return seasScreen();
       if (k === "wip") return wipSeasScreen();
       if (k === "made") return madeScreen();
+      if (k === "bf") return bulkFreezeScreen();
       if (k === "lead") return leadScreen(v);
       if (k === "id") return idScreen();
       if (k === "setup") return setupScreen();
