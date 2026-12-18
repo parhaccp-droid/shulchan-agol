@@ -175,6 +175,7 @@
 
 /* נוסח הרכיבים במדבקה – ת״י 1145 (16/12) */
 .rc2-l45-txt{font-size:15.5px;line-height:1.5;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--r,2px);background:var(--paper,#FBFBF9)}
+.rc2-l45-al{font-size:14.5px;font-weight:600;margin-top:4px;padding:0 10px}
 .rc2-l45-ok{margin-top:6px;font-size:14px;color:var(--ok,#1F8A4C);font-weight:600}
 .rc2-l45-ed{display:block;margin-top:10px;font-size:13.5px;color:var(--ink-2)}
 .rc2-l45-ed textarea{display:block;width:100%;margin-top:4px;font:inherit;font-size:15px;color:var(--ink)}
