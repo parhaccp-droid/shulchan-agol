@@ -323,7 +323,9 @@ if (typeof registerModule === "function") (function () {
     } else if (!S.own && !settled) {
       act = `<p class="mut rc2-hint">${c.isNew ? "הבעלים יאשר את נוסח הרכיבים – עד אז הוא לא נכתב לכרטיס." : "שינוי בנוסח – רק באישור הבעלים."}</p>`;
     }
-    return head + `<div class="rc2-l45-txt">${esc(settled ? ap.text : r.text)}</div>${st.join("")}${act}
+    // 18/12 (אפי): "מכיל" לא בתוך הרכיבים – שורה נפרדת מתחת, רק להצגה (נכתבת לשדה האלרגנים, לא לנוסח)
+    const alLine = r.allergens_line ? `<div class="rc2-l45-al">${esc(r.allergens_line)}</div>` : "";
+    return head + `<div class="rc2-l45-txt">${esc(settled ? ap.text : r.text)}</div>${alLine}${st.join("")}${act}
       <details class="rc2-rules"><summary>איך חושב</summary><ul>
         <li>ת״י 1145: לפי סדר המשקל במתכון; אחוז לרכיב שמופיע בשם המוצר; "תבלינים" – לתבלינים יבשים בלבד.</li>
         <li>${S.styleIn ? "הגדרות הסימון של העסק גוברות על ברירת המחדל של התקן." : "הגדרות הסימון של העסק עוד לא בענן – כל רכיב בשמו, לפי התקן."}</li>
