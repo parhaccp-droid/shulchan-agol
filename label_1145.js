@@ -128,13 +128,16 @@ const Label1145 = (function () {
       meatLabels.delete(k); meatLabels.add(lab); groundLabels.add(lab);
     });
     // בחירות הלקוח: מצטרפים ל"תבלינים", מים, רוטב → רק מה שחובה להציג ממנו
-    const styleNotes = [], keepAfter = [], contains = [], containsUnknown = [], containsFrom = [];
+    const styleNotes = [], keepAfter = [], contains = [], containsUnknown = [], containsFrom = [], mayContain = [], mayFrom = [];
     [...parts.keys()].forEach(lab => {
       const c = ST.contains[lab];
       if (c == null) return;
       if (c.allergens && c.allergens.length) { c.allergens.forEach(a => { if (!contains.includes(a)) contains.push(a); }); containsFrom.push(lab); }
       else containsUnknown.push(lab);
+      // "עלול להכיל" מהאריזה של הרכיב (אפי 17/12)
+      if (Array.isArray(c.may_contain) && c.may_contain.length) { c.may_contain.forEach(a => { if (!mayContain.includes(a)) mayContain.push(a); }); mayFrom.push(lab); }
     });
+    let mayOnly = mayContain.filter(a => !contains.includes(a));
     [...parts.keys()].forEach(lab => {
       if (meatLabels.has(lab) || inName(lab, pname, false)) return;   // רכיב שבשם המוצר – תמיד בשמו ובאחוז
       if (ST.omit_water && lab === "מים") { pop(lab); styleNotes.push("מים – לא נכתבים (בחירת הלקוח)"); return; }
@@ -164,10 +167,16 @@ const Label1145 = (function () {
     });
     keepAfter.forEach(k => { if (!out.includes(k)) out.push(k); });
     if (ov.add_salt && !parts.has("מלח")) out.push("מלח");
-    let text = "רכיבים: " + out.join(", ") + ".";
-    if (contains.length) text += " מכיל: " + contains.join(", ") + ".";
+    const text = "רכיבים: " + out.join(", ") + ".";
+    // אפי 18/12: "מכיל" / "עלול להכיל" לא בתוך הרכיבים – רק בשורת האלרגנים הנפרדת (allergens_line)
+    // אלרגן שכבר כתוב ברשימת הרכיבים (למשל שומשום מהרוטב) – לא "עלול להכיל"
+    const shown = (styleIn && styleIn.warnings && styleIn.warnings.allergen_shown) || WARN.allergen_shown;
+    mayOnly = mayOnly.filter(a => !(shown[a] || [a]).some(x => text.includes(x)));
+    const allergensLine = [contains.length ? "מכיל: " + contains.join(", ") + "." : "",
+                           mayOnly.length ? "עלול להכיל: " + mayOnly.join(", ") + "." : ""].filter(Boolean).join(" ");
     const notes = [];
     if (contains.length) notes.push("מכיל – מהאלרגנים של: " + containsFrom.join(", "));
+    if (mayOnly.length) notes.push("עלול להכיל – מהאריזה של: " + mayFrom.join(", "));
     if (containsUnknown.length) notes.push("אלרגנים לא ידועים – ממתין לרכיבים מהאריזה: " + containsUnknown.join(", "));
     if (keepAfter.length) notes.push("נשמר כחובה מהרוטב: " + keepAfter.join(", "));
     if (styleNotes.length) notes.push("בחירות הלקוח: " + [...new Set(styleNotes)].join("; "));
@@ -178,7 +187,9 @@ const Label1145 = (function () {
     if (ov.note) notes.push(ov.note);
     if (kosherSalt) notes.push("מלח בסוף – בשר מוכשר" + (input.kosher ? " (" + input.kosher + ")" : "") + ", אין מלח במתכון (כלל אפי 08/12)");
     else if (hasSalt && inc.some(isMeat)) notes.push("מלח במתכון – במקומו לפי המשקל, פעם אחת (אפי 08/12)");
-    return {text, notes, kosher_salt: kosherSalt};
+    // allergens – אותו נוסח כמו card_recipe_style.py / recipe_calc בענן: "סויה, סלרי. עלול להכיל: חרדל"
+    const allergens = contains.join(", ") + (mayOnly.length ? (contains.length ? ". עלול להכיל: " : "עלול להכיל: ") + mayOnly.join(", ") : "");
+    return {text, notes, kosher_salt: kosherSalt, allergens, contains, may_contain: mayOnly, allergens_line: allergensLine};
   }
   /* sorted() של Python על מחרוזות – לפי נקודות הקוד */
   function cmpPy(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
@@ -210,7 +221,9 @@ const Label1145 = (function () {
       if (!W.not_allergen.includes(n)) Object.keys(W.allergen_words).forEach(w => { if (n.includes(w) && !(w === "דג" && n.includes("דגנ"))) addA(W.allergen_words[w]); });
       if (l.kind !== "meat" && !algs.length && W.compound_words.some(w => n.includes(w)) && !unknown.includes(n)) unknown.push(n);
     });
-    const t = text == null ? (fromRecipe(input, styleIn) || {}).text || "" : String(text);
+    // האלרגן נחשב "כתוב" אם הוא ברכיבים או בשורת האלרגנים הנפרדת (אפי 18/12)
+    const fr = fromRecipe(input, styleIn) || {};
+    const t = (text == null ? fr.text || "" : String(text)) + " " + (fr.allergens_line || "");
     const out = [];
     const miss = [...found.entries()].filter(([a]) => !(W.allergen_shown[a] || [a]).some(w => t.includes(w)))
       .map(([a, src]) => a + " (מ־" + [...src].sort(cmpPy).join(", ") + ")");
