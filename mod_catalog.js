@@ -198,6 +198,9 @@
     {k: "pack_date", he: "תאריך אריזה במדבקה", kind: "bool", src: ["store", "pack_date"]},
     {k: "pack_time", he: "שעת אריזה במדבקה", kind: "bool", src: ["store", "pack_time"]},
     {k: "tray_id", he: "מגש", kind: "tray", src: ["store", "tray_id"]},
+    // 1.1.104 (18/12): גודל מנה / מנות במגש. מוצג רק כשהחנות שולחת את השדות. "מהמתכון" = שווה לווריאציה במתכון (portion_g / units_per_pack)
+    {k: "portion_g", he: "גודל מנה (גרם)", kind: "int", min: 1, max: 99999, src: ["store", "portion_g"], optional: true, recipeKey: "portion_g", hint: "ריק = לא ידוע"},
+    {k: "portions_per_tray", he: "מנות במגש", kind: "int", min: 1, max: 999, src: ["store", "portions_per_tray"], optional: true, recipeKey: "units_per_pack", hint: "ריק = לא ידוע"},
     {k: "storage_text", he: "הוראות אחסון", kind: "text", max: 200, src: ["store", "storage_text"]},
     {k: "ingredients", he: "רכיבים", kind: "area", max: 3000, src: ["cloud", "ingredients"]},
     {k: "allergens", he: "אלרגנים", kind: "text", max: 500, src: ["cloud", "allergens"]},
@@ -219,7 +222,7 @@
   const FIELD_TAB = {full_name: "top", group_no: "top", kosher: "top", storage: "top", prep: "top", fat_level: "top",
     thawed: "marks", pack_kind: "marks", species: "marks", cut_class: "marks", has_ground: "marks", dry_aged: "marks",
     use_by_days: "useby", packer_use_by_days: "useby", date_style: "useby", pack_date: "useby", pack_time: "useby", no_use_by: "useby", use_by_override: "useby",
-    tray_id: "tray", storage_text: "text", sentences: "text", ingredients: "ingr", allergens: "ingr", nutrition: "ingr", print_details_scale: "scale"};
+    tray_id: "tray", portion_g: "tray", portions_per_tray: "tray", storage_text: "text", sentences: "text", ingredients: "ingr", allergens: "ingr", nutrition: "ingr", print_details_scale: "scale"};
   const TABS = [["recipe", "מתכון"], ["scale", "מדבקות משקל"], ["packer", "מכונות אריזה"], ["carton", "עמדת קרטונים"], ["text", "מלל"], ["ingr", "רכיבים ואלרגנים"],
     ["variants", "וריאציות"], ["tray", "מגש"], ["useby", "תוקף"], ["tag", "תג"], ["history", "היסטוריה"]];
 
@@ -244,7 +247,7 @@
     if (f.kind === "bool") v = v == null ? null : !!v;
     if (f.kind === "seg" || f.kind === "text" || f.kind === "area") v = v == null ? "" : String(v);
     if (f.aliases && f.aliases[v]) v = f.aliases[v];   // ערך ישן ("חלקי פנים") = הערך של המנוע ("פנים") – כמו CUT_ALIASES ב-card_rules.py
-    if (f.kind === "days" || f.kind === "group" || f.kind === "tray") v = v === "" || v == null ? null : Number(v);
+    if (f.kind === "days" || f.kind === "group" || f.kind === "tray" || f.kind === "int") v = v === "" || v == null ? null : Number(v);
     return {known: true, value: v};
   }
   /** ערך מהטופס → הערך שנשלח (כמו normalize בסוכן). שגיאה → {error}. */
@@ -258,6 +261,11 @@
       if (raw === "" || raw == null) return {value: null};
       const d = Number(raw);
       return Number.isInteger(d) && d >= 0 && d <= 999 ? {value: d} : {error: "ימים: מספר שלם 0–999"};
+    }
+    if (f.kind === "int") {
+      if (raw === "" || raw == null) return {value: null};
+      const d = Number(raw);
+      return Number.isInteger(d) && d >= f.min && d <= f.max ? {value: d} : {error: `מספר שלם ${f.min}–${f.max}`};
     }
     if (f.kind === "bool") return {value: !!raw};
     if (f.kind === "group" || f.kind === "tray") {
@@ -298,6 +306,7 @@
     if (f.kind === "seg" && f.labels && f.labels[v]) return f.labels[v];
     if (f.kind === "bool") return v ? "כן" : "לא";
     if (f.kind === "days") return v === 0 ? "בלי" : `${v} ימים`;
+    if (f.kind === "int") return f.k === "portion_g" ? `${v} ג׳` : String(v);
     if (f.kind === "group") { const n = meta && meta.groups && meta.groups[String(v)]; return n ? `${v} · ${n}` : String(v); }
     if (f.kind === "tray") { const t = meta && (meta.trays || []).find(x => x.id === v); return t ? t.name : String(v); }
     if (f.kind === "nutrition") return Object.entries(v).map(([k, x]) => `${k} ${x}`).join(", ");
@@ -344,6 +353,7 @@
     if (pk.length && ks.some(k => ["full_name", "packer_use_by_days", "kosher", "date_style"].includes(k))) out.push({where: `מכונת אריזה ${pk.join(" · ")}`, what: "לא מתעדכנת לבד – אחרי השמירה אפשר לעדכן את הפריט במכונה (החבר → מכונות אריזה)"});
     if (sc && ks.includes("print_details_scale")) out.push({where: `משקל ${sc}`, what: fields.print_details_scale ? "המוצר יודפס בפורמט עם ערכים ורכיבים (בסבב הבא, גיבוי לפני)" : "המוצר חוזר לפורמט הרגיל, בלי ערכים ורכיבים"});
     if (ks.some(k => ["ingredients", "allergens", "nutrition", "storage_text", "fat_level"].includes(k))) out.push({where: "מסד המוצרים", what: "נשמר למדבקות עם רכיבים / ערכים. המשקלים לא מדפיסים אותם היום."});
+    if (ks.some(k => k === "portion_g" || k === "portions_per_tray")) out.push({where: "מסד המוצרים", what: "גודל המנה / מספר המנות נשמר בכרטיס. אף מכשיר לא משתנה."});
     const marks = ["thawed", "pack_kind", "species", "cut_class", "has_ground", "dry_aged", "no_use_by", "use_by_override", "sentences"];
     if (ks.some(k => marks.includes(k))) out.push({where: "מנוע הכללים", what: "התוקף, הכשרות, האחסון והאלרגנים מחושבים מחדש. מה שמשתנה במכשירים – בכרטיס \"מה ישתנה\" נפרד, לפני כל שליחה."});
     return out;
@@ -613,6 +623,13 @@
     return {json, changes, errors};
   }
   /** כרטיס חדש (1.1.98: new_cards) – בתהליך ההקמה מתחילים מהמתכון */
+  /** גודל מנה / מנות במגש מול הווריאציה במתכון: שווה → "מהמתכון"; ריק בכרטיס → "במתכון: X"; שונה → "במתכון: X" (כתום). null = אין במתכון */
+  function recipeMark(card, rec, unit) {
+    if (rec == null || rec === "" || !(+rec > 0)) return null;
+    const r = +rec, u = unit || "";
+    if (card != null && card !== "" && +card === r) return {text: "מהמתכון", state: "ok"};
+    return {text: `במתכון: ${r}${u}`, state: card == null || card === "" ? "info" : "warn"};
+  }
   function isNewCard(p, meta) { return ((meta || {}).new_cards || []).map(Number).includes(Number(p && p.plu)); }
   /** המעבר לכרטיס המתכון (סעיף 3): מסך המתכונים פותח את המתכון של המוצר, או מתכון חדש עם הקוד, ומחזיר ל-#products:<plu>:recipe */
   const recipeHash = plu => `#recipes:card=${plu}`;
@@ -623,7 +640,7 @@
     phoneIntl, waLink, shareText, cartAdd, cartLines, orderText, draftFromProduct, cardHtml,
     card: {NUTRITION, GROUND_PREP, fatApplies, ovrHe, normRules, CARD_FIELDS, FIELD_TAB, TABS, isPosOnly, fieldValue, formValue, cardDiff, cardEffects, reportJson, scalesOf, previewGroups, packersOf, itemKey, tagsOf, showVal,
       machineTexts, deviceDiffs, rulesOf, useByText, daysHe, siteView, wantOn, destCell, packerMark, siteCell,
-      CTN_FIELDS, cartonCell, cartonVal, cartonDiff, isNewCard, recipeHash, SC_INFO}};
+      CTN_FIELDS, cartonCell, cartonVal, cartonDiff, isNewCard, recipeHash, SC_INFO, recipeMark}};
   root.CatalogLogic = L;
   if (typeof module !== "undefined" && module.exports) module.exports = L;
   if (typeof registerModule !== "function") return;     // עמוד הלקוח / node – בלי מסך העריכה
@@ -1063,8 +1080,9 @@
     if (f.kind === "seg") return `<div class="seg pcd-seg" data-k="${f.k}">${f.opts.filter(o => !(f.needs && f.needs[o]) || f.needs[o](meta) || (v || "") === o).map(o => `<button type="button" data-v="${esc(o)}" class="${(v || "") === o ? "on" : ""}"${dis}>${esc((f.labels && f.labels[o]) || o || "—")}</button>`).join("")}</div>`;
     if (f.kind === "bool") return `<label class="pcd-chk"><input type="checkbox" data-k="${f.k}"${v ? " checked" : ""}${dis}> כן</label>`;
     if (f.kind === "days") return `<input type="number" inputmode="numeric" min="0" max="999" data-k="${f.k}" value="${v == null ? "" : v}" placeholder="${f.k === "use_by_days" ? "לפי הכללים" : "—"}"${dis}>`;
+    if (f.kind === "int") return `<input type="number" inputmode="numeric" min="${f.min}" max="${f.max}" step="1" data-k="${f.k}" value="${v == null ? "" : v}" placeholder="—"${dis}>`;
     if (f.kind === "group") {
-      const gs = Object.entries((meta && meta.groups) || {}).sort((a, b) => +a[0] - +b[0]);
+      const gs =Object.entries((meta && meta.groups) || {}).sort((a, b) => +a[0] - +b[0]);
       if (v != null && !gs.some(([n]) => +n === v)) gs.unshift([String(v), ""]);
       return `<select data-k="${f.k}"${dis}>${gs.map(([n, nm]) => `<option value="${n}"${+n === v ? " selected" : ""}>${n}${nm ? " · " + esc(nm) : ""}</option>`).join("")}</select>`;
     }
@@ -1149,7 +1167,7 @@
       const lock = f.stage1 && !cur.known ? `<span class="mut pcd-h pcx-lock">ייפתח לעריכה אחרי עדכון המחשב בחנות (מבנה הנתונים, שלב 1)</span>` : "";
       const fatOff = f.k === "fat_level" && !C.fatApplies(s.prep);   // רמת שומן – רק לטחונים
       const fatWarn = fatOff && cur.value ? `<span class="pcd-h pcx-warn-t">רמת שומן רק לטחון או טחון מתובל – לנקות או לשנות את סוג המוצר</span>` : "";
-      return `<div class="pcd-f${wide}${f.stage1 && !cur.known ? " locked" : ""}" data-f="${f.k}"${fatOff && !cur.value ? " hidden" : ""}>${fatWarn}<label>${f.he}${now}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}${lock}<span class="pcd-err" data-err="${f.k}"></span></div>`;
+      return `<div class="pcd-f${wide}${f.stage1 && !cur.known ? " locked" : ""}" data-f="${f.k}"${fatOff && !cur.value ? " hidden" : ""}>${fatWarn}<label>${f.he}${now}${f.recipeKey ? ` <span class="pcx-recsrc" data-recsrc="${f.k}"></span>` : ""}</label>${fieldInput(f, cur, meta, ro)}${f.hint ? `<span class="mut pcd-h">${f.hint}</span>` : ""}${lock}<span class="pcd-err" data-err="${f.k}"></span></div>`;
     };
     const fields = tab => `<div class="pcd-form">${fieldsOf(tab).map(fieldBlock).join("")}</div>`;
     const keysOf = m => Object.keys(diffs).filter(k => k === m || k.startsWith(m + " · "));
@@ -1528,6 +1546,13 @@
         ${rc.family.length > 1 ? `<h3>מוצרים מאותו מתכון</h3><div class="list">${rc.family.map(f => `<a class="row" href="#products:${f.plu}"><span>${esc(nameOf(f.plu) || f.name || "")}<br><span class="mut" style="font-size:13px"><span class="num">${f.plu}</span>${f.packaging ? " · " + esc(f.packaging) : ""}${f.portion_g ? ` · מנה <span class="num">${+f.portion_g}</span> ג׳` : ""}${f.units_per_pack ? ` · <span class="num">${f.units_per_pack}</span> במגש` : ""}${f.shape === "bulk" ? " · תפזורת" : ""}</span></span></a>`).join("")}</div>` : ""}
         <p class="mut pcd-note">המתכון נערך במסך המתכונים. ממנו לכרטיס: רכיבים, אלרגנים, ערכים תזונתיים, ובטחונים ומתובלים – גם המגש.</p>${recBtn(true)}`;
     if (box) qa("[data-rgo]", box).forEach(b => b.onclick = () => goRecipe(p));
+    // גודל מנה / מנות במגש (1.1.104): סימון "מהמתכון" לפי הווריאציה של המוצר הזה במתכון
+    const mine = (rc.family || []).find(f => String(f.plu) === String(p.plu));
+    C.CARD_FIELDS.filter(f => f.recipeKey).forEach(f => {
+      const el = q1(`[data-recsrc="${f.k}"]`); if (!el) return;
+      const m = mine ? C.recipeMark(C.fieldValue(p, f).value, mine[f.recipeKey], f.k === "portion_g" ? " ג׳" : "") : null;
+      el.innerHTML = m ? `<span class="pcx-src${m.state === "warn" ? " pcx-warn-t" : m.state === "ok" ? "" : " own"}">${esc(m.text)}</span>` : "";
+    });
     const ir = $("#pxIngRec");
     if (ir && r && rc.lines.length) {
       const names = rc.lines.slice().sort((a, b) => (b.pctx || 0) - (a.pctx || 0)).map(l => l.name);
