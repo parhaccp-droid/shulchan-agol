@@ -270,3 +270,5 @@
 .ld-row .ld-chk{display:flex}
 .ld-tk{font-size:14px;line-height:1.6}
 .ld-x{opacity:.55}.ld-lots b{font:inherit;font-weight:700}
+.sc-nobulk{margin:2px 0 6px;padding:6px 8px;border-inline-start:3px solid #E8A317;font-size:14px}
+.bf-tabs{display:flex;gap:8px;margin:4px 0 8px}.bf-tabs button{flex:1;padding:10px;border:1px solid currentColor;border-radius:2px;background:none;font:inherit;font-size:16px}.bf-tabs button.on{background:#111;color:#FBFBF9}.bf-old{color:#E8A317;font-weight:700}
