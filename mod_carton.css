@@ -225,3 +225,8 @@
 .crt-qed{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:8px}
 .crt-qed label{display:flex;flex-direction:column;gap:4px}
 .crt-qed .crt-obtns,.crt-qed p{grid-column:1/-1}
+
+/* 0232: מוצר שלא סומן "נארז בעמדה" */
+.crt-unmarked{border:1px solid var(--amber,#E8A317);border-radius:2px;padding:10px 12px;margin:8px 0}
+.crt-unmarked p{margin:6px 0}
+
