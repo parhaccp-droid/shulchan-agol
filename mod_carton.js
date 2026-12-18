@@ -1015,6 +1015,7 @@ if (typeof registerModule === "function") (() => {
       <div id="crt-res"></div>
       ${q.length ? `<p class="state wait">${esc(T("{0} קרטונים ממתינים לשליחה (בלי רשת)", [q.length]))} <button class="btn ghost" id="crt-fl">${esc(T("שלח עכשיו"))}</button></p>` : ""}
       ${made.length ? `<h3>${esc(T("יוצר ומחכה לקרטונים"))}</h3><div class="crt-tiles">${made.join("")}</div>` : ""}
+      <div id="crt-bulk"></div>
       ${pend.length ? `<h3>${esc(T("ממתין לאריזה"))}</h3><div class="crt-tiles">${pend.join("")}</div>` : ""}
       ${rec.length ? `<h3>${esc(T("נארזו לאחרונה"))}</h3><div class="crt-tiles">${rec.join("")}</div>` : ""}
       <div class="crt-today mut">${esc(T("היום"))}: <span class="num">${HOME.today_n}</span> ${esc(T("קרטונים"))} · <span class="num">${kg3(HOME.today_kg * 1000)}</span> ${esc(T("ק\"ג"))}</div>`;
@@ -1024,6 +1025,14 @@ if (typeof registerModule === "function") (() => {
     box.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu + (b.dataset.plan ? "&plan=" + b.dataset.plan : "")));
     const fl = box.querySelector("#crt-fl"); if (fl) fl.onclick = async () => { await flushQueue(); HOME = null; stationView(null); };
     if (qwOpen()) box.insertAdjacentHTML("afterbegin", qwTile());          // 0231: פירוק רבע פתוח – למעלה
+    // 0235: הקפאה בתפזורת שממתינה לקרטון (מסך הייצור, 0149s). ענן בלי 0235 → לא מוצג.
+    rpc("carton_bulk_wait", {p_store: S()}).then(list => {
+      const el = box.querySelector("#crt-bulk"); if (!el || !Array.isArray(list) || !list.length) return;
+      el.innerHTML = `<h3>${esc(T("ממתין מהקפאה בתפזורת"))}</h3><div class="crt-tiles">${list.map(p => tile(p,
+        `<span class="crt-pend">${esc(T("ממתין"))}: <span class="num">${kg3(+p.kg * 1000)}</span> ${esc(T("ק\"ג"))}${p.first_at ? ` · <span class="mut">${esc(T("מ־"))}<span class="num">${dmy(String(p.first_at).slice(0, 10)).slice(0, 5)}</span></span>` : ""}</span>`)).join("")}</div>`;
+      el.querySelectorAll("[data-plu]").forEach(b => b.onclick = () => (location.hash = "#carton:p=" + b.dataset.plu));
+      askSay(() => {});
+    }).catch(() => {});
     askSay(() => { const q2 = $("#crt-q"); if (!F && $("#crt-main") && !(q2 && q2.value)) drawMain(); });
   }
   /* סוג הווריאציה (אפי 15/12): "תפזורת · כ־230 גרם מנה" / "מגש 4 יח׳ · כ־230 גרם מנה" – מ-recipe_variants (0215) */
