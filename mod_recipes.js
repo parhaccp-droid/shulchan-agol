@@ -454,7 +454,10 @@ if (typeof registerModule === "function") (function () {
   function render() {
     const v = $("#rc2"); if (!v) return;
     const c = S.cur, own = S.own;
-    let h = `<div class="rc2-card rc2-search">
+    // סעיף 3 (18/12): הגיעו מכרטיס המוצר – קישור חזרה לכרטיס (גם בלי לשמור)
+    let h = S.ret ? `<div class="rc2-card rc2-back"><a class="link" href="${esc(S.ret)}" id="rcback">← חזרה לכרטיס המוצר <span class="num">${esc(S.retPlu)}</span></a>
+        <span class="mut">אחרי שמירת המתכון חוזרים לכרטיס לבד</span></div>` : "";
+    h += `<div class="rc2-card rc2-search">
         <input id="rcsearch" type="search" placeholder="חיפוש מוצר…" aria-label="חיפוש מוצר" value="${c && !c.isNew ? esc(c.name) : ""}">
         <button class="btn ghost" id="rcnew">+ מתכון חדש</button>
         ${canEdit() ? `<button class="btn ghost" id="rcing">רכיבים וערכים תזונתיים</button>` : ""}</div><div id="rcbody">`;
@@ -796,6 +799,7 @@ if (typeof registerModule === "function") (function () {
     b.disabled = true; b.textContent = "שומר…";
     try {
       const r = await rpc("recipe_save", {p: {mode: c.isNew ? "new" : "save", tenant_id: STORE.tenant_id, family_id: c.family_id || null,
+        plu: c.isNew && c.plu ? String(c.plu) : null,                                  // מתכון חדש מכרטיס – עם הקוד של הכרטיס
         from: c.from || "", name: c.name, unit_g: pmN(c.unit_g), units: pmN(c.units), notes: c.notes, instructions: c.ins, kit_name: c.kit || "",
         lines: lines.map(l => ({ingredient_id: l.id, qty_kg: pmN(l.q), stage: noStage(S.ing[l.id]) ? null : (l.stage || stDefault(S.ing[l.id])),
           own_bag: inMix(l) && S.ing[l.id].kind === "spice" && !!l.bag,
@@ -816,6 +820,14 @@ if (typeof registerModule === "function") (function () {
       await loadLbl(S.cur);
       render();
       toast("המתכון נשמר – גרסה " + r.version + (r.applied ? ` · דף המוצר עודכן (${r.applied})` : "") + lmsg);
+      if (S.ret) {                                                                       // סעיף 3: חזרה לכרטיס שממנו הגיעו
+        if (c.isNew && S.retPlu && String(r.plu) !== String(S.retPlu)) {
+          toast(`⚠ הקוד ${S.retPlu} כבר שייך למתכון אחר – המתכון נשמר בקוד ${r.plu}. בדוק לפני החזרה לכרטיס.`);
+          return;
+        }
+        const back = S.ret; S.ret = null; S.retPlu = null;
+        location.hash = back;
+      }
     } catch (e) { b.disabled = false; b.textContent = "שמירה"; toast(e.message); }
   }
 
@@ -1176,7 +1188,19 @@ if (typeof registerModule === "function") (function () {
   async function main(arg) {
     $("#v").innerHTML = `<div class="rc2" id="rc2"><div class="empty">טוען…</div></div>`;
     await loadMeta();
+    const fromCard = /^card=(\d{1,13})$/.exec(arg || "");
+    if (!fromCard) { S.ret = null; S.retPlu = null; }
     if (!S.dirty) S.cur = null;                    // חזרה למסך עם שינויים שלא נשמרו (כפתור "אחורה") – העורך נשאר כמו שהיה
+    if (fromCard) {                                // סעיף 3: #recipes:card=<plu> מכרטיס המוצר → חזרה ל-#products:<plu>:recipe
+      const plu = fromCard[1];
+      S.ret = `#products:${plu}:recipe`; S.retPlu = plu;
+      if (S.cur && String(S.cur.plu || "") === plu) return render();
+      let f = null;
+      try { f = await rpc("recipe_for_plu", {p_tenant: STORE.tenant_id, p_plu: +plu}); } catch (e) { toast(e.message); }
+      if (f && f.family_id) return openFam(f.family_id, f.card_name || "");
+      S.cur = Object.assign(blank(), {plu, name: (f && f.card_name) || ""}); S.dirty = true;
+      return render();
+    }
     if (arg && !S.cur) {
       const p = S.m.products.find(x => x.family_id === arg || x.recipe_id === arg);
       if (p) return openFam(p.family_id, p.name);
